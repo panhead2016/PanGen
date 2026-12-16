@@ -9,7 +9,7 @@ class PanGen20(unittest.TestCase):
     def test_ui_spec(self):
         app = self.read("windows/NativeApp.cs"); ui = self.read("windows/Native20.cs")
         for s in ["Best quality","Cut out a logo","Drop an image or a whole folder here",
-                  "Make your first wallpaper","Drop it anywhere","⭐ Favorites",
+                  "Make your first wallpaper","Drop it anywhere","Favorites",
                   "Search results","UpscaleChoiceAsync","ShowResultMenu","ShowDetail",
                   "AddProgressTile","ShowToast"]:
             self.assertIn(s, app)
@@ -20,7 +20,7 @@ class PanGen20(unittest.TestCase):
         inst = self.read("windows/Installer.cs")
         for s in ["Welcome to","1 — Where it lives","2 — Graphics card (auto-detected)",
                   "3 — Models (only what you need)","your models, history, output and settings stay",
-                  "Launch "]:
+                  "Launch ","All models","UpdateModels.Detected"]:
             self.assertIn(s, inst)
     def test_docs(self):
         self.assertIn("# PanGen 2.0", self.read("README.md"))
