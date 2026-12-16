@@ -59,7 +59,7 @@ static class InstallDetectionTests
               && InstallDetection.SaneVersion(" v1.5 ") == "1.5",
               "1.5.1: nonsense versions are no version; a beta version is kept");
         Check(InstallDetection.SaneVersion("1.5.1") == "1.5.1"
-              && InstallDetection.SaneVersion("1.5.2.3") == null
+              && InstallDetection.SaneVersion("1.6.2.3") == null
               && InstallDetection.SaneVersion("") == null
               && InstallDetection.SaneVersion(null) == null,
               "1.5.1: only sane DisplayVersions are ever repeated back");
@@ -139,8 +139,36 @@ static class InstallDetectionTests
             """)!;
         Check(release.VersionText == "1.5.1"
               && release.SetupAsset is { Name: "PanGen-Setup-1.5.1.exe" }
-              && Logic.SetupFileName == "PanGen-Setup-1.5.1.exe"
+              && Logic.SetupFileName == "PanGen-Setup-1.6.exe"
               && release.Version > V("1.5"),
-              "1.5 updater: exact asset PanGen-Setup-1.5.1.exe expected and found");
+              "1.5 updater: exact historical asset found; current Setup name is 1.6");
+
+        // Stable 1.6 versus the existing AMD 1.6-beta.1: normal Setup
+        // and update mode refuse by amd-* profile or a beta version
+        // registered for that exact folder, never another folder's.
+        var betaReg = new RegisteredInstall(custom, "1.6-beta.1", false);
+        Check(InstallDetection.Verdict("1.6", "1.6-beta.1", "16gb", true, true).Refused
+              && InstallDetection.Verdict("1.6", null, "amd-16gb", true, true).Refused
+              && InstallDetection.UpdateRefused("amd-12gb", custom, null)
+              && InstallDetection.UpdateRefused("16gb", custom, betaReg)
+              && !InstallDetection.UpdateRefused("16gb", @"C:\Other", betaReg)
+              && !InstallDetection.UpdateRefused("16gb", custom,
+                    new RegisteredInstall(custom, "1.5.1", false))
+              && !InstallDetection.Verdict("1.6", "1.5.1", "16gb", true, true).Refused,
+              "1.6 Setup and update refuse AMD beta profile/version; Nvidia unaffected");
+        var release16 = UpdateClient.ParseRelease($$"""
+            {"tag_name":"v1.6","name":"PanGen 1.6","draft":false,"prerelease":false,
+             "html_url":"https://github.com/panhead2016/PanGen/releases/tag/v1.6",
+             "body":"Qwen edits.","assets":[
+              {"name":"PanGen-1.6.zip","size":10,"state":"uploaded","digest":"sha256:{{sha}}",
+               "browser_download_url":"https://github.com/panhead2016/PanGen/releases/download/v1.6/PanGen-1.6.zip"},
+              {"name":"PanGen-Setup-1.6.exe","size":72000000,"state":"uploaded","digest":"sha256:{{sha}}",
+               "browser_download_url":"https://github.com/panhead2016/PanGen/releases/download/v1.6/PanGen-Setup-1.6.exe"}]}
+            """)!;
+        Check(release16.VersionText == "1.6"
+              && release16.SetupAsset is { Name: "PanGen-Setup-1.6.exe" }
+              && UpdateRules.ShouldPrompt(release16.Version, V("1.5.1"), null)
+              && !UpdateRules.ShouldPrompt(release16.Version, V("1.6"), null),
+              "updater 1.5.1 to 1.6: exact PanGen-Setup-1.6.exe asset");
     }
 }

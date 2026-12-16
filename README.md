@@ -1,6 +1,4 @@
-# PanGen 1.5.1
-
-> **Downloads:** grab `PanGen-Setup` from [Releases](https://github.com/panhead2016/PanGen/releases). Full history is in [CHANGELOG.md](CHANGELOG.md). Early source snapshots weren't kept, so the code here is the current source; the releases preserve the patch notes and the packages that survived. No licence is granted for the PanGen code itself; third-party models and software keep their own licences (see Licences below) and are not owned or relicenced by panhead2016. Models download separately and are never bundled.
+# PanGen 1.6
 
 One local workspace to **edit, create, extend, paint an area, AI-upscale,
 remove a background, and batch-generate** images on your own PC through
@@ -8,7 +6,8 @@ ComfyUI (background cutouts run on CPU). No subscription, no daily cap, and
 your photos never leave this PC.
 
 It is **not literally Gemini**. These are smaller local models:
-**FLUX.2 Klein 4B** for reference edits and text-to-image creation,
+**Qwen-Image 2.1** for smarter instruction edits (16 GB, plus an optional
+12 GB pack) or **FLUX.2 Klein 4B** for fast edits and text-to-image creation,
 **Qwen 2.1 Outpaint** for whole-scene wallpaper extension on 16 GB, and
 **FLUX.1 Fill** as the strip-by-strip / 8 GB extension pipeline and the
 painted-mask editor, **RealESRGAN / Remacri** for AI upscale, and
@@ -17,7 +16,7 @@ labelled in the app instead of hidden.
 
 ## The program
 
-Run **`PanGen-Setup-1.5.1.exe`** to install or add models, then start
+Run **`PanGen-Setup-1.6.exe`** to install or add models, then start
 **`PanGen.exe`**. It is **its own native Windows app** — a real
 program window, with no browser, no web page, and no browser engine
 inside it. Behind the scenes it starts ComfyUI (minimised, so its log is
@@ -37,10 +36,13 @@ Setup first, then the folder Setup registered last time — a custom
 folder on C: is remembered, no browsing — then the AppData defaults.
 The folder note names the installed version when Setup recorded one,
 refuses to downgrade a newer install or overwrite an AMD beta folder,
-and a folder you pick by hand always wins.
+and a folder you pick by hand always wins. An AMD 1.6-beta.1 pre-release
+exists; stable 1.6 is Qwen Edit, the next AMD beta will be 1.7-beta, and
+stable Setup and update mode both refuse an AMD beta folder (amd-* profile
+or a beta version registered for that exact folder).
 
 PanGen was called Local Generator before 2026-12-14. Point
-**PanGen-Setup-1.5.1.exe** at the same folder (an old AppData install is also
+**PanGen-Setup-1.6.exe** at the same folder (an old AppData install is also
 detected and reused in place): `install.json`, ComfyUI, models,
 downloads, output and `app-data/` (history, saved prompts, batch queue)
 all stay where they are and finished models are skipped at exact size.
@@ -120,15 +122,16 @@ Profiles:
   the masked-edit model; Q8_0 may crawl or spill to system RAM (in a real
   16 GB test it was still on pass 1 of 16 after 300 seconds).
 - **12 GB** (RTX 3060 12GB): same edit-focused defaults as 8 GB — Klein,
-  AI Upscale and AI Background Removal ticked, FLUX Fill unticked, Qwen
-  disabled (17.6 GB of INT8 files before activations, so it stays 16 GB
-  only). Fill stays Q3_K_S: Q6_K is 9.86 GB before VAE/activations and
+  AI Upscale and AI Background Removal ticked, FLUX Fill unticked, and
+  **Qwen 2.1 Edit (12GB)** optional and unticked (17.29 GB, Edit and Just
+  the logo only at about 1 MP, slow, 32 GB RAM tested and 16 GB untested,
+  not yet run in PanGen on a real GPU; no Qwen wallpaper). Fill stays Q3_K_S: Q6_K is 9.86 GB before VAE/activations and
   would spill on 12 GB. The headroom goes into size instead — Create
   1248 square / 1632x912 landscape, Extend iPhone 896x1952, iPad
   1152x1536, ultrawide 2496x704, Mac 1632x1056, 16:9 1760x992 native
   (Safe = the 8 GB sizes), mask cap 1.25 MP, CPU text encoders, tiled
-  VAE, no ComfyUI --lowvram. Edit stays about 1 MP, same as 16 GB.
-  Untested on a real 3060 until the 12 GB user runs it.
+  VAE, no ComfyUI --lowvram. Klein Edit stays about 1 MP; Qwen Edit is a 992 budget (Safe 768).
+  Untested on a real 3060 until the other user runs it.
 - **8 GB:** the edit-focused route — Klein, AI Upscale and AI Background
   Removal ticked, FLUX Q3_K_S unticked, and Qwen not offered at all, so
   a logo-editing install never downloads a wallpaper model or a Hugging
@@ -186,7 +189,7 @@ fixed size selected.
 | One image | **Paint an area** + a painted mask | **Masked edit** (FLUX.1 Fill), original size exact, original pixel-exact outside the feathered mask |
 | Image or batch | **Upscale** | **AI upscale**; one 32:9 frame defaults to exact 7680x2160, with 2x / full 4x / custom width, no prompt |
 | Image or batch | **Remove background** | **AI cutout or solid flood fill**, transparent PNG, no prompt |
-| Image or batch | **Just the logo** | **Klein isolates the main logo, then background removal**, one press; prompt optional, transparent PNG (empty margins trimmed by default), opaque Klein intermediate kept |
+| Image or batch | **Just the logo** | **The picked model (Qwen, 40 fixed steps, or Klein (fast), 4) isolates the main logo, then background removal**, one press; prompt optional, transparent PNG (empty margins trimmed by default), opaque intermediate kept and named for its model |
 
 The tools are explicit modes, never guessed from prompt wording, and the
 route note validates an upscale target before you press Generate.
@@ -194,12 +197,15 @@ route note validates an upscale target before you press Generate.
 Output sizes: Auto, Original size, iPhone 1320x2860, iPad 1320x1760,
 Ultrawide 3754x1056, Mac 3024x1964, **3840x2160**, 2560x1440, 1920x1080,
 Square, Landscape, and Portrait. The **Model** row under Output size always
-shows what will run before Generate: the Qwen/FLUX picker for Extend and
-Paint area (Qwen by default on 16GB), or the fixed model named for Edit,
-Create, Just the logo, Upscale and Remove background. Advanced holds Standard/Safe
+shows what will run before Generate: the wallpaper Qwen/FLUX picker for
+Extend, the separate Qwen / Klein (fast) picker for Whole image, Just the
+logo and an Auto edit, FLUX.1 Fill for Paint an area (Qwen and Klein cannot
+do a painted mask here), or the fixed model named for Create, Upscale and
+Remove background. Advanced holds Standard/Safe
 resolution, candidates, seed, steps, FLUX guidance, best-effort
 transparency, the ultrawide 7680 sizing checkbox, OOM fallback, and batch
-also-make frames. Blank steps means auto: **Qwen 25, FLUX Fill 28, Klein
+also-make frames. Blank steps means auto: **Qwen wallpaper 25 a stage,
+FLUX Fill 28, Qwen Edit fixed at 25, Qwen Just the logo fixed at 40, Klein
 fixed at 4** (distilled; a steps override only applies to Extend).
 
 ## Batch: a whole folder of photos
@@ -269,9 +275,27 @@ Honest batch limits:
 - There is no multiple-prompt batch. With no image, Candidates already
   covers several takes on one prompt.
 
-## Edit (FLUX.2 Klein reference edit)
+## Edit (Qwen or Klein)
 
-ComfyUI's official Klein 4B distilled image-edit graph: the reference is
+A visible **Model** picker after the edit modes and before the prompt,
+remembered separately for Whole image and Just the logo. **Qwen** is the
+base Qwen-Image 2.1 instruction editor in ComfyUI's official core graph —
+the exact INT8 trio (7.26 + 9.35 + 0.68 = 17.29 GB), no outpaint LoRA, no
+prompt enhancer, your instruction sent exactly as typed, CFG 1, Euler/simple,
+**25 fixed steps** (40 for Just the logo), a 32px grid and a pixel-budget
+resolution: 16 GB Standard 1536 (about 2.36 MP), Safe 992; 12 GB Standard
+992, Safe 768. A computed 1024px side is stepped around, extreme shapes
+under a 128px short side are refused, and an out-of-VRAM Standard run
+retries once in Safe with the same seed and model. On 16 GB it uses the same Qwen
+pack as wallpapers — **zero new downloads when that pack is installed** — and the
+dynamic default when installed. On 12 GB Whole image still defaults to
+Klein, while Just the logo defaults to Qwen once the optional pack is in.
+8 GB is Klein only (Qwen's text encoder alone is 9.35 GB). A missing
+explicit Qwen is a plain Models error, never a silent Klein. **Qwen Edit
+has not been run in PanGen on a real GPU yet.** A reused ComfyUI too old
+for `QwenImage21Cache` (v0.37+) is named plainly before anything runs.
+
+**Klein (fast)** is ComfyUI's official Klein 4B distilled image-edit graph: the reference is
 scaled inside the graph to about **1 MP on a 16px grid** (Safe 0.6 MP),
 ReferenceLatent conditioning, CFG 1, euler, **4 steps**, normal VAE decode.
 An out-of-VRAM run retries once at 0.6 MP. The final file is Lanczos-sized
@@ -279,7 +303,7 @@ back to the **exact original dimensions**; the UI pills and sidecar record
 the native size ComfyUI actually returned, not an estimate. Extreme shapes
 whose short side would fall below 128px at 1 MP are refused clearly.
 
-This is not inpainting. **Klein regenerates the whole frame** from your
+This is not inpainting. **Either model regenerates the whole frame** from your
 image as a reference, so untouched areas are not pixel-preserved and exact
 text, spelling, colours, faces, and fine detail can drift. Proofread logos
 letter by letter and judge at zoom. There are deliberately no strength,
@@ -288,8 +312,14 @@ support them meaningfully. Output is opaque; transparent input is
 flattened onto white and labelled, and the optional transparent download
 is a best-effort flood fill from a plain solid background only.
 
-The edit graph is ComfyUI's official template, implemented node for node
-and unit-tested, but it has **not been GPU-tested in this app yet**.
+Prompt tips: one clear instruction, name what to keep, and put exact
+words in quotes. The wallpaper steps override is ignored for Edit. Qwen's
+documented ratios stop at 16:9/9:16; PanGen deliberately does not add an
+invented aspect cap (ultrawide screenshots, panoramas and wide logos are
+real Edit work, the pixel budget stays fixed, and an out-of-VRAM run
+retries once in Safe), but shapes far beyond 16:9 are unverified and can
+drift or fail — judge one before batching them. Only the 128px short-side
+floor refuses a shape.
 
 ## Create
 
@@ -412,16 +442,16 @@ photo composited back. Use the Upscale tool for a real AI upscale: a single
 **Just the logo (1.3).** Edit image, then **Just the logo**: drop a
 screenshot or photo of an existing logo, leave **Extra instructions
 (optional)** blank if you like, and press Generate once. Stage 1 is the
-official FLUX.2 Klein reference edit with a built-in extraction prompt
-(anything typed is added verbatim as extra instructions): Klein isolates
-only the complete main logo, centred and uncropped, on one plain flat key
+picked model — Qwen (same position, same size, fidelity first, 40 steps)
+or the official FLUX.2 Klein reference edit (centred, 4 steps) — with a
+built-in extraction prompt (anything typed is added verbatim as extra
+instructions), isolating only the complete main logo on one plain flat key
 colour. The key colour is not blindly green — PanGen measures how much
 saturated green, blue and magenta the source already contains (the same
 thresholds the key-screen cleanup uses) and asks for whichever is least
-present, so a green logo never gets a green screen. Klein generates at
-about 1 MP (Safe 0.6 MP, 4 steps) and is sized back to the exact original
+present, so a green logo never gets a green screen. Stage 1 is sized back to the exact original
 size; that opaque, untrimmed picture is kept beside the result as a
-fallback (**Klein intermediate (opaque)** on the card). Stage 2 removes
+fallback, named for the model that made it on the card. Stage 2 removes
 the background with the same shared cutout as Remove background: a
 confident green/blue/magenta key screen is cleaned up properly first
 (counters, glow and outline included); otherwise BiRefNet runs on CPU if
@@ -438,7 +468,7 @@ recorded seed, like every rerun), Delete (final PNG, sidecar, history row
 and intermediate together), batch ZIP and the chosen output folder all
 work as usual, and the card shows the transparent result on a
 checkerboard. Auto never routes here — an ordinary edit that mentions a
-logo stays an ordinary edit. The honest caveat: Klein redraws the whole
+logo stays an ordinary edit. The honest caveat: either model redraws the whole
 frame rather than cutting your pixels out, so this is not pixel-exact and
 exact text, spelling, colours and fine detail can drift. Proofread the
 result letter by letter at zoom. Raster PNG, never vector.
@@ -522,21 +552,22 @@ seed, one candidate), **Use as input** loads the result itself, and
 into history, so tweaking an Edit/Extend means adding the photo again.
 **Delete**, on a result card or in History, asks once and then removes the
 history entry and the actual output PNG (with its sidecar, thumbnail and
-transparent companion or Just the logo Klein intermediate); **Remove record only** and **Clear history list**
+transparent companion or Just the logo stage-1 intermediate); **Remove record only** and **Clear history list**
 keep the PNGs. Only safe output-folder PNG names can be deleted this way —
 never inputs, models or anything outside `output/`.
 Removing a record or clearing the list never deletes an output PNG. A
 missing JSON file reads as empty; a corrupt one is first preserved beside
 it as a content-hashed `.corrupt-*.bak` backup that later writes do not
 overwrite. Output PNGs, sidecars and JSON writes are atomic, and new
-sidecars/History entries carry PanGen 1.5.1; old entries keep their recorded version.
+sidecars/History entries carry PanGen 1.6; old entries keep their recorded version.
 
 **Saved prompts** (`app-data/presets.json`) keep a name, the prompt, and
 the full current settings. Saving the same name replaces it; Apply and
 Delete are one click.
 
 **Models** lists every pack file by file — Qwen 2.1 Outpaint (about
-17.6 GB, five files including both LoRAs, 16 GB only), FLUX.1 Fill Q6_K / Q8_0 / Q3_K_S plus the shared FLUX
+17.6 GB, five files including both LoRAs, 16 GB only), Qwen 2.1 Edit
+(12GB) (the 17.29 GB base trio only, optional and unticked), FLUX.1 Fill Q6_K / Q8_0 / Q3_K_S plus the shared FLUX
 text encoders and VAE, FLUX.2 Klein 4B Edit + Create (about 12.5 GB),
 **AI Upscale** (RealESRGAN + Remacri, about 134 MB, ComfyUI
 `models/upscale_models/`), and **AI Background Removal**
@@ -613,7 +644,7 @@ canvases are guarded, solid-background flood fill votes on the whole border
 instead of trusting a subject in one corner, and background cancellation is
 checked before saving. The loopback backend rejects foreign browser origins
 and non-loopback hosts, serves only strict non-hidden output PNGs (no
-traversal or symlinks), and `/health` reports version 1.5.1, build hash,
+traversal or symlinks), and `/health` reports version 1.6, build hash,
 profile and startup/current config fingerprints.
 
 ## Licences
@@ -634,7 +665,7 @@ profile and startup/current config fingerprints.
   candidates to 1, and close and reopen PanGen after an OOM. On 8 GB, watch system
   RAM too; heavy disk swapping means close everything else.
 - **A model is missing:** open **Models** in the app and download the pack
-  there, or run `PanGen-Setup-1.5.1.exe` again and turn on the exact
+  there, or run `PanGen-Setup-1.6.exe` again and turn on the exact
   toggle the error names. Either way partials resume and finished files
   are skipped at exact size. If a newly downloaded model does not appear
   in the chooser, close and reopen PanGen; a newly installed

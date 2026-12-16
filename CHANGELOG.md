@@ -7,9 +7,9 @@ A panhead2016 production from Panhead Industries. All rights reserved, and sever
 - **0.1–0.24** are retroactive numbers for the development builds made before PanGen had proper version numbers.
 - Each separately packaged and delivered rebuild gets its own 0.x number, including builds that turned out broken and separately delivered hotfixes. Plans, research, and unbuilt ideas do not get version numbers.
 - **1.0** was the first numbered release.
-- **1.1, 1.2, 1.3, 1.4, 1.5, 1.5.1…** are smaller releases and bugfixes.
+- **1.1, 1.2, 1.3, 1.4, 1.5, 1.5.1, 1.6…** are smaller releases and bugfixes. An AMD **1.6-beta.1** pre-release also exists; stable 1.6 is this Qwen Edit release, and the next AMD beta will be **1.7-beta**.
 - **2.0** will be the next major release.
-- These notes end at **PanGen 1.5.1**.
+- These notes end at **PanGen 1.6**.
 
 Model weights have always downloaded separately rather than being bundled with the program. Outputs are PNG.
 
@@ -490,6 +490,27 @@ Setup wrote down where it installed PanGen every single time, and then never rea
 ### QA and honest limits
 - Automated tests cover the registered install valid, stale, missing, corrupt and under the old key, the full priority order, older, same and newer wording, the AMD beta refusal, 1.5 reading v1.5.1 and expecting exactly `PanGen-Setup-1.5.1.exe`, and the model rename proving route IDs and prompt bytes unchanged. Setup fresh, with an existing install detected, and refusing an AMD folder, plus About, were rendered and inspected.
 - No real Windows proof yet: the real registry on a real PC, the true 1.5-to-1.5.1 updater jump, and SmartScreen's mood about an unsigned Setup all still need their own check. The pan knows where it lives; Windows may still ask who signed it. Nobody did.
+
+## 1.6 — Qwen does the editing
+**December 16, 2026**
+
+Klein was fast and did not always listen. Qwen listens better. One honest limit first: **Qwen Edit has not been run in PanGen on a real GPU yet** — the graph is ComfyUI's official core Qwen-Image 2.1 base Image Edit template, unit-tested node for node, but speed, memory and quality on a real card are still the real check.
+
+### Added
+- **Qwen** beside **Klein (fast)** in a visible Model picker after the edit modes and before the prompt, for Whole image, Just the logo and an Auto edit. Whole image and Just the logo remember separate picks, and neither is the wallpaper model. Qwen is the base Qwen-Image 2.1 instruction editor: no outpaint LoRA, no prompt enhancer, no mask, your instruction sent exactly as typed, CFG 1, Euler/simple, 25 fixed steps for Edit and 40 for Just the logo. The wallpaper steps override is ignored there, and the size line says so.
+- **16 GB: zero new downloads** if the Qwen pack is installed — Edit uses the exact INT8 trio already on disk (7.26 + 9.35 + 0.68 = 17.29 GB), LoRAs not required. Qwen is the dynamic default for Whole image and Just the logo when installed, Klein otherwise. Standard is a 1536 pixel budget (about 2.36 MP, 32px grid), Safe 992.
+- **12 GB: an optional, unticked Qwen 2.1 Edit (12GB) pack** in Setup and Models, 17.29 GB with the Qwen Research License tick, Edit and Just the logo only — **no Qwen wallpaper**. About 1 MP (992 budget, Safe 768) and slow; measured on real RTX 3060 12 GB cards in ComfyUI with 32 GB system RAM, 16 GB RAM untested, and not yet run in PanGen itself. Whole image still defaults to Klein; Just the logo defaults to Qwen once the pack is installed, because lettering is what it was downloaded for.
+- **8 GB: Klein only.** Qwen's text encoder alone is 9.35 GB, and the app says so instead of offering a download that cannot work.
+- Explicit means explicit. A missing Qwen stays selectable and refuses plainly, naming its pack in Models — PanGen never quietly uses Klein instead. Downloading Qwen later updates a default nobody picked; an explicit pick stays. Old History, saved prompts and queues were Klein and rerun Klein exactly; new History Rerun restores the exact model that ran, and a missing or wrong-profile model is named, never substituted. Batch tokens tell Qwen work from Klein work, with Klein's old tokens unchanged.
+- Just the logo kept its whole second stage — least-present key colour, key cleanup, BiRefNet, flood fallback, trim, transparent PNG and the opaque intermediate, now named for the model that made it. Qwen's stage-1 prompt is fidelity first: same position, same size, exact spelling, everything else replaced by the key colour. Candidates, seeds, real sampler steps, terminal progress, cancel before saving, batches, History, sidecars and one out-of-VRAM Safe retry with the same seed and model work for both models. A computed 1024px side is stepped around, extreme shapes under a 128px short side are refused, the actual native size is recorded, and the final file is the exact original size.
+- A reused ComfyUI folder too old for Qwen Edit's `QwenImage21Cache` node (ComfyUI v0.37 or newer has it; Setup downloads the latest portable but reuses an existing folder) is named plainly before anything is uploaded. The cache is never silently dropped. Shared Qwen files are removal-safe per profile, so removing one profile's pack never keeps 17.29 GB for a pack that card cannot run, or deletes files a usable pack still needs.
+- Help & limits says when to use which, that the whole frame is regenerated and faces and text can drift, and the plain prompt tips: one clear instruction, name what to keep, exact words in quotes. Wallpaper, Create, Paint area and Remove background are unchanged — Klein Edit/Create graphs, the Qwen wallpaper graph and Klein's logo prompt are pinned byte for byte by golden hashes.
+- Version 1.6 everywhere current work is recorded, including Windows metadata 1.6.0.0; the backend build-hash handshake remains. Numbering, plainly: an AMD 1.6-beta.1 pre-release already exists, stable 1.6 is Qwen Edit, and the next AMD beta will be 1.7-beta. Stable Setup and update mode both refuse an AMD beta folder (an amd-* profile or a beta version registered for that exact folder), so this release cannot wipe an AMD install; choose a different folder for stable.
+
+### QA and honest limits
+- 276 Python tests and 397 C# checks cover the catalog, resolver, defaults, route plans, the Qwen graph with no LoRA, verbatim prompts, geometry guards, fake-ComfyUI Edit and logo workers, out-of-VRAM and cancel, History and Rerun, packs and shared removal, goldens, settings, legacy files, payloads, batch tokens and Help.
+- Qwen's documented ratios stop at 16:9/9:16. No invented aspect cap was added — ultrawide screenshots, panoramas and wide logos are real work, the pixel budget is fixed, out-of-VRAM retries once in Safe, and only the 128px short-side floor refuses — but extreme shapes are unverified and can drift or fail.
+- No real GPU proof yet, said again because it is the whole point of the next check: one Qwen edit and one logo on a real 16 GB card, proofread at zoom, before a huge batch. The whole frame is regenerated either way, so faces, exact text and fine detail can drift. Raster PNG, never vector.
 
 ---
 

@@ -10,7 +10,7 @@ namespace LocalGenerator;
 
 public enum RunMode { Launcher, Installer, Uninstaller }
 
-public enum Pack { Qwen, FillQ6, FillQ8, FillQ3, Klein, Upscale, BackgroundRemoval }
+public enum Pack { Qwen, QwenEdit, FillQ6, FillQ8, FillQ3, Klein, Upscale, BackgroundRemoval }
 
 public static class Logic
 {
@@ -23,7 +23,7 @@ public static class Logic
     /// the versioned deliverable names in build.sh are pinned to it
     /// by the tests.  This never replaces the backend build-hash
     /// handshake, which is what proves the code on disk is running.
-    public const string Version = "1.5.1";
+    public const string Version = "1.6";
     public const string DisplayName = AppName + " " + Version;
     public const string SetupFileName = "PanGen-Setup-" + Version + ".exe";
     /// The name before 2026-12-14, for migration only: detecting an
@@ -89,6 +89,17 @@ public static class Logic
     public static string ProfileForVram(int vramMib) =>
         vramMib >= 14000 ? "16gb" : vramMib >= 11500 ? "12gb" : "8gb";
 
+    /// Setup's graphics line, always naming the profile selected
+    /// now -- a hand-picked profile must not leave "the safe 8 GB
+    /// profile is selected" standing under a 12 GB choice.
+    public static string GpuProfileNote(string name, int vramMib, string profile)
+    {
+        string selected = profile.Replace("gb", " GB") + " profile selected";
+        return vramMib > 0
+            ? $"Detected: {name}, {vramMib:N0} MiB VRAM. {selected}."
+            : $"Could not detect VRAM with nvidia-smi. {selected}. Change it if you know better.";
+    }
+
     // 8GB needs --lowvram; 12GB fits Q3/Klein with CPU encoders, so it
     // keeps only the headroom; 16GB gets neither.
     public static string[] ComfyVramArgs(string profile) => profile switch
@@ -108,7 +119,9 @@ public static class Logic
         return (line[..i].Trim(), mib);
     }
 
-    // Recommended defaults. 16GB: Qwen (the wallpaper default) + Klein,
+    // Recommended defaults.  QwenEdit is in none of them: 17.29 GB,
+    // slow and untested in PanGen is an explicit tick, never a
+    // surprise.  16GB: Qwen (wallpaper and edit) + Klein,
     // FLUX Fill Q6_K left unchecked (it is still required for masked/brush
     // edits, so its description says so). 8/12GB: Klein (the edit-focused
     // route), Q3_K_S unchecked. The two small add-ons — AI Upscale and
@@ -121,6 +134,7 @@ public static class Logic
     public static bool IsFill(Pack p) => p is Pack.FillQ6 or Pack.FillQ8 or Pack.FillQ3;
     // Add-ons alone are not a wallpaper install.
     public static bool IsWallpaper(Pack p) => p == Pack.Qwen || IsFill(p);
+    public static bool IsQwen(Pack p) => p is Pack.Qwen or Pack.QwenEdit;
 
     // The upscale pack bundles 4x_foolhardy_Remacri (CC BY-NC-SA 4.0,
     // personal/non-commercial) alongside RealESRGAN (BSD-3-Clause), so it
@@ -141,6 +155,7 @@ public static class Logic
     public static long PackBytes(Pack p) => p switch
     {
         Pack.Qwen => 17_609_000_000L, // includes the 159 MB v1 LoRA in the same pack
+        Pack.QwenEdit => 17_290_000_000L, // the base trio exactly: 7.26 + 9.35 + 0.68 GB
         Pack.FillQ6 => 9_860_000_000L,
         Pack.FillQ8 => 12_700_000_000L,
         Pack.FillQ3 => 5_240_000_000L,
@@ -156,13 +171,21 @@ public static class Logic
     {
         var set = packs.ToHashSet();
         long total = set.Sum(PackBytes);
+        // Both Qwen packs can never be ticked on one profile, but
+        // the estimate still counts their shared trio once.
+        if (set.Contains(Pack.Qwen) && set.Contains(Pack.QwenEdit))
+            total -= PackBytes(Pack.QwenEdit);
         if (set.Any(IsFill)) total += FillSharedBytes;
         if (needsComfy) total += ComfyBytes;
         return total;
     }
 
-    public static string InstallMode(bool wallpaper, bool logoGeneral) =>
-        wallpaper && logoGeneral ? "all" : logoGeneral ? "logo_general" : "wallpaper";
+    public static string InstallMode(bool wallpaper, bool logoGeneral,
+        bool qwenEdit = false) =>
+        wallpaper && (logoGeneral || qwenEdit) ? "all"
+        : logoGeneral ? "logo_general"
+        : qwenEdit ? "qwen_edit"   // never "wallpaper" for an edit-only pack
+        : "wallpaper";
 
     // The Fill file install.json should name, best first, or null when no
     // Fill pack was selected this run.

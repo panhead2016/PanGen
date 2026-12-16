@@ -43,7 +43,7 @@ public readonly struct PanVersion : IComparable<PanVersion>
     public bool IsValid => _parts is { Length: >= 2 };
 
     /// "v1.5", "1.5" and "V1.10" parse; "1", "1.x", "1.5-beta",
-    /// "v1.5.2.3", "" and anything with words in it do not.  A tag
+    /// "v1.6.2.3", "" and anything with words in it do not.  A tag
     /// that does not parse is simply not an update.
     public static bool TryParse(string? text, out PanVersion version)
     {
@@ -595,14 +595,19 @@ public sealed record UpdateRequest(string InstallDir, int? WaitPid)
     }
 }
 
-/// Which model packs an install already has, judged locally by the
-/// files only that pack owns (the shared FLUX encoders can never make
-/// Q8 look installed).  Update mode reports this and touches none of
+/// Which model packs an install already has, judged locally: a file
+/// only that pack owns, or the whole pack present (the 12 GB Qwen
+/// Edit trio is all shared with Outpaint, so unique-file judging
+/// alone would never see it; the shared FLUX encoders alone still
+/// cannot make a Fill quant look installed, because its GGUF is
+/// missing).  Profile-aware when the profile is known, so the trio
+/// on 16 GB reports Outpaint and on 12 GB reports Qwen Edit.  Update mode reports this and touches none of
 /// it: finished models, partials and download state are left exactly
 /// as they are, and no model server is even asked.
 public static class UpdateModels
 {
-    public static List<Pack> Detected(string comfyDir, Func<string, bool>? exists = null)
+    public static List<Pack> Detected(string comfyDir, Func<string, bool>? exists = null,
+        string? profile = null)
     {
         exists ??= path =>
         {
@@ -614,14 +619,28 @@ public static class UpdateModels
         var owners = byPack.Values.SelectMany(i => i)
             .GroupBy(i => i.Destination, StringComparer.OrdinalIgnoreCase)
             .ToDictionary(g => g.Key, g => g.Count(), StringComparer.OrdinalIgnoreCase);
+        bool Offered(Pack pack) => profile switch
+        {
+            "16gb" => pack != Pack.QwenEdit,
+            "12gb" => pack != Pack.Qwen,
+            "8gb" => pack is not (Pack.Qwen or Pack.QwenEdit),
+            _ => true,
+        };
+        bool qwenTrio = byPack[Pack.QwenEdit].All(i => exists(i.Destination));
         return byPack
-            .Where(kv => kv.Value.Any(i => owners[i.Destination] == 1 && exists(i.Destination)))
+            .Where(kv => Offered(kv.Key)
+                && (kv.Value.Any(i => owners[i.Destination] == 1 && exists(i.Destination))
+                    || (kv.Value.Count > 0 && kv.Value.All(i => exists(i.Destination)))
+                    // The trio alone on 16 GB is still the Qwen pack's
+                    // files (Edit works; the LoRAs are the missing bit).
+                    || (kv.Key == Pack.Qwen && qwenTrio)))
             .Select(kv => kv.Key).ToList();
     }
 
     public static string Name(Pack pack) => pack switch
     {
         Pack.Qwen => "Qwen 2.1 Outpaint",
+        Pack.QwenEdit => "Qwen 2.1 Edit (12GB)",
         Pack.FillQ6 => "FLUX.1 Fill Q6_K",
         Pack.FillQ8 => "FLUX.1 Fill Q8_0",
         Pack.FillQ3 => "FLUX.1 Fill Q3_K_S",

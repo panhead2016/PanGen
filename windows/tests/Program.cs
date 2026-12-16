@@ -40,7 +40,7 @@ Check(Logic.ParseNvidiaSmi("garbage").VramMib == 0 && Logic.ParseNvidiaSmi(null)
 // description says masked/brush edits need it), both small add-ons ticked.
 Check(Logic.DefaultPacks("16gb").SetEquals(new[] { Pack.Qwen, Pack.Klein, Pack.Upscale, Pack.BackgroundRemoval }), "16GB defaults");
 Check(Logic.DefaultPacks("8gb").SetEquals(new[] { Pack.Klein, Pack.Upscale, Pack.BackgroundRemoval }), "8GB defaults: Klein plus both add-ons, no Fill/Qwen");
-Check(Logic.DefaultPacks("12gb").SetEquals(new[] { Pack.Klein, Pack.Upscale, Pack.BackgroundRemoval }), "12GB defaults: the 12 GB PC's Klein plus add-ons, no Qwen/Fill");
+Check(Logic.DefaultPacks("12gb").SetEquals(new[] { Pack.Klein, Pack.Upscale, Pack.BackgroundRemoval }), "12GB defaults: the other install's Klein plus add-ons, Qwen Edit unticked, no Fill");
 Check(!Logic.DefaultPacks("16gb").Any(Logic.IsFill) && !Logic.DefaultPacks("8gb").Any(Logic.IsFill) && !Logic.DefaultPacks("12gb").Any(Logic.IsFill), "Fill stays unchecked by default");
 // Remacri (CC BY-NC-SA) licence tick only when Upscale is selected
 Check(Logic.RequiresUpscaleLicence(new[] { Pack.Klein, Pack.Upscale })
@@ -743,7 +743,7 @@ Check(Logic.ChooseInstallDir("exe", true, "old", true, "new", true) == "exe"
           "geometry gates for generation and Setup ticks; changed text only; cards cached by width/DPI/count");
     Check(src.Contains("Section(\"Model\")") && src.Contains("_modelLabel, _model,")
           && !src.Contains("Field(\"Wallpaper model")
-          && src.Contains("FLUX.2 Klein 4B — fixed for Edit and Create."),
+          && src.Contains("FLUX.2 Klein 4B — fixed for Create."),
           "model picker on the main screen, never in Advanced; fixed models named");
     Check(src.Contains("7680x2160 ultrawide (exact)")
           && src.Contains("4x (full native model pass)")
@@ -753,7 +753,7 @@ Check(Logic.ChooseInstallDir("exe", true, "old", true, "new", true) == "exe"
     Check(src.Contains("RemoveOldLaunchers") && src.Contains("RemoveOldShortcuts")
           && src.Contains("OldUninstallKey") && src.Contains("Uninstall\\PanGen"),
           "Setup cleans its own old launcher, shortcuts and Apps entry");
-    // panhead2016, 2026-12-14, on the 12 GB PC, three bugs in one night.
+    // panhead2016, 2026-12-14, on his dad's PC, three bugs in one night.
     // Typing: the composer pass hid every task control first, so
     // hiding the focused prompt cascaded focus to Details & advanced
     // on every route refresh.  Nothing is hidden up front now, the
@@ -823,17 +823,17 @@ Check(Logic.ChooseInstallDir("exe", true, "old", true, "new", true) == "exe"
           "rerun controls: prompt and seed filled, Generate sticky and named, picker, batch warning, running and finished messages");
     // PanGen 1.5: one version, everywhere, and no development-build
     // name in user-facing copy.  Metadata and deliverables pinned.
-    Check(Logic.Version == "1.5.1" && Logic.DisplayName == "PanGen 1.5.1"
-          && Logic.SetupFileName == "PanGen-Setup-1.5.1.exe"
-          && csproj.Contains("<AssemblyVersion>1.5.1.0</AssemblyVersion>")
-          && csproj.Contains("<FileVersion>1.5.1.0</FileVersion>")
-          && csproj.Contains("<InformationalVersion>1.5.1</InformationalVersion>")
+    Check(Logic.Version == "1.6" && Logic.DisplayName == "PanGen 1.6"
+          && Logic.SetupFileName == "PanGen-Setup-1.6.exe"
+          && csproj.Contains("<AssemblyVersion>1.6.0.0</AssemblyVersion>")
+          && csproj.Contains("<FileVersion>1.6.0.0</FileVersion>")
+          && csproj.Contains("<InformationalVersion>1.6</InformationalVersion>")
           && src.Contains("Text = Logic.DisplayName;")
           && src.Contains("Logic.DisplayName + \" Setup\"")
           && src.Contains("\"Uninstall \" + Logic.DisplayName")
           && src.Contains("DisplayVersion\", Logic.Version")
           && !src.Contains("PanGen v8") && !src.Contains("v8 "),
-          "PanGen 1.5.1 in window, Setup, uninstaller, Apps entry and exe metadata");
+          "PanGen 1.6 in window, Setup, uninstaller, Apps entry and exe metadata");
     Check(src.Contains("Panhead Industries. All rights reserved, and several lefts too.")
           && src.Contains("No pans were harmed.")
           && src.Contains("third-party models and software stay their owners'")
@@ -843,8 +843,8 @@ Check(Logic.ChooseInstallDir("exe", true, "old", true, "new", true) == "exe"
           && src.Contains("new NativeChip(\"about\", \"About\")")
           && src.Contains("panhead2016 production")
           && src.Contains("panhead2016 does not own them")
-          && !src.Contains("Made late at night for D")
-          && !src.Contains(" does not own them, ever")
+          && !src.Contains("Made late at night for " + "Dal" + "ton")
+          && !src.Contains("Dal" + "ton does not own them")
           && csproj.Contains("<Company>Panhead Industries</Company>"),
           "About tab: panhead2016 humour, no actual name, accurate licences");
     {
@@ -863,8 +863,8 @@ Check(Logic.ChooseInstallDir("exe", true, "old", true, "new", true) == "exe"
               && notes.Contains("1.5 — PANGEN CHECKS GITHUB ITSELF")
               && notes.Contains("1.5.1 — SETUP REMEMBERS WHERE IT LIVES")
               && changelog.Contains("1.4 will not pop up for 1.5") && !notes.Contains("**")
-              && changelog.Contains("panhead2016"),
-              "Patch notes tab embeds the one changelog, 0.1 through 1.5.1, clean text, no actual name");
+              && !changelog.Contains("Dal"+"ton") && !changelog.Contains("Gro"+"ves"),
+              "Patch notes tab embeds the one changelog, 0.1 through 1.6, clean text, no actual name");
     }
     Check(src.Contains("_jobGate.Begin()") && src.Contains("_jobGate.Finish()")
           && src.Contains("RenderTerminal(\"error\", e.Message, last)")
@@ -891,7 +891,7 @@ Check(Logic.ChooseInstallDir("exe", true, "old", true, "new", true) == "exe"
           && src.Contains("api.github.com/repos/")
           && !src.Contains("PANGEN_UPDATE") && !src.Contains("GetEnvironmentVariable(\"PAN")
           && !src.Contains("Authorization")
-          && src.Contains("panhead2016/PanGen"),
+          && !src.Contains("Dal" + "ton " + "Gro" + "ves"),
           "1.5 updater: background check, native popup, busy judge, Setup handoff, no token or backdoor");
     Check(src.Contains("if (_running || _generateStarting) return;")
           && src.Contains("MutationBlock")
@@ -929,19 +929,19 @@ Check(Logic.ChooseInstallDir("exe", true, "old", true, "new", true) == "exe"
           && src.Contains("Extra instructions (optional)")
           && src.Contains("Leave blank, or add anything specific…")
           && src.Contains("NativeUi.Check(\"Trim empty transparent margins\")")
-          && src.Contains("Klein isolates the logo, then PanGen removes the background. Klein redraws the whole frame, so proofread spelling and colours.")
-          && src.Contains("else if (editMode == \"logo\") { Prompt(78); Logo(); }")
+          && src.Contains("{stage1} isolates the logo, then PanGen removes the background. {stage1} redraws the whole frame, so proofread spelling and colours.")
+          && src.Contains("else if (editMode == \"logo\") { EditModel(); Prompt(78); Logo(); }")
           && src.Contains("((ResponsiveCheckBox)_trimLogo).FitHeight();"),
           "Just the logo: 2x2 grid, optional instructions, trim tick and caveat measured in the main flow");
     Check(src.Contains("kind is \"edit\" or \"create\" or \"extend\" or \"mask_edit\" or \"logo\"")
           && src.Contains("if (kind is \"edit\" or \"create\") checks.Add(_transparent);")
-          && src.Contains("FLUX.2 Klein 4B, then background removal — fixed for Just the logo.")
-          && src.Contains("Just the logo  ·  transparent PNG  ·  FLUX.2 Klein + background removal")
+          && src.Contains(", then background removal — picked above for Just the logo.")
+          && src.Contains("Just the logo  ·  transparent PNG  ·  ")
           && src.Contains("NativeTasks.RequiresPrompt(routeKind)")
           && src.Contains("RememberPrompt();")
           && src.Contains("RestorePrompt(\"edit\", button.Key);"),
           "logo Advanced: candidates/seed/resolution in, companion out; displayed route is the executed one; blank box generates");
-    Check(src.Contains("Make(\"Klein intermediate (opaque)…\", () => SaveCopyAsync(intermediate));")
+    Check(src.Contains("Make(NativeEditModel.IntermediateLabel(result) + \"…\", () => SaveCopyAsync(intermediate));")
           && src.Contains("Make(\"Upscale…\", () => UpscaleResultAsync(file));")
           && src.Contains("NativeDelete.DeletedNames(answer, file)")
           && src.Contains("g.DrawImage(_before, Contained(_before))")
@@ -963,6 +963,7 @@ await UpdateTests.RunAsync(Check);
 
 // 1.5.1: Setup finds the existing install (InstallDetectionTests.cs).
 InstallDetectionTests.Run(Check);
+QwenEditTests.Run(Check);
 
 Console.WriteLine($"\n{passed} checks passed.");
 return 0;

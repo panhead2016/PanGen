@@ -113,7 +113,7 @@ class ThumbnailTests(unittest.TestCase):
         return w.output_thumbnail(name, self.output, self.data)
 
     def test_transparent_previews_transparent_and_old_cache_is_ignored(self):
-        # the 12 GB PC's case: the pre-fix 360px JPEG is sitting there, fresher
+        # the other install's case: the pre-fix 360px JPEG is sitting there, fresher
         # than the source, full of glitch bars.  No manual cache delete.
         _glitch_logo().save(self.output / "logo.png")
         self.thumbs.mkdir(parents=True)

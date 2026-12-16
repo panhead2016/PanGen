@@ -136,6 +136,15 @@ public static class InstallDetection
         || (SaneVersion(displayVersionForFolder) ?? "")
             .Contains("-beta", StringComparison.OrdinalIgnoreCase);
 
+    /// Update mode's AMD guard, the same evidence as normal Setup:
+    /// the folder's own amd-* profile, or a beta DisplayVersion
+    /// registered for that exact folder (never another folder's).
+    public static bool UpdateRefused(string? profile, string root,
+        RegisteredInstall? registered) =>
+        IsAmdBeta(profile,
+            registered != null && SameFolder(root, registered.Folder)
+                ? registered.DisplayVersion : null);
+
     /// The folder note and whether Install may run there.
     /// `displayVersionForFolder` must already be scoped by the caller
     /// to the registered folder: a manually chosen other folder gets

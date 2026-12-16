@@ -58,7 +58,7 @@ static class UpdateTests
               && V("1.5.1") > V("1.5") && V("2.0") > V("1.99"),
               "versions compare numerically: 1.4 < 1.5 < 1.9 < 1.10 < 2.0");
         Check(V("v1.10").ToString() == "1.10" && V("V2.0").ToString() == "2.0"
-              && new[] { "", "1", "1.x", "1.5-beta", "v1.5.2.3", "latest", "1.5 ", null }
+              && new[] { "", "1", "1.x", "1.5-beta", "v1.6.2.3", "latest", "1.5 ", null }
                   .Count(s => PanVersion.TryParse(s, out _)) == 1,
               "tag spelling kept (1.10, never 1.1); malformed tags refused");
         Check(UpdateRules.ShouldPrompt(V("1.6"), V("1.5"), null)

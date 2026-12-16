@@ -313,7 +313,7 @@ public class BufferedPanel : Panel
 }
 
 /// A scroll area that really scrolls (panhead2016, 2026-12-14, on his
-/// 12 GB PC: "You can't scroll on the right side where the history
+/// dad's PC: "You can't scroll on the right side where the history
 /// is").  Reproduced in Wine with six result cards: no scrollbar at
 /// all and the wheel did nothing.  Two separate causes, both fixed
 /// here and in WheelRouting below:

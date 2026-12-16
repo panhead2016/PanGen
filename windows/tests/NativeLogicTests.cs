@@ -28,7 +28,8 @@ static class NativeLogicTests
         && a.AlsoMake.SequenceEqual(b.AlsoMake) && a.MaskFeather == b.MaskFeather
         && a.UpscaleScale == b.UpscaleScale && a.UpscaleWidth == b.UpscaleWidth
         && a.UpscaleModel == b.UpscaleModel && a.BackgroundMethod == b.BackgroundMethod
-        && a.TrimLogo == b.TrimLogo;
+        && a.TrimLogo == b.TrimLogo
+        && a.EditModel == b.EditModel && a.LogoModel == b.LogoModel;
 
     public static void Run(Action<bool, string> Check)
     {
@@ -44,7 +45,7 @@ static class NativeLogicTests
               "native settings defaults (blank seed/steps, RealESRGAN, AI cutout, logo margins trimmed)");
         Check(Keys(fresh.ToJson()) == "action,output,resolution,model,attempts,seed,steps,"
               + "guidance,transparent,ultrawide_7680,auto_fallback,alsomake,mask_feather,"
-              + "upscale_scale,upscale_width,upscale_model,background_method,trim_logo",
+              + "upscale_scale,upscale_width,upscale_model,background_method,trim_logo,edit_model,logo_model",
               "settings JSON keys are exactly Python SETTINGS_KEYS, trim_logo included");
 
         var full = new NativeSettings
@@ -98,7 +99,7 @@ static class NativeLogicTests
             Attempts = 2, Seed = 100, AlsoMake = new List<string> { "mac" },
         };
         var route = Wire(NativePayload.RouteBody(settings, "quiet lake", true, false, true, null));
-        Check(Keys(route) == "has_image,action,output,prompt,has_mask,batch,mask_feather,"
+        Check(Keys(route) == "has_image,action,output,prompt,has_mask,batch,resolution,edit_model,logo_model,mask_feather,"
               + "upscale_scale,upscale_width,upscale_model,background_method,input_size"
               && NativeJson.Bool(route, "has_image") == true && NativeJson.Bool(route, "batch") == true
               && NativeJson.Str(route, "action") == "extend" && route["input_size"] == null,
@@ -628,8 +629,8 @@ static class NativeLogicTests
               && NativeJson.Obj(gb12.Presets, "iphone")?["qwen"] == null
               && Size(NativeJson.Obj(NativeJson.Obj(gb12.CreatePlans, "3840"), "standard")?["native"]) == "1632x912"
               && Size(NativeJson.Obj(NativeJson.Obj(gb12.CreatePlans, "square"), "standard")?["native"]) == "1248x1248"
-              && gb12.ProfileNote!.Contains("Qwen stays 16GB-only"),
-              "mirrored 12GB tables: bigger than 8GB, no Qwen, not 16GB");
+              && gb12.ProfileNote!.Contains("no Qwen wallpaper"),
+              "mirrored 12GB tables: bigger than 8GB, optional Qwen Edit, no Qwen wallpaper");
 
         // ---- size detail: native generation versus final file ---------
         var models = Wire(new JsonArray(
@@ -1054,7 +1055,7 @@ static class NativeLogicTests
                   .SequenceEqual(new[] { "a.png" })
               && NativeDelete.DeletedNames(null, "a.png").SequenceEqual(new[] { "a.png" })
               && NativeDelete.ConfirmText("logo.png", false, hasIntermediate: true)
-                  .Contains("opaque Klein intermediate is deleted with it")
+                  .Contains("opaque stage-1 intermediate is deleted with it")
               && !NativeDelete.ConfirmText("logo.png", false).Contains("intermediate"),
               "a delete scrubs transparent and intermediate companions alike, and says so first");
 
@@ -1093,7 +1094,7 @@ static class NativeLogicTests
             ["label"] = toggle + " — detail", ["engine"] = engine,
             ["installed"] = installed,
         };
-        var twelveGbModels = Wire(new JsonArray
+        var timModels = Wire(new JsonArray
         {
             Model("q3_k_s", "FLUX.1 Fill Q3_K_S", false),
             Model("q6_k", "FLUX.1 Fill Q6_K", false),
@@ -1106,17 +1107,17 @@ static class NativeLogicTests
             Model("q3_k_s", "FLUX.1 Fill Q3_K_S", false),
         });
         Check(new[] { "extend", "mask_edit", "edit", "create", "upscale", "background", "logo" }
-                  .All(k => NativeModelGuidance.For(k, k, engaged: false, false, twelveGbModels) == null)
-              && NativeModelGuidance.For(null, "extend", engaged: false, false, twelveGbModels) == null,
+                  .All(k => NativeModelGuidance.For(k, k, engaged: false, false, timModels) == null)
+              && NativeModelGuidance.For(null, "extend", engaged: false, false, timModels) == null,
               "a fresh window nags about no model, default wallpaper task included");
-        Check(NativeModelGuidance.For("upscale", "upscale", true, false, twelveGbModels) == null
-              && NativeModelGuidance.For("background", "background", true, false, twelveGbModels) == null
-              && NativeModelGuidance.For("upscale", "extend", true, false, twelveGbModels) == null,
-              "the 12 GB PC's Upscale and Remove background never hear about wallpaper or Klein models");
-        var twelveGbWallpaper = NativeModelGuidance.For("extend", "extend", true, true, twelveGbModels)!;
-        Check(twelveGbWallpaper.Toggle == "FLUX.1 Fill Q3_K_S"
-              && twelveGbWallpaper.Text.Contains("\"FLUX.1 Fill Q3_K_S\" in Models")
-              && !twelveGbWallpaper.Text.Contains("Q6_K"),
+        Check(NativeModelGuidance.For("upscale", "upscale", true, false, timModels) == null
+              && NativeModelGuidance.For("background", "background", true, false, timModels) == null
+              && NativeModelGuidance.For("upscale", "extend", true, false, timModels) == null,
+              "the other install's Upscale and Remove background never hear about wallpaper or Klein models");
+        var timWallpaper = NativeModelGuidance.For("extend", "extend", true, true, timModels)!;
+        Check(timWallpaper.Toggle == "FLUX.1 Fill Q3_K_S"
+              && timWallpaper.Text.Contains("\"FLUX.1 Fill Q3_K_S\" in Models")
+              && !timWallpaper.Text.Contains("Q6_K"),
               "12GB wallpaper guidance names the light Fill only, never the quant that spills");
         var bigWallpaper = NativeModelGuidance.For(null, "extend", true, true, bigModels)!;
         Check(bigWallpaper.Text.Contains("\"Qwen 2.1 Outpaint\" or \"FLUX.1 Fill Q6_K\""),
@@ -1129,21 +1130,21 @@ static class NativeLogicTests
         Check(NativeModelGuidance.For("extend", "extend", true, true, qwenOnly) == null
               && NativeModelGuidance.For("mask_edit", "mask_edit", true, true, qwenOnly)!.Toggle
                      == "FLUX.1 Fill Q6_K"
-              && NativeModelGuidance.For(null, "mask_edit", true, true, twelveGbModels)!.Text
+              && NativeModelGuidance.For(null, "mask_edit", true, true, timModels)!.Text
                      .Contains("Klein cannot do a painted mask")
-              && !NativeModelGuidance.For(null, "mask_edit", true, true, twelveGbModels)!.Text.Contains("Qwen"),
+              && !NativeModelGuidance.For(null, "mask_edit", true, true, timModels)!.Text.Contains("Qwen"),
               "Qwen satisfies wallpaper but not a painted mask; a refused mask route still explains");
-        Check(NativeModelGuidance.For("edit", "edit", true, false, twelveGbModels)!.Toggle
+        Check(NativeModelGuidance.For("edit", "edit", true, false, timModels)!.Toggle
                   == NativeModelGuidance.KleinToggle
-              && NativeModelGuidance.For("create", "create", true, false, twelveGbModels) != null
-              && NativeModelGuidance.For("edit", "edit", true, true, twelveGbModels) == null
-              && NativeModelGuidance.For("edit", "edit", true, null, twelveGbModels) == null,
+              && NativeModelGuidance.For("create", "create", true, false, timModels) != null
+              && NativeModelGuidance.For("edit", "edit", true, true, timModels) == null
+              && NativeModelGuidance.For("edit", "edit", true, null, timModels) == null,
               "Edit and Create name Klein only when it is known missing");
-        Check(NativeModelGuidance.For("logo", "logo", true, false, twelveGbModels)!.Text
+        Check(NativeModelGuidance.For("logo", "logo", true, false, timModels)!.Text
                   .Contains("so Just the logo cannot run yet")
-              && NativeModelGuidance.For(null, "logo", true, false, twelveGbModels) != null
-              && NativeModelGuidance.For("logo", "logo", true, true, twelveGbModels) == null
-              && NativeModelGuidance.For("logo", "logo", true, null, twelveGbModels) == null,
+              && NativeModelGuidance.For(null, "logo", true, false, timModels) != null
+              && NativeModelGuidance.For("logo", "logo", true, true, timModels) == null
+              && NativeModelGuidance.For("logo", "logo", true, null, timModels) == null,
               "Just the logo names missing Klein in its own sentence, refused route included");
         var unknownModels = Wire(new JsonArray { Model("q3_k_s", "FLUX.1 Fill Q3_K_S", null) });
         Check(NativeModelGuidance.For("extend", "extend", true, true, unknownModels) == null
@@ -1151,14 +1152,14 @@ static class NativeLogicTests
               && NativeModelGuidance.For("extend", "extend", true, true, new JsonArray()) == null
               && NativeModelGuidance.For("extend", "extend", true, true, null) == null,
               "unknown model state never nags and never locks panhead2016 out on a guess");
-        Check(NativeModelGuidance.For("extend", "auto", true, true, twelveGbModels) != null
-              && NativeModelGuidance.For("edit", "auto", true, false, twelveGbModels) != null
-              && NativeModelGuidance.For(null, "auto", true, false, twelveGbModels) == null,
+        Check(NativeModelGuidance.For("extend", "auto", true, true, timModels) != null
+              && NativeModelGuidance.For("edit", "auto", true, false, timModels) != null
+              && NativeModelGuidance.For(null, "auto", true, false, timModels) == null,
               "Auto is judged by the route the backend chose; a refused Auto guesses nothing");
-        Check(NativeModelGuidance.Append("Make wallpaper", twelveGbWallpaper)
-                  == "Make wallpaper\r\n\r\n" + twelveGbWallpaper.Text
+        Check(NativeModelGuidance.Append("Make wallpaper", timWallpaper)
+                  == "Make wallpaper\r\n\r\n" + timWallpaper.Text
               && NativeModelGuidance.Append(
-                     "\"FLUX.1 Fill Q3_K_S\" is not installed (file missing).", twelveGbWallpaper)
+                     "\"FLUX.1 Fill Q3_K_S\" is not installed (file missing).", timWallpaper)
                      == "\"FLUX.1 Fill Q3_K_S\" is not installed (file missing)."
               && NativeModelGuidance.Append("plain", null) == "plain",
               "guidance joins the route note once; a backend error naming the toggle stands alone");

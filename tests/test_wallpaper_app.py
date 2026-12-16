@@ -314,17 +314,17 @@ class KleinTests(unittest.TestCase):
 class InstallModeTests(unittest.TestCase):
     def test_logo_only_install(self):
         self.assertEqual(
-            w.installed_modes({"wallpaper": False, "logo_general": True}),
-            {"wallpaper": False, "logo_general": True})
+            w.installed_modes({"wallpaper": False, "logo_general": True, "qwen_edit": False}),
+            {"wallpaper": False, "logo_general": True, "qwen_edit": False})
 
     def test_wallpaper_only_install(self):
         self.assertEqual(
-            w.installed_modes({"wallpaper": True, "logo_general": False}),
-            {"wallpaper": True, "logo_general": False})
+            w.installed_modes({"wallpaper": True, "logo_general": False, "qwen_edit": False}),
+            {"wallpaper": True, "logo_general": False, "qwen_edit": False})
 
     def test_legacy_install_defaults_to_both(self):
         self.assertEqual(w.installed_modes({}),
-                         {"wallpaper": True, "logo_general": True})
+                         {"wallpaper": True, "logo_general": True, "qwen_edit": False})
 
 
 class ModelChooserTests(unittest.TestCase):
@@ -488,7 +488,9 @@ class ProgressTests(unittest.TestCase):
                                    "config_changed",
                                    "install_warnings", "warnings",
                                    "installed_modes", "wallpaper_models",
-                                   "default_wallpaper_model", "preset_info",
+                                   "default_wallpaper_model", "edit_models",
+                                   "default_edit_model", "default_logo_model",
+                                   "preset_info",
                                    "create_plans"})
         # Identity the launcher checks: an old-name backend still on
         # the port has no "app", so PanGen says so instead of using it.
@@ -498,7 +500,7 @@ class ProgressTests(unittest.TestCase):
         self.assertEqual(ui["profile"], w.ACTIVE_PROFILE)
         self.assertEqual(ui["warnings"], ui["install_warnings"])
         self.assertEqual(ui["installed_modes"],
-                         {"wallpaper": True, "logo_general": True})
+                         {"wallpaper": True, "logo_general": True, "qwen_edit": False})
         finals = {"iphone": [1320, 2860], "ipad": [1320, 1760],
                   "ultrawide": [3754, 1056], "mac": [3024, 1964],
                   "3840": [3840, 2160], "2560": [2560, 1440],
@@ -599,7 +601,9 @@ class ProgressTests(unittest.TestCase):
                                        "config_changed",
                                        "installed_modes", "wallpaper_models",
                                        "default_wallpaper_model",
-                                       "logo_general_model", "klein_model"})
+                                       "logo_general_model", "klein_model",
+                                       "edit_models", "default_edit_model",
+                                       "default_logo_model"})
         self.assertEqual(health["app"], "PanGen")
         self.assertEqual(health["wallpaper_models"], ui["wallpaper_models"])
 
@@ -629,7 +633,11 @@ class ProgressTests(unittest.TestCase):
             code, _, data = call("/route", "POST", dict(body, **tools))
             self.assertEqual(code, 200, body)
             self.assertEqual(set(data), {"ok", "route", "output", "preset",
-                                         "image_ignored", "note"})
+                                         "image_ignored", "note",
+                                         "edit_models", "default_edit_model",
+                                         "default_logo_model"} | (
+                {"edit_model_key", "edit_model_label", "edit_plan"}
+                if route == "edit" else set()))
             self.assertEqual((data["ok"], data["route"], data["output"],
                               data["preset"], data["image_ignored"]),
                              (True, route, output, preset, ignored), body)
@@ -641,6 +649,7 @@ class ProgressTests(unittest.TestCase):
             prompt="", input_size=None))
         self.assertEqual((code, data["ok"]), (200, False))
         self.assertIn("Add an image first", data["error"])
+        self.assertTrue(data["edit_models"])  # fresh rows even on refusal
 
         # Every field NativeText.Progress reads, through GET /job/<id>.
         tracker = self._tracker(candidates=2)
@@ -1351,7 +1360,7 @@ class ModelManagerTests(unittest.TestCase):
 
     def test_real_catalog_matches_installer_and_is_extensible(self):
         self.assertEqual(set(w.MODEL_PACKS),
-                         {"qwen_outpaint", "flux_fill_q6_k", "flux_fill_q8_0",
+                         {"qwen_outpaint", "qwen_edit", "flux_fill_q6_k", "flux_fill_q8_0",
                           "flux_fill_q3_k_s", "flux2_klein_4b", "ai_upscale",
                           "ai_background_removal"})
         for pack in w.MODEL_PACKS.values():
@@ -1546,7 +1555,7 @@ class EndpointTests(unittest.TestCase):
         self.assertEqual(call("/presets")[1]["presets"], [])
         models = call("/models")[1]
         self.assertFalse(models["available"])  # no install.json here
-        self.assertEqual(len(models["packs"]), 7)
+        self.assertEqual(len(models["packs"]), 8)
         self.assertEqual(call("/models/remove", "POST",
                               {"pack": "qwen_outpaint"})[0], 400)
         self.assertEqual(call("/set-wallpaper", "POST",
@@ -1601,7 +1610,9 @@ class NewFeatureUiTests(unittest.TestCase):
         self.assertEqual(set(entry), {"id", "file", "prompt", "prompt_sent",
                                       "prompt_route", "route", "output",
                                       "model", "model_label", "model_files",
-                                      "model_key", "qwen_variant", "passes",
+                                      "model_key", "edit_model_key", "edit_model_label",
+                                      "logo_model_key", "edit_plan",
+                                      "intermediate_label", "qwen_variant", "passes",
                                       "outpaint_passes", "app_version",
                                       "version", "seed", "mode",
                                       "timestamp", "source_name", "settings",

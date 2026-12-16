@@ -267,15 +267,14 @@ public sealed class InstallerForm : Form
         Add(_folderNote);
 
         Add(Theme.Label("Graphics card", 11f, bold: true));
-        _gpuNote.Text = _gpu.VramMib > 0
-            ? $"Detected: {_gpu.Name}, {_gpu.VramMib:N0} MiB VRAM."
-            : "Could not detect VRAM with nvidia-smi, so the safe 8 GB profile is selected. Change it if you know better.";
+        _gpuNote.Text = Logic.GpuProfileNote(_gpu.Name, _gpu.VramMib,
+            Logic.ProfileForVram(_gpu.VramMib));
         Add(_gpuNote);
         _profile.Items.AddRange(new object[]
         {
-            "16 GB profile — Qwen outpainting, full-resolution iPhone/iPad attempts",
-            "12 GB profile — larger Klein and FLUX Q3_K_S sizes, CPU text encoders, tiled VAE; no Qwen",
-            "8 GB profile — CPU text encoders, tiled VAE (32 GB RAM recommended)",
+            "16 GB profile — Qwen wallpapers and Edit, full-resolution iPhone/iPad attempts",
+            "12 GB profile — larger Klein and FLUX Q3_K_S sizes, optional Qwen Edit, no Qwen wallpaper",
+            "8 GB profile — Klein Edit (no Qwen), CPU text encoders, tiled VAE (32 GB RAM recommended)",
         });
         _profile.SelectedIndexChanged += (_, _) => { if (!_applying) ApplyProfileDefaults(Profile); };
         Add(_profile);
@@ -294,10 +293,12 @@ public sealed class InstallerForm : Form
             };
             _packs[p] = c; Add(c, 4);
         }
-        PackBox(Pack.Qwen, "Qwen 2.1 Outpaint — wallpapers, 16 GB only   ·   ~17.6 GB\r\n" +
-                           "Qwen v2 by default, the Qwen v2 · Original fallback and Qwen v1 · Big zoom-out (test, 159 MB) in one pack. Extreme frames staged automatically. Qwen Research License (non-commercial).");
-        PackBox(Pack.Klein, "FLUX.2 Klein 4B — Edit + Create, recommended   ·   ~12.5 GB\r\n" +
-                            "Edit screenshots and logos, and create general images. Apache 2.0, no licence gate.");
+        PackBox(Pack.Qwen, "Qwen 2.1 Outpaint — wallpapers + smarter Edit, 16 GB only   ·   ~17.6 GB\r\n" +
+                           "Edit and Just the logo from the base model, plus Qwen v2 wallpapers by default, the Qwen v2 · Original fallback and Qwen v1 · Big zoom-out (test). Qwen Research License (non-commercial).");
+        PackBox(Pack.QwenEdit, "Qwen 2.1 Edit (12GB) — optional, unticked   ·   17.29 GB\r\n" +
+                               "Smarter Edit and Just the logo only, about 1 MP and slow; no Qwen wallpaper. Measured on real RTX 3060 12 GB cards with 32 GB RAM (16 GB RAM untested), not yet run in PanGen on a real GPU. Qwen Research License (non-commercial).");
+        PackBox(Pack.Klein, "FLUX.2 Klein 4B — fast Edit + Create, recommended   ·   ~12.5 GB\r\n" +
+                            "Fast edits, screenshots and logos, and Create. Apache 2.0, no licence gate.");
         PackBox(Pack.FillQ6, "FLUX.1 Fill Q6_K — required for masked/brush edits (16 GB; may spill on 12 GB)   ·   9.9 GB + shared ~5.7 GB\r\n" +
                              "Repaint just the masked area; also the FLUX wallpaper fallback. Qwen can't do masked edits.");
         PackBox(Pack.FillQ8, "FLUX.1 Fill Q8_0 — optional   ·   12.7 GB\r\n" +
@@ -358,7 +359,9 @@ public sealed class InstallerForm : Form
             var defaults = Logic.DefaultPacks(profile);
             foreach (var (p, c) in _packs) c.Checked = defaults.Contains(p);
         }
-        _packs[Pack.Qwen].Enabled = profile == "16gb"; // 17.6 GB before activations
+        _packs[Pack.Qwen].Enabled = profile == "16gb"; // wallpaper stays 16 GB
+        _packs[Pack.QwenEdit].Enabled = profile == "12gb";
+        if (profile != "12gb") _packs[Pack.QwenEdit].Checked = false;
         // Q8 below 16 GB is a spill with a download attached; the
         // backend catalog is unchanged, Setup simply does not offer it.
         _packs[Pack.FillQ8].Enabled = profile == "16gb";
@@ -368,6 +371,7 @@ public sealed class InstallerForm : Form
             _packs[Pack.FillQ8].Checked = false;
         }
         _applying = false;
+        _gpuNote.Text = Logic.GpuProfileNote(_gpu.Name, _gpu.VramMib, profile);
         RefreshTotal();
     }
 
@@ -380,7 +384,7 @@ public sealed class InstallerForm : Form
         // An existing install knows its own profile.  Restoring it
         // matters most when nvidia-smi fails: a detection failure
         // must never silently downgrade panhead2016's 16 GB install (or
-        // the 12 GB PC's 12 GB one) to the safe 8 GB guess on an update.
+        // the other install's 12 GB one) to the safe 8 GB guess on an update.
         // Once per folder, so a profile picked by hand afterwards
         // is never talked over.
         string? restored = null;
@@ -414,7 +418,7 @@ public sealed class InstallerForm : Form
     private void RefreshTotal()
     {
         var sel = Selected;
-        bool fill = sel.Any(Logic.IsFill), qwen = sel.Contains(Pack.Qwen);
+        bool fill = sel.Any(Logic.IsFill), qwen = sel.Any(Logic.IsQwen);
         bool upscale = Logic.RequiresUpscaleLicence(sel);
         _licenceHead.Visible = fill || qwen || upscale;
         _fluxLicence.Visible = fill;
@@ -547,7 +551,7 @@ public sealed class InstallerForm : Form
             _options.ScrollControlIntoView(_fluxLicence); // licences can sit below the fold
             return;
         }
-        if (sel.Contains(Pack.Qwen) && !_qwenLicence.Checked)
+        if (sel.Any(Logic.IsQwen) && !_qwenLicence.Checked)
         {
             MessageBox.Show(this, "Please tick the Qwen Research License box (non-commercial use only), or untick Qwen.",
                 Text, MessageBoxButtons.OK, MessageBoxIcon.Information);
@@ -760,6 +764,9 @@ public sealed class InstallerForm : Form
         var cfg = existing ?? new JsonObject();
         bool wallpaper = sel.Any(Logic.IsWallpaper) || Install.Bool(cfg, "wallpaper");
         bool logo = sel.Contains(Pack.Klein) || Install.Bool(cfg, "logo_general");
+        // Its own flag: logo_general means Klein, and a Qwen-Edit-only
+        // install must never claim Klein is there.
+        bool qwenEdit = sel.Contains(Pack.QwenEdit) || Install.Bool(cfg, "qwen_edit");
         cfg["comfy_dir"] = comfy;
         cfg["python"] = python;
         cfg["profile"] = profile;
@@ -769,9 +776,10 @@ public sealed class InstallerForm : Form
             ?? (profile == "16gb" ? "flux1-fill-dev-Q6_K.gguf" : "flux1-fill-dev-Q3_K_S.gguf");
         cfg["wallpaper"] = wallpaper;
         cfg["logo_general"] = logo;
+        cfg["qwen_edit"] = qwenEdit;
         cfg["upscale"] = sel.Contains(Pack.Upscale) || Install.Bool(cfg, "upscale");
         cfg["background_removal"] = sel.Contains(Pack.BackgroundRemoval) || Install.Bool(cfg, "background_removal");
-        cfg["install_mode"] = Logic.InstallMode(wallpaper, logo);
+        cfg["install_mode"] = Logic.InstallMode(wallpaper, logo, qwenEdit);
         File.WriteAllText(Path.Combine(root, "install.json"),
             cfg.ToJsonString(new JsonSerializerOptions { WriteIndented = true }));
         Directory.CreateDirectory(Path.Combine(root, "output"));
@@ -789,7 +797,7 @@ public sealed class InstallerForm : Form
         }
         Install.RemoveOldShortcuts(Log);
         Install.RegisterUninstall(root); // also drops the old-name Apps entry
-        Log($"Installed {Logic.DisplayName} to {root} ({profile}, {Logic.InstallMode(wallpaper, logo)}).");
+        Log($"Installed {Logic.DisplayName} to {root} ({profile}, {Logic.InstallMode(wallpaper, logo, qwenEdit)}).");
     }
 }
 
@@ -1020,8 +1028,9 @@ public sealed class UpdateSetupForm : Form
         // only ever runs from the stable app, but if it is ever pointed
         // at an AMD beta folder by hand it refuses before touching a
         // file, exactly as normal Setup does.
-        if (InstallDetection.IsAmdBeta(
-                Install.Str(Install.ReadJson(root), "profile"), null))
+        if (InstallDetection.UpdateRefused(
+                Install.Str(Install.ReadJson(root), "profile"), root,
+                Install.Registered()))
             throw new IOException("That folder is a PanGen AMD beta install, so this "
                 + "stable Setup will not update it. Nothing was changed; use the AMD "
                 + "beta Setup for that folder.");
@@ -1080,8 +1089,8 @@ public sealed class UpdateSetupForm : Form
         if (python == null)
             throw new IOException("ComfyUI's embedded Python could not be found next to ComfyUI. "
                 + "Run Setup normally, point it at the same folder, and it will repair the install.");
-        var packs = UpdateModels.Detected(comfy);
         string profile = Install.Str(cfg, "profile") ?? "unknown";
+        var packs = UpdateModels.Detected(comfy, profile: profile);
         Log($"Install: {profile} profile, ComfyUI at {comfy}.");
         Log(packs.Count == 0
             ? "No model packs detected; none will be downloaded by an update."

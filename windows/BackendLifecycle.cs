@@ -29,7 +29,7 @@ namespace LocalGenerator;
 /// proven to be this install folder's (NativeProcessOwnership --
 /// the PID this launch started, start time checked, or a Python
 /// command line naming this folder's own script).  A ComfyUI or
-/// Python panhead2016 or the 12 GB user started elsewhere, and anything whose
+/// Python panhead2016 or the other user started elsewhere, and anything whose
 /// identity cannot be read, is left running and logged plainly.
 /// ComfyUI is never stopped for a backend update.
 public sealed class PanGenProcesses

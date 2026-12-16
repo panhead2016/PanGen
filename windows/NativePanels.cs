@@ -334,7 +334,7 @@ public sealed class NativeHistoryDialog : Form
             NativeJson.Str(entry, "file") ?? "",
             NativeHistoryFilter.IsJustLogo(entry)
                 && NativeJson.Str(entry, "intermediate_file") is { Length: > 0 } intermediate
-                ? "Klein intermediate (opaque): " + intermediate : "",
+                ? NativeEditModel.IntermediateLabel(entry) + ": " + intermediate : "",
             NativeJson.Bool(entry, "exists") == true ? "" : "File no longer in its recorded output folder",
         });
         _thumb.SetImage(null);
