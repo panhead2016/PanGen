@@ -1,4 +1,6 @@
-# PanGen 2.0
+# PanGen
+
+Version 2.0.
 
 One local workspace to **edit, create, extend, paint an area, AI-upscale,
 remove a background, and batch-generate** images on your own PC through
@@ -79,9 +81,12 @@ and are not the stable download.
    Click a preview for the detail panel — Upscale, Open folder,
    Before/after, Make another size, Delete — or right-click for the
    same plus Favorite and Copy image. Search results and ⭐ Favorites
-   filter the grid; Spacebar opens the selected preview big. PNGs save
-   to the output folder strip above the grid. The latest 60 come back
-   on reopen; **History** keeps every run.
+   filter the grid; Spacebar opens the selected preview big. Controls
+   sit across the top, the small-tile results grid fills the bottom
+   (newest first, top-left; oldest at the bottom), and PNGs save to
+   the folder behind **Output folder ›** in the Results header. The
+   latest 60 come back on reopen, newest first; **History** keeps
+   every run, also newest first.
 8. **Updates.** PanGen checks GitHub once per launch and pops up only
    when a newer release is out; **Update now** downloads that release's
    Setup, verifies it, and updates the same folder, keeping your
@@ -139,8 +144,8 @@ there is one **PanGen** to open. If the old window is still open, Setup
 says to close it first rather than failing part-way; with the window
 closed, Setup stops this folder's old backend itself. Nothing is moved and no model or picture is deleted.
 
-**Output folder (1.2):** the always-visible **Output folder** strip at the top of
-the results side of the main window, shows where new images go,
+**Output folder (1.2):** **Output folder ›** in the Results header
+expands to show where new images go,
 with **Change…** (native folder picker), **Open**, and **Reset to default**.
 The default is still `output/` inside the install. The choice is per install,
 stored in `app-data/output-folder.json`, and survives restarts and same-folder

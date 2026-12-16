@@ -95,7 +95,7 @@ public sealed class PanPlayButton : Button
             : Primary ? (_pressed ? PanPaint.PrimaryPressed : _hover ? PanPaint.PrimaryHover : PanPaint.Primary)
             : Active ? Theme.AccentSoft : _hover ? Theme.Surface2 : Theme.Panel;
         PanPaint.Surface(g, bounds, PanPaint.Scale(this, 11f), fill,
-            Primary ? PanPaint.PrimaryLine : Active ? PanPaint.AccentLine : Theme.Line, 1f);
+            Primary ? PanPaint.PrimaryLine : Active ? PanPaint.AccentLine : fill, 1f);
         int iconSize = PanPaint.Px(this, 22);
         var iconRect = new Rectangle(PanPaint.Px(this, 12), (Height - iconSize) / 2 - lift, iconSize, iconSize);
         float p = PanMotion.Enabled ? _phase : 0;

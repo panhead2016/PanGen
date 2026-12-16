@@ -2744,7 +2744,8 @@ public static class NativeHistoryRestore
             if (NativeJson.Bool(entry, "exists") != true) { missing++; continue; }
             picked.Add(Normalize(entry));
         }
-        picked.Reverse();   // pane order: oldest first, newest last
+        // Pane order is newest first, top-left: the backend records
+        // newest first (finish order), and that order stands.
         return new NativeRestorePlan(picked, all.Count, missing);
     }
 

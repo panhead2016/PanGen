@@ -829,8 +829,9 @@ Check(Logic.ChooseInstallDir("exe", true, "old", true, "new", true) == "exe"
           && csproj.Contains("<AssemblyVersion>2.0.0</AssemblyVersion>")
           && csproj.Contains("<FileVersion>2.0.0</FileVersion>")
           && csproj.Contains("<InformationalVersion>2.0</InformationalVersion>")
-          && src.Contains("Text = Logic.DisplayName;")
-          && src.Contains("Logic.DisplayName + \" Setup\"")
+          && src.Contains("Text = Logic.AppName;")
+          && src.Contains("Logic.AppName + \" Setup\"")
+          && src.Contains("Version \" + Logic.Version")
           && src.Contains("\"Uninstall \" + Logic.DisplayName")
           && src.Contains("DisplayVersion\", Logic.Version")
           && !src.Contains("PanGen v8") && !src.Contains("v8 "),
@@ -900,7 +901,7 @@ Check(Logic.ChooseInstallDir("exe", true, "old", true, "new", true) == "exe"
           && src.Contains("NativeJobLookup.Transient")
           && src.Contains("Pause after this photo")
           && src.Contains("7680 × 2160 (exact ultrawide)")
-          && src.Contains("Image(); Sizes(); Model(); Prompt(78);")
+          && src.Contains("Image(); Sizes(); Model(); Prompt(58);")
           && src.Contains("RefreshPendingRerunBanner")
           && src.Contains("ui-state.json")
           && src.Contains("Clipboard.ContainsText()"),
@@ -925,15 +926,15 @@ Check(Logic.ChooseInstallDir("exe", true, "old", true, "new", true) == "exe"
     // apply and none that do not, and a card that keeps the opaque
     // intermediate beside the transparent final.
     Check(src.Contains("(\"logo\", \"Cut out a logo\", \"Transparent PNG, one go\")")
-          && src.Contains("Grid(_editModeButtons, 2, 56, 14);")
+          && src.Contains("Grid(_editModeButtons, 4, 50, 10);")
           && !src.Contains("Grid(_editModeButtons, 3,")
           && src.Contains("Extra instructions (optional)")
           && src.Contains("Leave blank, or add anything specific…")
           && src.Contains("NativeUi.Check(\"Trim empty transparent margins\")")
           && src.Contains("{stage1} isolates the logo, then PanGen removes the background. {stage1} redraws the whole frame, so proofread spelling and colours.")
-          && src.Contains("else if (editMode == \"logo\") { EditModel(); Prompt(78); Logo(); }")
+          && src.Contains("else if (editMode == \"logo\") { EditModel(); Prompt(58); Logo(); }")
           && src.Contains("((ResponsiveCheckBox)_trimLogo).FitHeight();"),
-          "Cut out a logo: 2x2 grid, optional instructions, trim tick and caveat measured in the main flow");
+          "Cut out a logo: edit-mode row, optional instructions, trim tick and caveat measured in the main flow");
     Check(src.Contains("kind is \"edit\" or \"create\" or \"extend\" or \"mask_edit\" or \"logo\"")
           && src.Contains("if (kind is \"edit\" or \"create\") checks.Add(_transparent);")
           && src.Contains(", then background removal — picked for Cut out a logo.")

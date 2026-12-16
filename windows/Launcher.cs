@@ -203,12 +203,12 @@ public sealed class SplashForm : Form
     {
         _root = root; _log = log; _processes = processes;
         Theme.Style(this);
-        Text = Logic.DisplayName;
+        Text = Logic.AppName;
         Ui.Window(this, 460, 210);
         FormBorderStyle = FormBorderStyle.FixedSingle;
         MaximizeBox = false; MinimizeBox = false;
-        _title = Theme.Label(Logic.DisplayName, 19f, bold: true);
-        _sub = Theme.Label("Everything runs on this PC. Nothing is uploaded.", 9.5f, muted: true);
+        _title = Theme.Label(Logic.AppName, 19f, bold: true);
+        _sub = Theme.Label(Logic.Version + "  ·  Everything runs on this PC. Nothing is uploaded.", 9.5f, muted: true);
         _status = Theme.Label("Starting…", 10.5f);
         _bar = new ProgressBar { Style = ProgressBarStyle.Marquee, MarqueeAnimationSpeed = 30 };
         Controls.AddRange(new Control[] { _title, _sub, _status, _bar });

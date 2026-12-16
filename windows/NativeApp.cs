@@ -185,6 +185,9 @@ public sealed class NativeMainForm : Form
     private readonly Label _promptLabel;
     private readonly Label _actionLabel;
     private readonly Label _outputLabel;
+    private readonly Label _resultsTitle;
+    private readonly Label _outputLink;
+    private bool _outputExpanded;
     private readonly Label _outputFolderLabel;
     private readonly Label _outputFolderPath;
     private readonly Label _outputFolderNote;
@@ -255,7 +258,7 @@ public sealed class NativeMainForm : Form
         if (_restored != null)
             foreach (var (task, prompt) in _restored.Prompts) _taskPrompts[task] = prompt;
         Theme.Style(this);
-        Text = Logic.DisplayName;
+        Text = Logic.AppName;   // version is small subtext under PanGen, not the headline
         Ui.Window(this, 1420, 930, 920, 600);
         RestoreWindow();
         AllowDrop = true;
@@ -263,12 +266,12 @@ public sealed class NativeMainForm : Form
 
         // ---- header -----------------------------------------------------
         _title = NativeUi.Text(Logic.AppName, 20f, bold: true);
-        _subtitle = NativeUi.Text(Logic.Version + "  ·  Local image studio  ·  nothing is uploaded", 9.5f, muted: true);
+        _subtitle = NativeUi.Text(Logic.Version + "  ·  Local image studio  ·  nothing is uploaded", 8.5f, muted: true);
         _header.Controls.AddRange(new Control[] { _mark, _title, _subtitle });
         var headerButtons = NativeUi.Row(alignRight: true);
         _headerButtons = headerButtons;
         _favorites = PanFavorites.Load(_root);
-        _bestQualityNote = NativeUi.Text("Turn off if it's too slow. Specific models live in More options.", 8.5f, muted: true);
+        _bestQualityNote = NativeUi.Text("Turn off if slow", 8.5f, muted: true);
         _resultSearch = NativeUi.Box(); _resultSearch.PlaceholderText = "Search results…";
         _toast = NativeUi.Text("", 10f, bold: true); _toast.Visible = false; _toast.Cursor = Cursors.Hand;
         _toast.BackColor = Theme.AccentSoft; Ui.LogicalPadding(_toast, new Padding(14,10,14,10));
@@ -363,7 +366,7 @@ public sealed class NativeMainForm : Form
             ("wallpaper", "Wallpaper", "Extend a photo", "wallpaper"),
             ("edit", "Edit", "Change a photo", "edit"),
             ("create", "Create", "From words", "create"),
-            ("upscale", "Upscale", "Make an image larger", "upscale"),
+            ("upscale", "Upscale", "Make it bigger", "upscale"),
         })
         {
             var button = new PanTaskButton(key, text, detail, icon);
@@ -533,6 +536,10 @@ public sealed class NativeMainForm : Form
         // images go is not an advanced setting, and the composer is
         // already full at the authored size, so buttons there would
         // sit below the scroll fold.
+        _resultsTitle = Section("Results");
+        _outputLink = NativeUi.Text("Output folder  ›", 9.5f, muted: true);
+        _outputLink.Cursor = Cursors.Hand;
+        _outputLink.Click += (_, _) => { _outputExpanded = !_outputExpanded; LayoutRight(); };
         _outputFolderLabel = Section("Output folder");
         _outputFolder = Path.Combine(_root, "output");
         _outputFolderPath = NativeUi.Text(NativeOutputFolder.Shorten(_outputFolder), 9.5f);
@@ -651,7 +658,6 @@ public sealed class NativeMainForm : Form
             _advancedToggle, _advanced,
         });
         foreach (var b in _taskButtons) _header.Controls.Add(b);
-        _composer.Controls.AddRange(new Control[] { _bestQuality, _bestQualityNote });
         foreach (var b in _editModeButtons) _composer.Controls.Add(b);
         foreach (var b in _sizeButtons) _composer.Controls.Add(b);
         _leftScroll.Controls.Add(_composer);
@@ -685,7 +691,9 @@ public sealed class NativeMainForm : Form
             _cancelAllButton.Enabled = false;
             try { await CancelRunningAsync(); } finally { _cancelAllButton.Enabled = true; }
         };
-        _actions.Controls.AddRange(new Control[] { _go, _cancel, _pauseButton, _cancelAllButton });
+        _bestQuality.Padding = new Padding(14, 12, 76, 12);
+        _actions.AlignRight = true;
+        _actions.Controls.AddRange(new Control[] { _bestQuality, _bestQualityNote, _go, _cancel, _pauseButton, _cancelAllButton });
 
         // ---- right side ---------------------------------------------------
         _banner = new Label
@@ -725,7 +733,7 @@ public sealed class NativeMainForm : Form
         // LayoutRight gives the cards.
         _results = new BufferedPanel();
         _resultsEmpty = NativeUi.Text(
-            "🍳  Make your first wallpaper\r\n\r\nDrop a photo in on the left. PanGen extends it to fit your screen — or pick Create in the sidebar to make one from words.",
+            "🍳  Make your first wallpaper\r\n\r\nDrop a photo in above. PanGen extends it to fit your screen — or pick Create in the sidebar to make one from words.",
             10f, muted: true);
         _resultsEmpty.TextAlign = ContentAlignment.TopLeft;
         _resultsEmpty.Margin = new Padding(0);
@@ -733,7 +741,8 @@ public sealed class NativeMainForm : Form
         _resultsScroll.Controls.Add(_results);
 
         _right.Controls.AddRange(new Control[]
-            { _outputFolderLabel, _outputFolderPath, _outputFolderNote,
+            { _resultsTitle, _outputLink,
+              _outputFolderLabel, _outputFolderPath, _outputFolderNote,
               _outputFolderButtons, _banner, _progressPanel, _queuePanel, _resultSearch, _favoritesOnly, _toast, _resultsScroll });
         _resultSearch.TextChanged += (_, _) => ApplyResultFilter();
         _favoritesOnly.On = false;
@@ -748,7 +757,7 @@ public sealed class NativeMainForm : Form
 
         _notify = new NotifyIcon
         {
-            Text = Logic.DisplayName,
+            Text = Logic.AppName,
             Icon = Icon == null ? SystemIcons.Application : (Icon)Icon.Clone(),
             Visible = false,
         };
@@ -1036,32 +1045,46 @@ public sealed class NativeMainForm : Form
         int health = Ui.MeasureHeight(_health, _health.Text, ClientSize.Width);
         _health.SetBounds(0, ClientSize.Height - health, ClientSize.Width, health);
         int bottom = ClientSize.Height - health;
-        int sidebar = Math.Clamp(ClientSize.Width * 15 / 100, S(180), S(210));
+        int sidebar = Math.Clamp(ClientSize.Width * 15 / 100, S(190), S(220));
         _header.SetBounds(0, 0, sidebar, bottom);
         _header.BackColor = Theme.Panel;
-        int y = S(14), x = S(12), w = sidebar - S(24);
+        int y = S(16), x = S(12), w = sidebar - S(24);
         int mark = S(42);
         _mark.SetBounds(x, y, mark, mark);
-        _title.SetBounds(x + mark + S(8), y, Math.Max(S(40), w - mark - S(8)), S(26));
-        _subtitle.SetBounds(x, y + mark + S(4), w, S(30));
-        y += mark + S(42);
+        // PanGen big; version is small muted subtext underneath it.
+        _title.SetBounds(x + mark + S(10), y, Math.Max(S(40), w - mark - S(10)), S(30));
+        _subtitle.SetBounds(x + mark + S(10), y + S(32), Math.Max(S(40), w - mark - S(10)), S(36));
+        y += mark + S(38);
+        int by = bottom - S(12) - _sidebarButtons.Count * S(48);
+        // Task cards get real height (subtitle never clipped), and
+        // shrink together on a short window instead of overlapping
+        // the bottom buttons.
+        int cardH = Math.Clamp((by - S(16) - y - S(24)) / Math.Max(1, _taskButtons.Count),
+            S(48), S(62));
         foreach (var b in _taskButtons)
         {
             b.Active = b.Key == CurrentTask();
-            b.SetBounds(x, y, w, S(52)); y += S(60);
+            b.SetBounds(x, y, w, cardH); y += cardH + S(8);
         }
-        int by = bottom - S(12) - _sidebarButtons.Count * S(48);
         foreach (var b in _sidebarButtons)
         {
             b.SetBounds(x, by, w, S(42)); by += S(48);
         }
         _headerButtons.SetBounds(0,0,1,1);
-        int composer = Math.Clamp((ClientSize.Width - sidebar) * 42 / 100, S(340), S(560));
-        if (ClientSize.Width - sidebar - composer < S(300)) composer = Math.Max(S(300), ClientSize.Width - sidebar - S(300));
-        int actionHeight = _actions.LayoutAt(composer);
-        _actions.SetBounds(sidebar, bottom - actionHeight, composer, actionHeight);
-        _leftScroll.SetBounds(sidebar, 0, composer, Math.Max(S(120), bottom - actionHeight));
-        _right.SetBounds(sidebar + composer, 0, Math.Max(S(200), ClientSize.Width - sidebar - composer), bottom);
+        // Refined 2.0: controls across the top of the main pane,
+        // Best quality + Generate in the sticky row under them,
+        // results grid filling everything below.
+        int main = Math.Max(S(320), ClientSize.Width - sidebar);
+        int actionHeight = _actions.LayoutAt(main);
+        _leftScroll.SetBounds(sidebar, 0, main, Math.Max(S(160), bottom / 2));
+        LayoutComposer();
+        int controlsH = Math.Clamp(_composer.Height,
+            S(180), Math.Max(S(180), Math.Min(bottom * 52 / 100,
+                bottom - actionHeight - S(240))));
+        _leftScroll.SetBounds(sidebar, 0, main, controlsH);
+        _actions.SetBounds(sidebar, controlsH, main, actionHeight);
+        _right.SetBounds(sidebar, controlsH + actionHeight, main,
+            Math.Max(S(160), bottom - controlsH - actionHeight));
         if (_detailPanel.Visible)
         {
             int dw = Math.Min(S(340), Math.Max(S(260), _right.Width * 45 / 100));
@@ -1069,7 +1092,6 @@ public sealed class NativeMainForm : Form
             _detailPanel.BringToFront();
         }
         if (_dragOver) { _dragOverlay.SetBounds(sidebar, S(16), ClientSize.Width - sidebar - S(32), S(72)); _dragOverlay.BringToFront(); }
-        LayoutComposer();
         LayoutRight();
         Ui.RepaintHosts(this, _header, _actions);
     }
@@ -1246,13 +1268,15 @@ public sealed class NativeMainForm : Form
             var list = controls.ToList();
             if (list.Count == 0) return;
             int g = S(8), h = S(logicalHeight);
-            int w = (width - (columns - 1) * g) / columns;
+            // Full-width main pane: pills stay pill-sized, left aligned,
+            // instead of stretching across the whole window.
+            int w = Math.Min(S(190), (width - (columns - 1) * g) / columns);
             for (int i = 0; i < list.Count; i++)
             {
                 placed.Add(list[i]);
                 list[i].Visible = true;
                 int col = i % columns, row = i / columns;
-                int bw = col == columns - 1 ? width - col * (w + g) : w;
+                int bw = w;
                 list[i].SetBounds(x + col * (w + g), y + row * (h + g), bw, h);
             }
             int rows = (list.Count + columns - 1) / columns;
@@ -1267,7 +1291,7 @@ public sealed class NativeMainForm : Form
         var taskControls = new List<Control> { _imageLabel, _drop, _dropButtons, _promptLabel,
             _promptHost, _useBackgroundPrompt, _maskPanel, _upscalePanel, _backgroundPanel,
             _logoPanel, _outputLabel, _moreSizes, _output, _modelLabel, _model,
-            _editModelLabel, _editModel, _editModelNote, _bestQuality, _bestQualityNote };
+            _editModelLabel, _editModel, _editModelNote };
         taskControls.AddRange(_editModeButtons);
         taskControls.AddRange(_sizeButtons);
 
@@ -1286,7 +1310,7 @@ public sealed class NativeMainForm : Form
         {
             _imageLabel.Text = _batch.Count > 0 ? $"Your images  ·  {_batch.Count} photos" : "Your image";
             PlaceLabel(_imageLabel, 7);
-            Place(_drop, S(_batch.Count > 0 ? 86 : compact ? 124 : 148), 7);
+            Place(_drop, S(_batch.Count > 0 ? 76 : 92), 7);
             DropButtons();
         }
         void Prompt(int logicalHeight = 82)
@@ -1339,7 +1363,7 @@ public sealed class NativeMainForm : Form
             var keys = task == "wallpaper"
                 ? new[] { "iphone", "ipad", "ultrawide", "mac" }
                 : new[] { "square", "landscape", "portrait", "iphone" };
-            Grid(keys.Select(k => (Control)_sizeButtons.First(b => b.Key == k)), 4, 54, 7);
+            Grid(keys.Select(k => (Control)_sizeButtons.First(b => b.Key == k)), 4, 46, 7);
             _moreSizes.Text = _moreSizesOpen ? "Fewer sizes" : "More sizes";
             var more = Ui.ButtonSize(_moreSizes, width);
             placed.Add(_moreSizes);
@@ -1461,18 +1485,13 @@ public sealed class NativeMainForm : Form
                 + " — picked for Create.",
             _ => "The model depends on the route Auto chooses.",
         };
-        void Model()
-        {
-            if (!picker) return;
-            Place(_bestQuality, S(46), 4);
-            PlaceLabel(_bestQualityNote, compact ? 10 : 14);
-        }
+        // Best quality + Generate live in the sticky row under the
+        // controls (refined 2.0 layout), not inside the composer.
+        void Model() { }
         void EditModel()
         {
             if (EditModelContext() == null) return;
             SyncEditModelPicker();
-            Place(_bestQuality, S(46), 4);
-            PlaceLabel(_bestQualityNote, compact ? 10 : 14);
         }
 
         switch (task)
@@ -1481,13 +1500,13 @@ public sealed class NativeMainForm : Form
                 // Photo, size, model, then prompt: the model panhead2016
                 // is testing is chosen before the words, and the
                 // whole flow fits the authored window better.
-                Image(); Sizes(); Model(); Prompt(78);
+                Image(); Sizes(); Model(); Prompt(58);
                 break;
             case "create":
                 // Model before the prompt, like Edit: which model
                 // will run is chosen before the words, never hidden
                 // in Advanced or fixed behind the user's back.
-                EditModel(); Prompt(104); Sizes();
+                EditModel(); Prompt(72); Sizes();
                 if (_input != null || _batch.Count > 0)
                 {
                     // Create ignores images in the backend; say so and
@@ -1507,7 +1526,7 @@ public sealed class NativeMainForm : Form
                 // An Auto edit or create (or its plain refusal)
                 // shows the same picker before the prompt, serving
                 // that route's own pick; Extend keeps its own.
-                Image(); EditModel(); Prompt(88); Sizes(); Model();
+                Image(); EditModel(); Prompt(64); Sizes(); Model();
                 break;
             default: // Edit
                 Image();
@@ -1516,11 +1535,11 @@ public sealed class NativeMainForm : Form
                 // background" and its detail wrap less than they did
                 // in the old three-across grid, and the second row
                 // costs scroll, never clipping.
-                Grid(_editModeButtons, 2, 56, 14);
-                if (editMode == "mask_edit") { Mask(); Prompt(78); }
+                Grid(_editModeButtons, 4, 50, 10);
+                if (editMode == "mask_edit") { Mask(); Prompt(58); }
                 else if (editMode == "background") Background();
-                else if (editMode == "logo") { EditModel(); Prompt(78); Logo(); }
-                else { EditModel(); Prompt(92); }
+                else if (editMode == "logo") { EditModel(); Prompt(58); Logo(); }
+                else { EditModel(); Prompt(64); }
                 break;
         }
 
@@ -1732,14 +1751,30 @@ public sealed class NativeMainForm : Form
     {
         int width = _right.ClientSize.Width - S(32);
         if (width < S(180)) return;
-        int x = S(16), y = S(8);
-        y += FitLabel(_outputFolderLabel, width, x, y) + S(2);
-        y += FitLabel(_outputFolderPath, width, x, y) + S(2);
-        y += FitLabel(_outputFolderNote, width, x, y) + S(6);
-        _outputFolderButtons.Visible = true;
-        int folderButtons = _outputFolderButtons.LayoutAt(width);
-        _outputFolderButtons.SetBounds(x, y, width, folderButtons);
-        y += folderButtons + S(12);
+        int x = S(16), y = S(10);
+        // Results header: title, search, Favorites, and the output
+        // folder tucked behind a link — not a big block up top.
+        int searchW = Math.Max(S(140), Math.Min(S(320), width * 34 / 100));
+        int favW = S(175), linkW = S(140);
+        _resultsTitle.SetBounds(x, y, S(110), S(30));
+        _outputLink.Text = _outputExpanded ? "Output folder  ⌄" : "Output folder  ›";
+        _outputLink.SetBounds(x + width - linkW, y + S(3), linkW, S(26));
+        _favoritesOnly.SetBounds(x + width - linkW - S(8) - favW, y, favW, Ui.FieldHeight(_resultSearch));
+        _resultSearch.SetBounds(x + width - linkW - S(8) - favW - S(8) - searchW, y,
+            searchW, Ui.FieldHeight(_resultSearch));
+        y += Ui.FieldHeight(_resultSearch) + S(10);
+        bool showOutput = _outputExpanded || _outputFolderError != null;
+        _outputFolderLabel.Visible = _outputFolderPath.Visible =
+            _outputFolderNote.Visible = _outputFolderButtons.Visible = showOutput;
+        if (showOutput)
+        {
+            y += FitLabel(_outputFolderLabel, width, x, y) + S(2);
+            y += FitLabel(_outputFolderPath, width, x, y) + S(2);
+            y += FitLabel(_outputFolderNote, width, x, y) + S(6);
+            int folderButtons = _outputFolderButtons.LayoutAt(width);
+            _outputFolderButtons.SetBounds(x, y, width, folderButtons);
+            y += folderButtons + S(12);
+        }
         if (_banner.Visible) y += FitLabel(_banner, width, x, y) + S(10);
 
         if (_progressPanel.Visible)
@@ -1785,9 +1820,6 @@ public sealed class NativeMainForm : Form
             y += height + S(12);
         }
 
-        _resultSearch.SetBounds(x, y, Math.Max(S(120), width - S(178)), Ui.FieldHeight(_resultSearch));
-        _favoritesOnly.SetBounds(x + Math.Max(S(120), width - S(178)) + S(8), y, S(170), Ui.FieldHeight(_resultSearch));
-        y += Ui.FieldHeight(_resultSearch) + S(10);
         if (_toast.Visible) y += FitLabel(_toast, width, x, y) + S(10);
         _resultsScroll.SetBounds(x, y, width + S(16), Math.Max(S(80), _right.ClientSize.Height - y));
         // The vertical scrollbar's width is always reserved (rendered
@@ -1805,7 +1837,7 @@ public sealed class NativeMainForm : Form
             int scrollY = _resultsScroll.ScrollY;
             _resultsScroll.AutoScrollPosition = Point.Empty;
             int ry = 0;
-            int cols = Math.Max(1, content / S(205));
+            int cols = Math.Max(1, content / S(150));   // small previews, ~6 across
             int tileW = (content - (cols - 1) * S(10)) / cols;
             int col = 0, rowH = 0, rowY = 0;
             void FlushRow() { if (col > 0) { ry = rowY + rowH + S(10); col = 0; rowH = 0; } }
@@ -1815,7 +1847,7 @@ public sealed class NativeMainForm : Form
                 if (card is NativeCard or PanProgressTile)
                 {
                     card.Width = tileW;
-                    if (card is NativeCard nc) LayoutCard(nc); else card.Height = S(220);
+                    if (card is NativeCard nc) LayoutCard(nc); else card.Height = S(190);
                     if (col == 0) rowY = ry;
                     card.SetBounds(col * (tileW + S(10)), rowY, tileW, card.Height);
                     rowH = Math.Max(rowH, card.Height);
@@ -1859,7 +1891,7 @@ public sealed class NativeMainForm : Form
             }
             var img = (card as NativeCard)?.ImageSize;
             double aspect = img is { W: > 0, H: > 0 } s ? (double)s.H / s.W : 1.2;
-            card.Height = (int)Math.Clamp(card.Width * aspect, S(150), S(330));
+            card.Height = (int)Math.Clamp(card.Width * aspect, S(130), S(240));
             foreach (Control c in card.Controls)
                 if (c is NativeImagePreview pic) pic.SetBounds(S(6), S(6), Math.Max(1, card.Width - S(12)), Math.Max(1, card.Height - S(12)));
             return;
@@ -1907,7 +1939,7 @@ public sealed class NativeMainForm : Form
                 NativeJson.Str(health, "default_wallpaper_model"));
             SaveUiState();   // the one-time marker lands with the pick
             var modes = NativeJson.Obj(health, "installed_modes");
-            _health.Text = "Ready  ·  " + Logic.DisplayName + "  ·  running on this PC";
+            _health.Text = "Ready  ·  " + Logic.AppName + "  ·  running on this PC";
             _healthDetail = $"{_profile} profile  ·  ComfyUI {NativeJson.Str(health, "comfyui")}"
                 + $"  ·  Klein model {NativeJson.Str(health, "klein_model")}"
                 + (_info.FromServer ? "" : "  ·  size labels built in");
@@ -3674,8 +3706,9 @@ public sealed class NativeMainForm : Form
     /// not become 2,000 live picture controls.
     private void TrimResultCards()
     {
+        // Newest first, so the oldest cards are at the end.
         foreach (var old in _results.Controls.OfType<NativeCard>()
-                     .Take(NativeResultCard.CardsToTrim(
+                     .TakeLast(NativeResultCard.CardsToTrim(
                          _results.Controls.OfType<NativeCard>().Count())).ToList())
         {
             _results.Controls.Remove(old);
@@ -3809,7 +3842,7 @@ public sealed class NativeMainForm : Form
                   e.Identity, b.Parts.Card.Identity))
               && !b.Parts.Card.Identity.Any(_removedResults.Contains)).ToList();
         int room = NativeResultCard.MaxCards - existing.Count;
-        if (room > 0 && keep.Count > room) keep = keep.Skip(keep.Count - room).ToList();
+        if (room > 0 && keep.Count > room) keep = keep.Take(room).ToList();   // newest kept
         else if (room <= 0) keep.Clear();
         foreach (var dropped in built.Except(keep)) dropped.Parts.Card.Dispose();
         built = keep;
@@ -3820,7 +3853,6 @@ public sealed class NativeMainForm : Form
         bool hadSession = _results.Controls.Cast<Control>()
             .Any(c => !ReferenceEquals(c, _resultsEmpty) && c.Visible);
         int scrollY = _resultsScroll.ScrollY;
-        int heightBefore = _results.Height;
         _resultsEmpty.Visible = false;
         var heading = NativeUi.Text("Earlier results", 11f, bold: true);
         heading.Width = Math.Max(S(180), _results.Width - S(4));
@@ -3836,25 +3868,26 @@ public sealed class NativeMainForm : Form
         try
         {
             _results.Controls.AddRange(block.ToArray());
-            // Earlier work goes above this session's, in the order
-            // it was made, whatever landed while it was loading.
-            int at = _results.Controls.GetChildIndex(_resultsEmpty) + 1;
+            // Newest first overall: this session's cards (newest)
+            // stay on top, the restored block goes below them,
+            // itself newest first down to oldest at the bottom.
+            int at = _results.Controls.Cast<Control>()
+                .Where(c => !ReferenceEquals(c, _resultsEmpty) && !block.Contains(c))
+                .Select(c => _results.Controls.GetChildIndex(c))
+                .DefaultIfEmpty(_results.Controls.GetChildIndex(_resultsEmpty)).Max() + 1;
             for (int i = 0; i < block.Count; i++)
                 _results.Controls.SetChildIndex(block[i], at + i);
         }
         finally { _results.ResumeLayout(false); }
         _resultsLayoutKey = null;
         LayoutRight();   // one pass for the whole block
-        if (hadSession)
-            // The same session card under the eye as before the
-            // block landed above it, not the top of History.
-            _resultsScroll.SyncScrollbars(
-                scrollY + Math.Max(0, _results.Height - heightBefore));
-        else
-            ScrollResults();   // newest last, as the pane was left
+        // Restored block lands below session work, so the view
+        // does not move; with no session work the newest restored
+        // result is top-left and the pane starts at the top.
+        _resultsScroll.SyncScrollbars(hadSession ? scrollY : 0);
 
         using var gate = new SemaphoreSlim(3);
-        await Task.WhenAll(parts.AsEnumerable().Reverse().Select(async part =>
+        await Task.WhenAll(parts.Select(async part =>   // newest thumbnails first
         {
             await gate.WaitAsync();
             try { await LoadCardThumbAsync(part, fullFallback: false); }
@@ -4766,8 +4799,8 @@ public sealed class NativeMainForm : Form
                 Status("Best quality (Qwen) is not available on the 8 GB profile — Klein stays. Nothing was substituted.");
         }
         _bestQualityNote.Text = _bestQuality.On
-            ? "Best quality on. Turn off if it's too slow. Specific models live in More options."
-            : "Fast on. Turn Best quality on for Qwen. Specific models live in More options.";
+            ? "Best quality on — specific models in More options"
+            : "Fast on — Best quality is Qwen";
         LayoutComposer();
         Changed();
         ScheduleUiState();

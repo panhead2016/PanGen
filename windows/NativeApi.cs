@@ -942,6 +942,11 @@ public sealed class PanTaskButton : Button
         PanPaint.FillBackdrop(g, this);
         int Px(int v) => PanPaint.Px(this, v);
         var (fill, line) = PanPaint.Selectable(_active, Enabled, _state);
+        // Sidebar tasks are plain text until picked: selected gets
+        // the violet fill, hover a whisper, no heavy boxes.
+        if (!_active && Enabled && !_state.Hover && !_state.Pressed)
+        { fill = Theme.Panel; line = Theme.Panel; }
+        else if (!_active && Enabled) line = fill;
         float radius = PanPaint.Scale(this, 13f);
         PanPaint.Surface(g, ClientRectangle, radius, fill, line,
             Math.Max(1f, PanPaint.Scale(this, _active ? 1.25f : 1f)));
@@ -951,7 +956,7 @@ public sealed class PanTaskButton : Button
         PanPaint.Surface(g, tileBounds, PanPaint.Scale(this, 11f),
             !Enabled ? Color.FromArgb(36, 38, 52)
                 : _active ? Color.FromArgb(66, 54, 104)
-                : _state.Hover ? Color.FromArgb(51, 56, 75) : Theme.Surface2);
+                : _state.Hover ? Color.FromArgb(51, 56, 75) : Theme.Panel);
         int iconInset = Px(9);
         PanIcons.Draw(g, Icon,
             new Rectangle(tileBounds.X + iconInset, tileBounds.Y + iconInset,

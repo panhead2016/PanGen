@@ -88,7 +88,7 @@ public sealed class InstallerForm : Form
     public InstallerForm()
     {
         Theme.Style(this);
-        Text = Logic.DisplayName + " Setup";
+        Text = Logic.AppName + " Setup";
         Ui.Window(this, 880, 800, 560, 480);
 
         _gpu = Install.DetectGpu();
@@ -253,7 +253,8 @@ public sealed class InstallerForm : Form
 
     private void BuildOptions()
     {
-        Add(Theme.Label("🍳  Welcome to " + Logic.DisplayName, 22f, bold: true));
+        Add(Theme.Label("🍳  Welcome to " + Logic.AppName, 22f, bold: true));
+        Add(Theme.Label("Version " + Logic.Version, 9.5f, muted: true));
         Add(Theme.Label("Wallpapers, logo editing and image creation that run entirely on this PC. " +
                         "Nothing is uploaded anywhere. You need a current Nvidia driver.", 10f, muted: true));
         Add(Theme.Label("●  Where it lives      ●  Graphics card      ●  Models", 10f, bold: true));
@@ -897,7 +898,7 @@ public sealed class UpdateSetupForm : Form
     {
         _request = request;
         Theme.Style(this);
-        Text = Logic.DisplayName + " Setup";
+        Text = Logic.AppName + " Setup";
         Ui.Window(this, 680, 540, 480, 380);
         _folder = Theme.Label(
             string.IsNullOrWhiteSpace(request.InstallDir)

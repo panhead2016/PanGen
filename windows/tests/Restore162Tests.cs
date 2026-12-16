@@ -33,13 +33,13 @@ public static class Restore162Tests
         var plan = NativeHistoryRestore.Select(many);
         Check(NativeHistoryRestore.RestoreCap == NativeResultCard.MaxCards
               && plan.Cards.Count == 60 && plan.Total == 5000
-              && FileOf(plan.Cards[0]) == "f0059.png"
-              && FileOf(plan.Cards[^1]) == "f0000.png"
+              && FileOf(plan.Cards[0]) == "f0000.png"
+              && FileOf(plan.Cards[^1]) == "f0059.png"
               && plan.Note.StartsWith("Latest 60 finished images restored — History has all "
                   + 5000.ToString("N0", CultureInfo.CurrentCulture) + " records."),
-              "1.6.2 restore: 5,000 records become the newest 60, oldest first, History named");
+              "1.6.2 restore: 5,000 records become the newest 60, newest first, History named");
         Check(NativeHistoryRestore.Select(many, cap: 3).Cards.Select(FileOf)
-                  .SequenceEqual(new[] { "f0002.png", "f0001.png", "f0000.png" })
+                  .SequenceEqual(new[] { "f0000.png", "f0001.png", "f0002.png" })
               && NativeHistoryRestore.Select(many, cap: 0).Cards.Count == 0
               && NativeHistoryRestore.Select(new List<JsonObject>()).Note == "",
               "1.6.2 restore: explicit cap, zero cap and empty History");
@@ -72,8 +72,8 @@ public static class Restore162Tests
             return e;
         }).ToList();
         Check(NativeHistoryRestore.Select(batch).Cards.Select(FileOf)
-                  .SequenceEqual(Enumerable.Range(0, 12).Select(i => $"batch-{i:D2}.png")),
-              "1.6.2 restore: batch results included, finish order kept");
+                  .SequenceEqual(Enumerable.Range(0, 12).Reverse().Select(i => $"batch-{i:D2}.png")),
+              "restore: batch results included, latest finished first");
 
         // Duplicates: newest record wins by id or by the name every
         // route addresses, and a missing newest never lets an older
@@ -233,7 +233,7 @@ public static class Restore162Tests
               && restore.Contains("SetChildIndex")
               && restore.Contains("new SemaphoreSlim(3)")
               && restore.Contains("fullFallback: false")
-              && restore.Contains("Reverse()")
+              && restore.Contains("newest thumbnails first") && !restore.Contains("Reverse()")
               && app.Contains("NativeHistoryRestore.SameResult(c.Identity, keys)")
               && app.Contains("Preview could not be loaded")
               && app.Contains("before / after was not guessed")
