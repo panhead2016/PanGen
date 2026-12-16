@@ -43,6 +43,10 @@ public sealed class NativeMainForm : Form
     {
         public byte[]? Bytes;
         public string? Path;
+        // A restored 1.6.1 wallpaper: no bytes in this window, but
+        // the backend still holds the stored original and its exact
+        // rectangle, fetched only if Before / after is pressed.
+        public string? StoredResultId;
     }
 
     private readonly string _root;
@@ -204,6 +208,12 @@ public sealed class NativeMainForm : Form
     private string? _rightGeometry;
     private string? _composerGeometry;
     private string? _resultsLayoutKey;
+    private bool _restoreStarted;   // History is put back once per launch
+    // Results deleted or removed from History this session, and a
+    // whole-list clear: a restore still loading behind the modal
+    // History dialog must never resurrect what was just removed.
+    private readonly HashSet<string> _removedResults = new();
+    private bool _historyCleared;
     private int _resultsScrollY;   // where the last right pass wants the view
     private int _progressUpdateDepth;
     private readonly ProgressGate _jobGate = new();   // one live job may paint the bar
@@ -245,7 +255,8 @@ public sealed class NativeMainForm : Form
                 MutationBlock,
                 entry => ExplorerWindow.ShowFileAsync(Path.Combine(
                     NativeOutputFolder.ResultFolder(NativeJson.Str(entry, "output_dir"), "", _root),
-                    NativeJson.Str(entry, "file") ?? "")));
+                    NativeJson.Str(entry, "file") ?? "")),
+                HistoryRecordRemoved);
             d.ShowDialog(this);
             // Only now, with History gone: applying behind a modal
             // dialog (and opening the photo picker under it) is how a
@@ -1825,6 +1836,14 @@ public sealed class NativeMainForm : Form
         }
         await RefreshRouteAsync();
         OfferResume();
+        // Only now, and never awaited (1.6.2): the backend was
+        // started by the launcher and health above already answered
+        // for it, the window is usable and the saved-queue question
+        // is out of the way, so putting History back in the results
+        // pane can take its time without holding launch up.  A
+        // backend that never answered keeps its banner instead --
+        // the same one-answer startup as everything else here.
+        if (!_backendFailed) _ = RestoreResultsAsync();
     }
 
     private async Task RefreshModelsAsync()
@@ -2769,11 +2788,11 @@ public sealed class NativeMainForm : Form
     /// the input (transparency and all) and the task switches, but
     /// the instructions typed for the mode he was in are his, not
     /// the fresh prompt Use as next input would leave behind.
-    private async Task UpscaleResultAsync(string file)
+    private async Task UpscaleResultAsync(string file, string? resultId = null)
     {
         string slot = NativeTasks.PromptKey(CurrentTask(), CurrentEditMode());
         string text = _prompt.Text;
-        await UseAsInputAsync(file);
+        await UseAsInputAsync(file, resultId);
         if (_input?.OutputFile != file) return;   // cancelled, or a job is running
         _taskPrompts[slot] = text;
         if (NativeTasks.PromptKey(CurrentTask(), CurrentEditMode()) == slot)
@@ -3321,11 +3340,7 @@ public sealed class NativeMainForm : Form
 
     // ---- results ---------------------------------------------------------------
 
-    private static string ShortPrompt(string prompt)
-    {
-        string clean = string.Join(" ", prompt.Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries));
-        return clean.Length <= 96 ? clean : clean[..93].TrimEnd() + "…";
-    }
+    private static string ShortPrompt(string prompt) => NativeText.ShortPrompt(prompt);
 
     private void AddRunTitle(string text)
     {
@@ -3379,9 +3394,21 @@ public sealed class NativeMainForm : Form
         Ui.RepaintHosts(_resultsScroll, _results);
     });
 
-    private void AddResult(JsonObject result, BeforeSource? before, string routeKind)
+    /// One built card and the parts its thumbnail still has to fill.
+    private sealed record ResultCardParts(
+        NativeCard Card, NativeImagePreview Picture, Label Meta, string File);
+
+    /// The one result-card builder, session and restored alike
+    /// (1.6.2): a card put back from History gets the same picture
+    /// well, checkerboard, buttons and per-record output folder as
+    /// the card the job made, because it is the same code -- only
+    /// the date/prompt line a run heading would have carried, and
+    /// a stored original in place of in-window bytes, differ.  The
+    /// caller places the card and loads its thumbnail, so launch
+    /// can build a whole block and lay it out once.
+    private ResultCardParts BuildResultCard(JsonObject result, BeforeSource? before,
+        string routeKind, string? metaLine = null, bool restored = false)
     {
-        _resultsEmpty.Visible = false;
         var file = NativeJson.Str(result, "file") ?? "";
         var card = new NativeCard
         {
@@ -3389,6 +3416,8 @@ public sealed class NativeMainForm : Form
             Margin = new Padding(0, 0, 0, S(12)),
             Tag = file,   // how a History delete finds this card again
             ImageSize = NativeJson.Size(result["final_file_resolution"]),
+            Identity = NativeHistoryRestore.IdentityKeys(result),
+            Restored = restored,
         };
         // What the backend says it made outranks the route this
         // window asked for, for the one kind with a card of its own.
@@ -3399,11 +3428,13 @@ public sealed class NativeMainForm : Form
             "extend" => "Wallpaper", "mask_edit" => "Painted edit",
             "background" => "Transparent PNG", "upscale" => "Upscaled",
             "logo" => "Just the logo  ·  transparent PNG",
-            "create" => "Created image", _ => "Edited image",
+            "create" => "Created image", "result" => "Result", _ => "Edited image",
         } + (final != "" ? "  ·  " + final : "");
         var title = NativeUi.Text(cardTitle, 11f, bold: true);
         title.Dock = DockStyle.Top;
-        var meta = NativeUi.Text(file + "\r\n" + NativeText.ResultMeta(result), 8.5f, muted: true);
+        var meta = NativeUi.Text(file
+            + (string.IsNullOrWhiteSpace(metaLine) ? "" : "\r\n" + metaLine)
+            + "\r\n" + NativeText.ResultMeta(result), 8.5f, muted: true);
         meta.Dock = DockStyle.Top;
         meta.TextAlign = ContentAlignment.TopLeft;
         // Any really transparent result gets the checkerboard, not
@@ -3427,16 +3458,17 @@ public sealed class NativeMainForm : Form
             actions.Controls.Add(b);
             return b;
         }
-        Make("Use as next input", () => UseAsInputAsync(file,
-            NativeJson.Str(result, "result_id") ?? NativeJson.Str(result, "history_id")));
+        // An empty-string id is no id: it must not block the record id.
+        string? resultId = NativeJson.Str(result, "result_id") is { Length: > 0 } rid
+            ? rid : NativeJson.Str(result, "history_id");
+        Make("Use as next input", () => UseAsInputAsync(file, resultId));
         if (kind == "logo")
-            Make("Upscale…", () => UpscaleResultAsync(file));
+            Make("Upscale…", () => UpscaleResultAsync(file, resultId));
         else if (routeKind != "upscale"
             && NativeUpscale.IsUltrawideFrame(NativeJson.Size(result["final_file_resolution"])))
             Make("Upscale to 7680x2160", async () =>
             {
-                await UseAsInputAsync(file,
-                    NativeJson.Str(result, "result_id") ?? NativeJson.Str(result, "history_id"));
+                await UseAsInputAsync(file, resultId);
                 if (_input?.OutputFile != file) return;   // cancelled, or a job is running
                 await SelectTaskAsync("upscale");
                 _applying = true;
@@ -3460,7 +3492,7 @@ public sealed class NativeMainForm : Form
         // another transparent version -- the card's own PNG is that.
         if (kind == "logo" && NativeJson.Str(result, "intermediate_file") is { Length: > 0 } intermediate)
             Make(NativeEditModel.IntermediateLabel(result) + "…", () => SaveCopyAsync(intermediate));
-        else if (NativeJson.Str(result, "transparent_file") is { } transparent)
+        else if (NativeJson.Str(result, "transparent_file") is { Length: > 0 } transparent)
             Make("Transparent (best-effort)…", () => SaveCopyAsync(transparent));
         // Quiet, last, and red only in its text: history entry and
         // the actual PNG, one confirmation (panhead2016, 2026-12-14).
@@ -3475,10 +3507,42 @@ public sealed class NativeMainForm : Form
         card.Controls.Add(actions);
         card.Controls.Add(meta);
         card.Controls.Add(title);
-        _results.Controls.Add(card);
-        // The latest 60 cards stay on screen; every PNG and every
-        // history entry stays regardless.  A 2,000-photo batch must
-        // not become 2,000 live picture controls.
+        return new ResultCardParts(card, picture, meta, file);
+    }
+
+    private void AddResult(JsonObject result, BeforeSource? before, string routeKind)
+    {
+        _resultsEmpty.Visible = false;
+        // One result, one card: a file handed back again -- a
+        // resumed job returning what launch already restored, a
+        // poll racing the restore -- replaces the card it finds
+        // instead of doubling it, so the fresh card (with this
+        // session's before picture) stands under its own run.
+        var keys = NativeHistoryRestore.IdentityKeys(result);
+        if (keys.Length > 0)
+            foreach (var same in _results.Controls.OfType<NativeCard>()
+                         .Where(c => NativeHistoryRestore.SameResult(c.Identity, keys)).ToList())
+            {
+                _results.Controls.Remove(same);
+                same.Dispose();
+            }
+        var parts = BuildResultCard(result, before, routeKind);
+        _results.Controls.Add(parts.Card);
+        TrimResultCards();
+        // Add-one/trim-one leaves the control count unchanged, so
+        // the geometry key alone would wrongly skip restacking and
+        // leave the newest card unplaced.
+        _resultsLayoutKey = null;
+        LayoutRight(); // sizes the card, stacks it, grows the scroll area
+        ScrollResults();
+        _ = LoadCardThumbAsync(parts, fullFallback: true);
+    }
+
+    /// The latest 60 cards stay on screen; every PNG and every
+    /// history entry stays regardless.  A 2,000-photo batch must
+    /// not become 2,000 live picture controls.
+    private void TrimResultCards()
+    {
         foreach (var old in _results.Controls.OfType<NativeCard>()
                      .Take(NativeResultCard.CardsToTrim(
                          _results.Controls.OfType<NativeCard>().Count())).ToList())
@@ -3486,28 +3550,208 @@ public sealed class NativeMainForm : Form
             _results.Controls.Remove(old);
             old.Dispose();
         }
-        // Add-one/trim-one leaves the control count unchanged, so
-        // the geometry key alone would wrongly skip restacking and
-        // leave the newest card unplaced.
-        _resultsLayoutKey = null;
-        LayoutRight(); // sizes the card, stacks it, grows the scroll area
-        ScrollResults();
+        PruneRestoredHeading();
+    }
 
-        _ = Task.Run(async () =>
+    /// The Earlier results heading stands only while an earlier
+    /// result does: trimmed or deleted away, it must not be left
+    /// titling this session's own work.
+    private void PruneRestoredHeading()
+    {
+        if (_results.Controls.OfType<NativeCard>().Any(c => c.Restored)) return;
+        foreach (var heading in _results.Controls.Cast<Control>()
+                     .Where(c => (string?)c.Tag == "restored-title").ToList())
         {
-            var bytes = await _api.ThumbAsync(file) ?? await _api.OutputAsync(file);
-            if (bytes == null) return;
-            var bitmap = NativeImages.Decode(bytes);
-            if (bitmap == null) return;
-            bool transparent = NativeImages.HasTransparency(bitmap);
-            if (!IsDisposed)
-                BeginInvoke(() =>
-                {
-                    if (!picture.IsDisposed) picture.SetImage(bitmap, transparent);
-                    else bitmap.Dispose();
-                });
-            else bitmap.Dispose();
+            _results.Controls.Remove(heading);
+            heading.Dispose();
+        }
+    }
+
+    /// One card's preview, decoded and judged for real transparency
+    /// off the UI thread.  A session card may fall back to the
+    /// full-size file; a restored block never does -- 60 full-size
+    /// PNGs because a thumbnail failed is the hang launch must not
+    /// have.  No preview is said on the card itself, never left as
+    /// a silent blank well.
+    private async Task LoadCardThumbAsync(ResultCardParts parts, bool fullFallback)
+    {
+        var bytes = await _api.ThumbAsync(parts.File)
+            ?? (fullFallback ? await _api.OutputAsync(parts.File) : null);
+        var shown = bytes == null ? (Bitmap: (Bitmap?)null, Transparent: false)
+            : await Task.Run(() =>
+            {
+                var bitmap = NativeImages.Decode(bytes);
+                return (Bitmap: bitmap,
+                    Transparent: bitmap != null && NativeImages.HasTransparency(bitmap));
+            });
+        if (IsDisposed || !IsHandleCreated) { shown.Bitmap?.Dispose(); return; }
+        BeginInvoke(() =>
+        {
+            if (parts.Picture.IsDisposed) { shown.Bitmap?.Dispose(); return; }
+            if (shown.Bitmap != null)
+            {
+                parts.Picture.SetImage(shown.Bitmap, shown.Transparent);
+                return;
+            }
+            parts.Meta.Text += "\r\nPreview could not be loaded — the file may be corrupt or gone.";
+            _resultsLayoutKey = null;   // the card grew a line; restack once
+            LayoutRight();
         });
+    }
+
+    /// History back into the pane at launch (1.6.2), off the launch
+    /// path: one /history read (bounded retries for a backend still
+    /// settling, then a plain line and the empty pane History itself
+    /// can still fill), the selection judged off the UI thread, and
+    /// the whole block built and laid out in one pass -- never a
+    /// card, a relayout and a repaint per record.  Thumbnails follow
+    /// behind, newest first and three at a time, so the cards on
+    /// screen fill first and a cold thumbnail cache is not 60
+    /// full-size decodes at once.
+    private async Task RestoreResultsAsync()
+    {
+        if (_restoreStarted) return;
+        _restoreStarted = true;
+        // Fetch, parse and selection all off the UI thread: 5,000
+        // records are megabytes of JSON, and parsing them where the
+        // window paints is a launch hang however few cards follow.
+        var (plan, failure) = await Task.Run(async () =>
+        {
+            for (int attempt = 1; ; attempt++)
+            {
+                try
+                {
+                    var data = await _api.GetAsync("/history");
+                    return (Plan: (NativeRestorePlan?)NativeHistoryRestore.Select(
+                        (NativeJson.Arr(data, "history") ?? new JsonArray())
+                            .OfType<JsonObject>()), Failure: (string?)null);
+                }
+                catch (Exception e)
+                {
+                    _log.Write("History restore failed: " + e.Message);
+                    if (attempt >= 3) return (Plan: null, Failure: e.Message);
+                    await Task.Delay(750 * attempt);
+                }
+            }
+        });
+        if (IsDisposed) return;
+        if (plan == null)
+        {
+            if (!_results.Controls.OfType<NativeCard>().Any())
+                Status("Earlier results could not be put back in this pane — History still has them. "
+                    + failure);
+            return;
+        }
+        if (plan.Cards.Count == 0) return;
+
+        // Built a few at a time with the window breathing between
+        // chunks, and none of them on screen yet: 60 cards is
+        // hundreds of controls, and launch must stay usable while
+        // they are made, then see them land in one layout pass.
+        var built = new List<(JsonObject Card, ResultCardParts Parts)>();
+        int seen = 0;
+        foreach (var card in plan.Cards)
+        {
+            try
+            {
+                built.Add((card, BuildResultCard(card,
+                    NativeHistoryRestore.StoredOriginalId(card) is { } stored
+                        ? new BeforeSource { StoredResultId = stored } : null,
+                    NativeJson.Str(card, "kind") ?? "result",
+                    NativeHistoryRestore.MetaLine(card), restored: true)));
+            }
+            catch (Exception e)
+            {
+                // One damaged record costs its own card, never the pane.
+                _log.Write("History restore skipped a card: " + e.Message);
+            }
+            if (++seen % 10 == 0) await Task.Yield();
+            if (IsDisposed) return;
+        }
+        // Whatever this session made while History was loading or
+        // the cards were building outranks the restore: its cards
+        // stay, a restored twin of one is dropped, and the block is
+        // cut to the room the pane's own cap leaves, newest kept.
+        var existing = _results.Controls.OfType<NativeCard>().ToList();
+        var keep = _historyCleared ? new List<(JsonObject Card, ResultCardParts Parts)>()
+            : built.Where(b => !existing.Any(e => NativeHistoryRestore.SameResult(
+                  e.Identity, b.Parts.Card.Identity))
+              && !b.Parts.Card.Identity.Any(_removedResults.Contains)).ToList();
+        int room = NativeResultCard.MaxCards - existing.Count;
+        if (room > 0 && keep.Count > room) keep = keep.Skip(keep.Count - room).ToList();
+        else if (room <= 0) keep.Clear();
+        foreach (var dropped in built.Except(keep)) dropped.Parts.Card.Dispose();
+        built = keep;
+        if (built.Count == 0) return;
+        plan = plan with { Cards = built.Select(b => b.Card).ToList() };
+        var parts = built.Select(b => b.Parts).ToList();
+
+        bool hadSession = _results.Controls.Cast<Control>()
+            .Any(c => !ReferenceEquals(c, _resultsEmpty) && c.Visible);
+        int scrollY = _resultsScroll.ScrollY;
+        int heightBefore = _results.Height;
+        _resultsEmpty.Visible = false;
+        var heading = NativeUi.Text("Earlier results", 11f, bold: true);
+        heading.Width = Math.Max(S(180), _results.Width - S(4));
+        heading.Margin = new Padding(0, S(8), 0, S(2));
+        heading.Tag = "restored-title";
+        var note = NativeUi.Text(plan.Note, 9f, muted: true);
+        note.Width = heading.Width;
+        note.Margin = new Padding(0, 0, 0, S(10));
+        note.Tag = "restored-title";
+        var block = new List<Control> { heading, note };
+        block.AddRange(parts.Select(p => (Control)p.Card));
+        _results.SuspendLayout();
+        try
+        {
+            _results.Controls.AddRange(block.ToArray());
+            // Earlier work goes above this session's, in the order
+            // it was made, whatever landed while it was loading.
+            int at = _results.Controls.GetChildIndex(_resultsEmpty) + 1;
+            for (int i = 0; i < block.Count; i++)
+                _results.Controls.SetChildIndex(block[i], at + i);
+        }
+        finally { _results.ResumeLayout(false); }
+        _resultsLayoutKey = null;
+        LayoutRight();   // one pass for the whole block
+        if (hadSession)
+            // The same session card under the eye as before the
+            // block landed above it, not the top of History.
+            _resultsScroll.SyncScrollbars(
+                scrollY + Math.Max(0, _results.Height - heightBefore));
+        else
+            ScrollResults();   // newest last, as the pane was left
+
+        using var gate = new SemaphoreSlim(3);
+        await Task.WhenAll(parts.AsEnumerable().Reverse().Select(async part =>
+        {
+            await gate.WaitAsync();
+            try { await LoadCardThumbAsync(part, fullFallback: false); }
+            finally { gate.Release(); }
+        }));
+    }
+
+    /// Remove record only / Clear history list, on the pane's side:
+    /// restored cards for records that are gone go (this session's
+    /// own cards stay -- they were never History's to title), and a
+    /// restore still loading is told, so it cannot put them back.
+    private void HistoryRecordRemoved(string? id)
+    {
+        if (id == null) _historyCleared = true;
+        else _removedResults.Add("id:" + id.Trim().ToLowerInvariant());
+        foreach (var card in _results.Controls.OfType<NativeCard>()
+                     .Where(c => c.Restored && (id == null
+                         || c.Identity.Any(_removedResults.Contains))).ToList())
+        {
+            _results.Controls.Remove(card);
+            card.Dispose();
+        }
+        PruneRestoredHeading();
+        if (!_results.Controls.Cast<Control>()
+                .Any(c => !ReferenceEquals(c, _resultsEmpty) && c.Visible))
+            _resultsEmpty.Visible = true;
+        _resultsLayoutKey = null;
+        LayoutRight();
     }
 
     /// Delete one finished result everywhere it lives, in one
@@ -3538,12 +3782,27 @@ public sealed class NativeMainForm : Form
             return false;
         }
         int scrollY = _resultsScroll.ScrollY;
-        foreach (var card in _results.Controls.OfType<NativeCard>()
-                     .Where(c => (string?)c.Tag == file).ToList())
+        _removedResults.Add(!string.IsNullOrWhiteSpace(historyId)
+            ? "id:" + historyId!.Trim().ToLowerInvariant()
+            : "file:" + file.Trim().ToLowerInvariant());
+        // This record's card, by id when one is known: a same-named
+        // card from another folder is a different result and stays.
+        // The name fallback is only for a card with no id at all --
+        // with an id known and no card matching it, the same-named
+        // card on screen is the other folder's (review, 2026-12-16).
+        var doomed = _results.Controls.OfType<NativeCard>()
+            .Where(c => !string.IsNullOrWhiteSpace(historyId)
+                && c.Identity.Contains("id:" + historyId!.Trim().ToLowerInvariant()))
+            .ToList();
+        if (doomed.Count == 0 && string.IsNullOrWhiteSpace(historyId))
+            doomed = _results.Controls.OfType<NativeCard>()
+                .Where(c => (string?)c.Tag == file).ToList();
+        foreach (var card in doomed)
         {
             _results.Controls.Remove(card);
             card.Dispose();
         }
+        PruneRestoredHeading();
         if (!_results.Controls.OfType<NativeCard>().Any()
             && !_results.Controls.Cast<Control>().Any(c => (string?)c.Tag == "failure"))
         {
@@ -3589,9 +3848,48 @@ public sealed class NativeMainForm : Form
     {
         var file = NativeJson.Str(result, "file") ?? "";
         Status("Loading the full-size result for before / after…");
+        var final = NativeJson.Size(result["final_file_resolution"]);
+        Rectangle? placement = null;
+        byte[]? storedBytes = null;
+        if (before.StoredResultId is { } storedId)
+        {
+            // A restored wallpaper (1.6.2): the stored original and
+            // the exact rectangle it sat in, both from the backend's
+            // verified manifest.  Either one unverifiable is a plain
+            // refusal -- a divider at a guessed rectangle would lie
+            // about the seam this dialog exists to judge.
+            JsonObject stored;
+            try { stored = await _api.GetAsync("/result-data/" + storedId + "/original"); }
+            catch (Exception e)
+            {
+                Status("The stored original could not be loaded, so before / after was not guessed. "
+                    + e.Message);
+                return;
+            }
+            if (NativeHistoryRestore.VerifiedPlacement(stored, final) is not { } rect)
+            {
+                Status("The stored original's exact rectangle could not be verified for this file, so before / after was not guessed.");
+                return;
+            }
+            placement = new Rectangle(rect.X, rect.Y, rect.W, rect.H);
+            try
+            {
+                storedBytes = NativeJson.Str(stored, "image_base64") is { } b64
+                    ? Convert.FromBase64String(b64) : null;
+            }
+            catch { storedBytes = null; }
+        }
         var bytes = await _api.OutputAsync(file);
         using var after = bytes == null ? null : NativeImages.Decode(bytes);
-        var beforeBytes = before.Bytes
+        if (before.StoredResultId != null && after != null && final is { } recorded
+            && (after.Width, after.Height) != (recorded.W, recorded.H))
+        {
+            // The file was resized or replaced in place since it was
+            // recorded: the stored rectangle no longer describes it.
+            Status("This file's size no longer matches its recorded frame, so before / after was not guessed.");
+            return;
+        }
+        var beforeBytes = storedBytes ?? before.Bytes
             ?? (before.Path != null && File.Exists(before.Path)
                 ? await File.ReadAllBytesAsync(before.Path) : null);
         // Exact size, WebP included, so the divider crosses the real seam.
@@ -3601,12 +3899,10 @@ public sealed class NativeMainForm : Form
             Status("Before / after needs both images decodable here — one of them is not (it may be corrupt, too large to preview, or the file moved).");
             return;
         }
-        Rectangle? placement = null;
-        if (NativeJson.Obj(result, "source_placement") is { } p)
+        if (placement == null && NativeJson.Obj(result, "source_placement") is { } p)
             placement = new Rectangle(
                 NativeJson.Int(p, "x") ?? 0, NativeJson.Int(p, "y") ?? 0,
                 NativeJson.Int(p, "width") ?? 0, NativeJson.Int(p, "height") ?? 0);
-        var final = NativeJson.Size(result["final_file_resolution"]);
         // Transparency from the full-size pictures themselves, off
         // the UI thread, once.  With an Extend placement the after
         // picture covers the whole frame, so only its transparency

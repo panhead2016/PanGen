@@ -1,4 +1,4 @@
-# PanGen 1.6.1
+# PanGen 1.6.2
 
 One local workspace to **edit, create, extend, paint an area, AI-upscale,
 remove a background, and batch-generate** images on your own PC through
@@ -16,7 +16,7 @@ labelled in the app instead of hidden.
 
 ## The program
 
-Run **`PanGen-Setup-1.6.1.exe`** to install or add models, then start
+Run **`PanGen-Setup-1.6.2.exe`** to install or add models, then start
 **`PanGen.exe`**. It is **its own native Windows app** — a real
 program window, with no browser, no web page, and no browser engine
 inside it. Behind the scenes it starts ComfyUI (minimised, so its log is
@@ -37,12 +37,12 @@ folder on C: is remembered, no browsing — then the AppData defaults.
 The folder note names the installed version when Setup recorded one,
 refuses to downgrade a newer install or overwrite an AMD beta folder,
 and a folder you pick by hand always wins. An AMD 1.6-beta.1 pre-release
-exists; stable 1.6 was Qwen Edit, 1.6.1 fixes the upscale, the next AMD beta will be 1.7-beta, and
+exists; stable 1.6 was Qwen Edit, 1.6.1 fixed the upscale, 1.6.2 restores the results pane and adds a plain-background repetition check, the next AMD beta will be 1.7-beta, and
 stable Setup and update mode both refuse an AMD beta folder (amd-* profile
 or a beta version registered for that exact folder).
 
 PanGen was called Local Generator before 2026-12-14. Point
-**PanGen-Setup-1.6.1.exe** at the same folder (an old AppData install is also
+**PanGen-Setup-1.6.2.exe** at the same folder (an old AppData install is also
 detected and reused in place): `install.json`, ComfyUI, models,
 downloads, output and `app-data/` (history, saved prompts, batch queue)
 all stay where they are and finished models are skipped at exact size.
@@ -564,7 +564,33 @@ Removing a record or clearing the list never deletes an output PNG. A
 missing JSON file reads as empty; a corrupt one is first preserved beside
 it as a content-hashed `.corrupt-*.bak` backup that later writes do not
 overwrite. Output PNGs, sidecars and JSON writes are atomic, and new
-sidecars/History entries carry PanGen 1.6.1; old entries keep their recorded version.
+sidecars/History entries carry PanGen 1.6.2; old entries keep their recorded version.
+
+**Results pane restore (1.6.2):** opening PanGen puts the latest 60 finished
+images back into the main results pane as working cards, built by the same
+builder as session cards — transparent and batch results, recorded state and
+custom output folders, Delete, 7680 upscale where it applies, and
+before/after from the stored original for a wallpaper whose data is still
+there. A heading note says what was restored; missing files are skipped (their
+records stay), duplicates are never shown twice, deleted or removed cards are
+not resurrected, one corrupt record cannot take the rest down, and loading is
+asynchronous after the window is usable. History still has all 5,000 records.
+
+**Plain-background repetition check (1.6.2, Qwen v2 wallpapers):** the first
+attempt is unchanged in geometry, prompt and seed. The finished frame is then
+measured, and only a large generated side beside a near-plain photo strip,
+soft, with at least two repeated soft bands flags. A flagged frame earns at
+most two extra whole-candidate generative retries at deterministic seeds, the
+least-banded is kept, progress discloses the retry, and `repetition_qc` is
+recorded in the sidecar and History. A scoped plain Scene sentence is added
+only after a flagged trigger-only training prompt; custom and Original words
+are never rewritten, and the v1 test and FLUX are untouched. A check error
+never fails a finished generation. Honest limits: this is not a general
+vertical fix — vertical single-sided top extension remains harder (ausboss v2
+had only 68 training pairs, direction counts undisclosed); soft sunset/cloud
+strata may retry, grainy photos may not flag, and one band, anatomy or
+busy-scene weirdness can be missed. A flagged photo can take up to three times
+as long, and the real-GPU retest is still pending. No claim of perfect.
 
 **Saved prompts** (`app-data/presets.json`) keep a name, the prompt, and
 the full current settings. Saving the same name replaces it; Apply and
@@ -649,7 +675,7 @@ canvases are guarded, solid-background flood fill votes on the whole border
 instead of trusting a subject in one corner, and background cancellation is
 checked before saving. The loopback backend rejects foreign browser origins
 and non-loopback hosts, serves only strict non-hidden output PNGs (no
-traversal or symlinks), and `/health` reports version 1.6.1, build hash,
+traversal or symlinks), and `/health` reports version 1.6.2, build hash,
 profile and startup/current config fingerprints.
 
 ## Licences
@@ -670,7 +696,7 @@ profile and startup/current config fingerprints.
   candidates to 1, and close and reopen PanGen after an OOM. On 8 GB, watch system
   RAM too; heavy disk swapping means close everything else.
 - **A model is missing:** open **Models** in the app and download the pack
-  there, or run `PanGen-Setup-1.6.1.exe` again and turn on the exact
+  there, or run `PanGen-Setup-1.6.2.exe` again and turn on the exact
   toggle the error names. Either way partials resume and finished files
   are skipped at exact size. If a newly downloaded model does not appear
   in the chooser, close and reopen PanGen; a newly installed

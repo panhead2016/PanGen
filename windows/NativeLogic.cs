@@ -332,7 +332,10 @@ public static class NativeJson
         if (v.TryGetValue<double>(out var d)) return (long)d;
         return null;
     }
-    public static int? Int(JsonObject? o, string k) => Long(o, k) is { } l ? (int)l : null;
+    // Range-checked, never wrapped: a corrupt 4294967296+3754 must
+    // not come back as 3754 and pass a size or rectangle check.
+    public static int? Int(JsonObject? o, string k) =>
+        Long(o, k) is { } l && l is >= int.MinValue and <= int.MaxValue ? (int)l : null;
     public static double? Double(JsonObject? o, string k)
     {
         if (o == null || o[k] is not JsonValue v) return null;
@@ -354,7 +357,9 @@ public static class NativeJson
     public static (int W, int H)? Size(JsonNode? n)
     {
         if (n is JsonArray a && a.Count == 2
-            && ValueLong(a[0]) is { } w && ValueLong(a[1]) is { } h)
+            && ValueLong(a[0]) is { } w && ValueLong(a[1]) is { } h
+            && w is >= int.MinValue and <= int.MaxValue
+            && h is >= int.MinValue and <= int.MaxValue)
             return ((int)w, (int)h);
         return null;
     }
@@ -1401,6 +1406,14 @@ public static class NativePayload
 
 public static class NativeText
 {
+    /// One prompt, whitespace collapsed and capped for a heading or
+    /// a card line -- never the full multi-line prompt in a label.
+    public static string ShortPrompt(string prompt)
+    {
+        string clean = string.Join(" ", prompt.Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries));
+        return clean.Length <= 96 ? clean : clean[..93].TrimEnd() + "…";
+    }
+
     public static string Duration(double? seconds)
     {
         if (seconds == null) return "—";
@@ -1701,7 +1714,14 @@ public static class NativeText
                 : NativeJson.Str(x, "wallpaper_state") == "stored"
                     ? "full-resolution upscale data stored"
                 : NativeJson.Str(x, "wallpaper_state") == "missing"
-                    ? "upscale data could not be stored" : null,
+                    ? "upscale data could not be stored"
+                // Only a card restored from History can carry these
+                // two: the data was cleared (or went missing) since
+                // the wallpaper was made, or it predates 1.6.1.
+                : NativeJson.Str(x, "wallpaper_state") == "cleared"
+                    ? "full-resolution upscale data cleared or missing — plain upscale only"
+                : NativeJson.Str(x, "wallpaper_state") == "plain"
+                    ? "plain upscale only (no full-resolution wallpaper data)" : null,
         };
         return string.Join("  ·  ", bits.Where(b => !string.IsNullOrWhiteSpace(b)));
     }
@@ -2513,6 +2533,201 @@ public static class NativeResultCard
         return Math.Clamp(natural, 150, 380);
     }
     public static int CardsToTrim(int count) => Math.Max(0, count - MaxCards);
+}
+
+/// What launch puts back in the main results pane (1.6.2):
+/// normalized cards in pane order (oldest first, newest last, the
+/// order a session appends in), how many records History holds in
+/// all, and how many missing files were met on the way to filling
+/// the pane.  Missing files older than the pane are History's to
+/// label, not a launch alarm, so they are not counted here.
+public sealed record NativeRestorePlan(List<JsonObject> Cards, int Total, int MissingSkipped)
+{
+    public string Note
+    {
+        get
+        {
+            if (Cards.Count == 0) return "";
+            string images = Cards.Count == 1 ? "1 finished image" : Cards.Count + " finished images";
+            string note = Cards.Count >= Total
+                ? images + " restored from History."
+                : "Latest " + images + " restored — History has all "
+                  + Total.ToString("N0", CultureInfo.CurrentCulture) + " records.";
+            if (MissingSkipped > 0)
+                note += MissingSkipped == 1
+                    ? " 1 missing file was skipped; its record stays in History."
+                    : $" {MissingSkipped} missing files were skipped; their records stay in History.";
+            return note;
+        }
+    }
+}
+
+/// History back into the main results pane, as pure logic.
+/// panhead2016, 2026-12-16: "is it possible to keep history whenever
+/// the client is opened and closed? The main results pane is blank."
+/// History.json already survived; only the pane started empty.
+///
+/// The cap is the pane's own session cap (NativeResultCard.MaxCards),
+/// so a reopened window holds exactly as many live cards as the
+/// closed one ever did and 5,000 records can never mean 5,000
+/// controls.  Entries arrive newest first (record_history); the
+/// newest existing ones win, then the list is turned round into the
+/// chronological order a session appends in.  A missing file is
+/// skipped, never a fake card with a blank picture and buttons that
+/// cannot work, and failures are not in History at all, so none can
+/// be resurrected here.  Batch results need no special case: the
+/// workers record every finished file the same way.
+public static class NativeHistoryRestore
+{
+    public const int RestoreCap = NativeResultCard.MaxCards;
+
+    /// Every name one result is known by: its result/history ids
+    /// and its output file name.  The file name alone, not
+    /// folder+name, because that is how the rest of the app already
+    /// addresses a result -- output names are made unused across
+    /// all of History, and /thumb, /output, the job poll's seen set
+    /// and the queue's result files are all name-only.  A hand-copied
+    /// same-named file in another folder therefore keeps its History
+    /// record but never a second card whose preview would be the
+    /// other file's.
+    public static string[] IdentityKeys(JsonObject? x)
+    {
+        var keys = new List<string>();
+        foreach (string field in new[] { "result_id", "history_id", "id" })
+            if (NativeJson.Str(x, field) is { } id && id.Trim() != "")
+                keys.Add("id:" + id.Trim().ToLowerInvariant());
+        if (NativeJson.Str(x, "file") is { } file && file.Trim() != "")
+            keys.Add("file:" + file.Trim().ToLowerInvariant());
+        return keys.Distinct().ToArray();
+    }
+
+    public static bool SameResult(IEnumerable<string> a, IEnumerable<string> b) =>
+        a.Intersect(b).Any();
+
+    /// The card kind one history entry is shown as, from what the
+    /// entry itself recorded: Just the logo told apart from the
+    /// legacy Logo screen exactly as the History filter does it,
+    /// the pre-unified screens as Create, and a route this window
+    /// does not know as a plain Result rather than a guessed edit.
+    public static string CardKind(JsonObject entry)
+    {
+        if (NativeHistoryFilter.IsJustLogo(entry)) return "logo";
+        string route = (NativeJson.Str(entry, "route") ?? "").Trim().ToLowerInvariant();
+        return route switch
+        {
+            "extend" or "edit" or "mask_edit" or "background" or "upscale" or "create" => route,
+            "general" or "logo" => "create",
+            _ => "result",
+        };
+    }
+
+    // The backend's strict output name (_safe_output_name), checked
+    // again here: exists=true already implies it, but a card must
+    // never be built around a path whatever a record says.
+    private static bool SafeOutputName(string? name) =>
+        name is { Length: > 4 } && name[0] != '.'
+        && name.EndsWith(".png", StringComparison.Ordinal)
+        && name.All(c => c is >= 'A' and <= 'Z' or >= 'a' and <= 'z'
+            or >= '0' and <= '9' or '.' or '_' or '-');
+
+    public static NativeRestorePlan Select(IEnumerable<JsonObject> entries,
+        int cap = RestoreCap)
+    {
+        var all = entries.ToList();
+        var seen = new HashSet<string>();
+        var picked = new List<JsonObject>();
+        int missing = 0;
+        foreach (var entry in all)
+        {
+            if (picked.Count >= Math.Max(0, cap)) break;
+            if (!SafeOutputName(NativeJson.Str(entry, "file"))) continue;
+            var keys = IdentityKeys(entry);
+            // Seen before the exists check, newest record first: a
+            // duplicate whose newest file is gone must not let an
+            // older same-named record in, because the name-addressed
+            // routes would still resolve it to the missing folder.
+            if (keys.Any(seen.Contains)) continue;
+            foreach (string key in keys) seen.Add(key);
+            if (NativeJson.Bool(entry, "exists") != true) { missing++; continue; }
+            picked.Add(Normalize(entry));
+        }
+        picked.Reverse();   // pane order: oldest first, newest last
+        return new NativeRestorePlan(picked, all.Count, missing);
+    }
+
+    /// One history entry in the exact shape a session result card
+    /// is built from, so the window reuses its one card builder:
+    /// kind decided above, the record id as history_id (Delete then
+    /// acts in that record's own folder), and the wallpaper state
+    /// re-judged against what is on disk now -- a state cleared
+    /// since the wallpaper was made must not come back claiming
+    /// full-resolution data.  Everything else (file, output_dir,
+    /// sizes, model, seed, companions, ids, timestamp, prompt)
+    /// rides through verbatim.
+    private static JsonObject Normalize(JsonObject entry)
+    {
+        var card = (JsonObject)entry.DeepClone();
+        string kind = CardKind(entry);
+        card["kind"] = kind;
+        if (NativeJson.Str(entry, "id") is { Length: > 0 } id) card["history_id"] = id;
+        card["wallpaper_state"] = kind != "extend" ? null
+            : NativeJson.Str(entry, "generation_id") is { Length: > 0 }
+                ? NativeJson.Bool(entry, "wallpaper_state_available") == true
+                    ? "stored" : "cleared"
+            : NativeJson.Str(entry, "wallpaper_state") == "missing" ? "missing" : "plain";
+        return card;
+    }
+
+    /// The line a session card gets from its run heading instead:
+    /// when it was made and what was asked for, capped.  A record
+    /// with no readable timestamp simply has no date, never a
+    /// guessed one.
+    public static string MetaLine(JsonObject card)
+    {
+        string? when = null;
+        try
+        {
+            if (DateTimeOffset.TryParse(NativeJson.Str(card, "timestamp"),
+                    CultureInfo.InvariantCulture, DateTimeStyles.None, out var parsed))
+                when = parsed.ToLocalTime().ToString("g", CultureInfo.CurrentCulture);
+        }
+        catch { /* an edge-of-calendar record has no local date, not a crash */ }
+        string prompt = NativeText.ShortPrompt(NativeHistoryFilter.PromptText(card));
+        return when == null ? prompt : when + "  ·  " + prompt;
+    }
+
+    /// The stored original a restored card may compare against, if
+    /// any: a 1.6.1 wallpaper whose data is still on disk.  Other
+    /// tools copied no original and an upscale's generation belongs
+    /// to its parent's frame, not this file's, so neither gets a
+    /// Before / after button guessed for it.
+    public static string? StoredOriginalId(JsonObject card) =>
+        NativeJson.Str(card, "kind") == "extend"
+        && NativeJson.Bool(card, "wallpaper_state_available") == true
+        && NativeUpscale.IsResultId(NativeJson.Str(card, "generation_id"))
+        && NativeUpscale.IsResultId(NativeJson.Str(card, "result_id"))
+            ? NativeJson.Str(card, "result_id") : null;
+
+    /// The exact rectangle from a /result-data/<id>/original answer,
+    /// only when it belongs to a frame this file's own size and sits
+    /// inside it.  Anything else (an older backend, a parent frame,
+    /// a damaged record) is no placement at all, so the window can
+    /// refuse plainly instead of comparing at a stretched guess.
+    public static (int X, int Y, int W, int H)? VerifiedPlacement(
+        JsonObject? original, (int W, int H)? final)
+    {
+        if (final is not { } frame
+            || NativeJson.Size(original?["generation_final_size"]) != frame)
+            return null;
+        var p = NativeJson.Obj(original, "source_placement");
+        if (NativeJson.Int(p, "x") is not { } x || NativeJson.Int(p, "y") is not { } y
+            || NativeJson.Int(p, "width") is not { } w
+            || NativeJson.Int(p, "height") is not { } h
+            || x < 0 || y < 0 || w <= 0 || h <= 0
+            || (long)x + w > frame.W || (long)y + h > frame.H)
+            return null;
+        return (x, y, w, h);
+    }
 }
 
 /// Compare zoom in plain terms.  Zoom 1 is Fit, not 100%: a

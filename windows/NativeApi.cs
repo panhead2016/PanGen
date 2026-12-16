@@ -1666,6 +1666,18 @@ public sealed class NativeCard : Panel
     /// aspect-aware instead of one fixed height for every frame.
     public (int W, int H)? ImageSize { get; set; }
 
+    /// Every name this result is known by (NativeHistoryRestore.
+    /// IdentityKeys), so a result arriving again -- a resumed job
+    /// handing back a file launch already restored -- replaces its
+    /// card instead of doubling it, and Delete finds this card and
+    /// not a same-named one.
+    public string[] Identity { get; set; } = Array.Empty<string>();
+
+    /// Restored from History at launch rather than made this
+    /// session, so the Earlier results heading can go when the
+    /// last of them is trimmed or deleted.
+    public bool Restored { get; set; }
+
     public NativeCard()
     {
         BackColor = Theme.Panel;

@@ -7,9 +7,9 @@ A panhead2016 production from Panhead Industries. All rights reserved, and sever
 - **0.1–0.24** are retroactive numbers for the development builds made before PanGen had proper version numbers.
 - Each separately packaged and delivered rebuild gets its own 0.x number, including builds that turned out broken and separately delivered hotfixes. Plans, research, and unbuilt ideas do not get version numbers.
 - **1.0** was the first numbered release.
-- **1.1, 1.2, 1.3, 1.4, 1.5, 1.5.1, 1.6…** are smaller releases and bugfixes. An AMD **1.6-beta.1** pre-release also exists; stable 1.6 was Qwen Edit, 1.6.1 fixes the upscale, and the next AMD beta will be **1.7-beta**.
+- **1.1, 1.2, 1.3, 1.4, 1.5, 1.5.1, 1.6, 1.6.1, 1.6.2…** are smaller releases and bugfixes. An AMD **1.6-beta.1** pre-release also exists; stable 1.6 was Qwen Edit, 1.6.1 fixed the upscale, 1.6.2 restores the results pane and adds a plain-background repetition check, and the next AMD beta will be **1.7-beta**.
 - **2.0** will be the next major release.
-- These notes end at **PanGen 1.6.1**.
+- These notes end at **PanGen 1.6.2**.
 
 Model weights have always downloaded separately rather than being bundled with the program. Outputs are PNG.
 
@@ -527,6 +527,20 @@ The flaw, plainly: panhead2016 caught it. A Qwen ultrawide final is 3754×1056, 
 
 ### QA and honest limits
 - 293 Python tests and 402 C# checks; synthetic and mock-ComfyUI tests prove the 7680 geometry (original 3116,0,1444,2160; known 1640,0,4400,2160), byte-exact direct original beyond the feather, cascades, tiling shape, identity, lifecycle and migration. They do **not** prove real-GPU Remacri seam quality, cascade crunch, tiling seams, 12/8 GB behaviour or RAM on huge targets — judge the first real one at zoom. Texture grain is not byte-deterministic. No claim of perfect.
+
+## 1.6.2 — The results pane remembers, and plain backgrounds get checked
+**December 16, 2026**
+
+History always survived closing PanGen; the main results pane just started blank, which made it look like it had not. And a plain studio background could come back with its one soft light band repeated into stripes. This release fixes the first and takes a measured, narrow swing at the second — with the limits stated plainly below, because the second one is not solved in general.
+
+### Added
+- **Results pane restore.** On launch, after the window is usable, the latest 60 finished images come back as working cards — the same shared builder as session cards, so they are real cards, not pictures of cards. Transparent results keep their checkerboard, batch results are included in finish order, recorded wallpaper state and each result's own custom output folder are kept, and Delete, 7680 upscale where it applies, and before/after from the stored original (for a wallpaper whose data is still there) all work. A heading note says what was restored; missing files are skipped and counted there while their records stay in History, which still has all 5,000 records. Loading is asynchronous and chunked, duplicates are deduplicated by id or file, and review fixes mean a card deleted, removed or cleared during restore cannot be resurrected, delete stays safe, and one corrupt record is isolated instead of taking the pane down.
+- **Plain-background repetition check, Qwen v2 wallpapers only.** The first attempt is unchanged — same geometry, same prompt, same seed. The finished frame is then measured, and only one narrow shape flags: a large generated side, beside a near-plain strip of the photo itself, soft on the generated side, with at least two repeated soft bands. A flagged frame earns at most two extra whole-candidate generative retries at deterministic derived seeds, the least-banded attempt is kept, progress discloses every retry and why, and `repetition_qc` (attempts, seeds, scores, what was kept) is recorded in the sidecar and History. A scoped plain-background Scene sentence is added only after a flagged trigger-only training prompt; custom and Original prompt words are never rewritten, the v1 big zoom-out test and FLUX are untouched, and an exception in the check itself never fails a generation the GPU already paid for — the frame is kept and the error recorded. No blur, colour or gradient fill is involved anywhere: retries are whole generative attempts, and the original photo is still composited back exactly.
+- Version 1.6.2 everywhere current work is recorded, including Windows metadata 1.6.2.0; the backend build-hash handshake remains (the hash is taken from the backend file itself, so it changes with the code). Stable Setup and update mode still refuse AMD-beta folders; the AMD and Mac lines are untouched by this release, and the next AMD beta is still **1.7-beta**.
+
+### QA and honest limits
+- 325 Python tests (5 skipped, Pillow 13.0.0) and 420 C# checks pass, and the Release build is clean. Restore was also rendered in Wine against a mock backend (matrix of missing, state, transparent, batch and custom-folder cards, before/after, 7680, delete, 5,000 records becoming exactly 60 thumbnails, duplicate replacement, empty History), plus main, Help and About. Wine and mocks are not real Windows, and cold thumbnail timing with real 7680 PNGs is unmeasured.
+- **The repetition check is not a general vertical fix.** Vertical single-sided top extension remains the harder case: ausboss v2 was trained on only 68 pairs, with direction counts undisclosed, so nobody can promise how much top-only extension it ever saw. Soft sunset or cloud strata can look like repeated bands and may retry when nothing was wrong; grainy photos may not flag at all; one band, bad anatomy and busy-scene weirdness are missed by design. A flagged photo can take up to three times as long. **The real-GPU retest is still pending** — the check is proven on measured synthetic and mock frames, not yet on the photo that prompted it. No claim of perfect.
 
 ---
 
