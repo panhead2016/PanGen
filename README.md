@@ -14,6 +14,80 @@ painted-mask editor, **RealESRGAN / Remacri** for AI upscale, and
 **BiRefNet-general-lite** for AI background removal. Their limits are
 labelled in the app instead of hidden.
 
+## How to use
+
+New here? This is the short version. The rest of this README is the
+detail behind it.
+
+**You need:** a Windows PC with an Nvidia GPU (8, 12 or 16 GB+ of VRAM;
+16 GB gets the full Qwen route). 32 GB of system RAM is strongly
+recommended, especially on 8/12 GB. AMD and Mac builds exist only as
+pre-releases on the [Releases page](https://github.com/panhead2016/PanGen/releases)
+and are not the stable download.
+
+1. **Download.** On the
+   [Releases page](https://github.com/panhead2016/PanGen/releases),
+   download `PanGen-Setup-<version>.exe` from the latest full release
+   (not a pre-release). A ZIP of the same version is there too if you
+   would rather unzip it into a folder yourself.
+2. **Run Setup.** It is not code-signed, so Windows SmartScreen may warn
+   the first time: **More info**, then **Run anyway**. Setup finds an
+   existing PanGen install by itself, or installs fresh — pick the
+   folder if you want it somewhere specific.
+3. **Pick your GPU profile and models.** Setup detects your card's VRAM
+   and ticks the model packs that fit it. Models download separately
+   from the program, only the ones you leave ticked, so the first run
+   can take a while on a slow connection; partial downloads resume if
+   you cancel or close it. You can add more packs later in **Models**
+   inside the app, or by running Setup again. FLUX.1 Fill (Paint an
+   area) is unticked by default because it is big and licence-gated —
+   tick it only if you want painted-mask edits.
+4. **Open PanGen.** It is its own program window. Behind the scenes it
+   starts ComfyUI (minimised) and a small local backend, so the first
+   launch and first generation are slower while models load. Closing
+   the window stops both again and frees your VRAM.
+5. **Pick a job at the top, then press Generate:**
+   - **Make wallpaper** — drop in a photo, choose iPhone, iPad,
+     Ultrawide, Mac or another size, and PanGen generates the scene
+     outward to fill the frame. Your photo is never cropped, and the
+     original is composited back so the subject stays pixel-real.
+   - **Edit image** — drop in a photo and say what to change (Whole
+     image, Qwen or Klein), or use **Just the logo** for a transparent
+     logo in one go, **Paint an area** to repaint only where you
+     brush, or **Remove background** for a transparent PNG.
+   - **Create image** — type a prompt, pick a size and Qwen or Klein,
+     and generate a picture from words alone.
+   - **Upscale** — drop in a finished image and pick a target (an
+     ultrawide result defaults to exact 7680x2160; full 4x is kept).
+6. **Drop things in.** The drop area says **"Drop an image or a whole
+   folder here"** — one photo, or a whole folder to batch-generate
+   them all with the same settings. You can also click to pick files,
+   or paste an image.
+7. **Find your pictures.** Results appear as cards on the right and are
+   saved as PNGs in the output folder shown in the strip at the top of
+   that side (**Change…** / **Open** there). The latest 60 finished
+   images come back as working cards when you reopen PanGen, and
+   **History** keeps every run, with Rerun, Delete and each result's
+   actual folder.
+8. **Updates.** PanGen checks GitHub once per launch and pops up only
+   when a newer release is out; **Update now** downloads that release's
+   Setup, verifies it, and updates the same folder, keeping your
+   models, output and History. **Help & limits → About** has a manual
+   **Check for updates**.
+
+**Licences, briefly:** some model packs are non-commercial only — Qwen
+(Qwen Research License), FLUX.1 Fill and the Remacri upscale model.
+Setup shows the terms before those download; see
+[Licences](#licences) below. No licence is granted for PanGen's own
+code.
+
+**Something wrong?** Out of VRAM: switch to Safe and close other GPU
+apps. A model is missing: download the exact pack the error names in
+**Models**. ComfyUI will not start: update your Nvidia driver and try
+again. More in [Troubleshooting](#troubleshooting) below.
+
+— panhead2016 / Panhead Industries
+
 ## The program
 
 Run **`PanGen-Setup-1.6.5.exe`** to install or add models, then start
