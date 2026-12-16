@@ -1,0 +1,16 @@
+.wine-test/
+output/
+app-data/
+models/
+ComfyUI/
+__pycache__/
+*.pyc
+windows/bin/
+windows/obj/
+windows/publish/
+windows/tests/bin/
+windows/tests/obj/
+windows/payload.zip
+*.exe
+*.pdb
+*.zip

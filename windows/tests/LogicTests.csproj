@@ -1,0 +1,15 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TargetFramework>net8.0</TargetFramework>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>disable</ImplicitUsings>
+  </PropertyGroup>
+  <ItemGroup>
+    <!-- The WinForms-free parts of the real program, tested on Linux. -->
+    <Compile Include="../Logic.cs" Link="Logic.cs" />
+    <Compile Include="../Downloads.cs" Link="Downloads.cs" />
+    <Compile Include="../NativeLogic.cs" Link="NativeLogic.cs" />
+    <Compile Include="../LayoutLogic.cs" Link="LayoutLogic.cs" />
+  </ItemGroup>
+</Project>

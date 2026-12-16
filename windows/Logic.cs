@@ -1,0 +1,213 @@
+using System;
+using System.Collections.Generic;
+using System.IO;
+using System.Linq;
+
+namespace LocalGenerator;
+
+// Pure decision logic, kept free of WinForms so it can be unit-tested
+// on Linux (see tests/) even though the program itself is Windows-only.
+
+public enum RunMode { Launcher, Installer, Uninstaller }
+
+public enum Pack { Qwen, FillQ6, FillQ8, FillQ3, Klein, Upscale, BackgroundRemoval }
+
+public static class Logic
+{
+    public const string AppName = "PanGen";
+    /// The one user-facing release version.  panhead2016, 2026-12-15:
+    /// the overnight release was PanGen 1.0 (the earlier builds were
+    /// development), bugfixes are 1.1, 1.2..., and the next major
+    /// release is 2.0.  Window, Setup, uninstaller, Help and the
+    /// Apps entry all read this; the exe metadata in the csproj and
+    /// the versioned deliverable names in build.sh are pinned to it
+    /// by the tests.  This never replaces the backend build-hash
+    /// handshake, which is what proves the code on disk is running.
+    public const string Version = "1.4";
+    public const string DisplayName = AppName + " " + Version;
+    public const string SetupFileName = "PanGen-Setup-" + Version + ".exe";
+    /// The name before 2026-12-14, for migration only: detecting an
+    /// existing install and cleaning up its own old launcher,
+    /// shortcuts and registry entry.  Never shown as the app's name,
+    /// and nothing under it is ever moved or deleted except those
+    /// launchers -- models, output and app-data stay where they are.
+    public const string OldAppName = "Local Generator";
+    public static readonly string[] OldHelperFiles =
+        { "Start Wallpaper Generator.bat", "Stop Wallpaper Generator.bat" };
+
+    /// Setup's default folder: an install beside Setup first, then an
+    /// existing PanGen AppData install, then an existing old-name
+    /// AppData install (reused in place, never moved), otherwise the
+    /// new PanGen folder.
+    public static string ChooseInstallDir(string exeDir, bool exeDirHasInstall,
+        string oldDir, bool oldDirHasInstall, string newDir, bool newDirHasInstall) =>
+        exeDirHasInstall ? exeDir : newDirHasInstall ? newDir : oldDirHasInstall ? oldDir : newDir;
+    /// Clean WinForms display text from the one embedded CHANGELOG.md:
+    /// same facts and order, without raw markdown punctuation.
+    public static string FormatPatchNotes(string markdown)
+    {
+        var lines = new List<string>();
+        foreach (string raw in (markdown ?? "").Replace("\r\n", "\n").Split('\n'))
+        {
+            string line = raw.TrimEnd();
+            if (line.Trim() == "---") { lines.Add(""); continue; }
+            if (line.StartsWith("# ")) line = "PanGen Patch Notes";
+            else if (line.StartsWith("## ")) line = line[3..].ToUpperInvariant();
+            else if (line.StartsWith("### ")) line = line[4..];
+            else if (line.StartsWith("- ")) line = "•  " + line[2..];
+            line = line.Replace("**", "").Replace("`", "");
+            // Single-asterisk emphasis (development names), not bullets.
+            if (line.Trim().StartsWith("*") && line.Trim().EndsWith("*"))
+                line = line.Replace("*", "");
+            lines.Add(line);
+        }
+        return string.Join("\r\n", lines).Trim();
+    }
+
+    public const int ComfyPort = 8188;
+    public const int AppPort = 8765;
+    public const string AppUrl = "http://127.0.0.1:8765/";
+
+    public static RunMode ModeFor(string exePath, string[] args)
+    {
+        foreach (var a in args)
+        {
+            if (a.Equals("--uninstall", StringComparison.OrdinalIgnoreCase)) return RunMode.Uninstaller;
+            if (a.Equals("--install", StringComparison.OrdinalIgnoreCase)) return RunMode.Installer;
+        }
+        var name = Path.GetFileNameWithoutExtension(exePath ?? "");
+        if (name.IndexOf("Setup", StringComparison.OrdinalIgnoreCase) >= 0) return RunMode.Installer;
+        return RunMode.Launcher;
+    }
+
+    // Same rule as install.ps1.  11,500 keeps 10GB (~10,240) and 11GB
+    // (~11,264) cards on 8GB while a 3060 12GB (~12,282) gets 12GB.
+    public static string ProfileForVram(int vramMib) =>
+        vramMib >= 14000 ? "16gb" : vramMib >= 11500 ? "12gb" : "8gb";
+
+    // 8GB needs --lowvram; 12GB fits Q3/Klein with CPU encoders, so it
+    // keeps only the headroom; 16GB gets neither.
+    public static string[] ComfyVramArgs(string profile) => profile switch
+    {
+        "8gb" => new[] { "--lowvram", "--vram-headroom", "0.5" },
+        "12gb" => new[] { "--vram-headroom", "0.5" },
+        _ => Array.Empty<string>(),
+    };
+
+    // "NVIDIA GeForce RTX 4070 Ti SUPER, 16376" -> (name, 16376)
+    public static (string Name, int VramMib) ParseNvidiaSmi(string? line)
+    {
+        if (string.IsNullOrWhiteSpace(line)) return ("Unknown Nvidia GPU", 0);
+        var i = line.LastIndexOf(',');
+        if (i <= 0) return ("Unknown Nvidia GPU", 0);
+        if (!int.TryParse(line[(i + 1)..].Trim(), out var mib)) return ("Unknown Nvidia GPU", 0);
+        return (line[..i].Trim(), mib);
+    }
+
+    // Recommended defaults. 16GB: Qwen (the wallpaper default) + Klein,
+    // FLUX Fill Q6_K left unchecked (it is still required for masked/brush
+    // edits, so its description says so). 8/12GB: Klein (the edit-focused
+    // route), Q3_K_S unchecked. The two small add-ons — AI Upscale and
+    // AI Background Removal — are ticked on both profiles.
+    public static HashSet<Pack> DefaultPacks(string profile) =>
+        profile == "16gb"
+            ? new HashSet<Pack> { Pack.Qwen, Pack.Klein, Pack.Upscale, Pack.BackgroundRemoval }
+            : new HashSet<Pack> { Pack.Klein, Pack.Upscale, Pack.BackgroundRemoval };
+
+    public static bool IsFill(Pack p) => p is Pack.FillQ6 or Pack.FillQ8 or Pack.FillQ3;
+    // Add-ons alone are not a wallpaper install.
+    public static bool IsWallpaper(Pack p) => p == Pack.Qwen || IsFill(p);
+
+    // The upscale pack bundles 4x_foolhardy_Remacri (CC BY-NC-SA 4.0,
+    // personal/non-commercial) alongside RealESRGAN (BSD-3-Clause), so it
+    // — and only it — needs the extra licence tick.
+    public static bool RequiresUpscaleLicence(IEnumerable<Pack> packs) => packs.Contains(Pack.Upscale);
+
+    // CPU inference for BiRefNet. Deliberately the plain package, never
+    // onnxruntime-gpu (huge, and its CUDA needs can clash with ComfyUI's).
+    public const string OnnxRuntimePackage = "onnxruntime";
+
+    // Approximate download sizes in bytes. The FLUX.1 text encoders + VAE
+    // (~5.7 GB) are shared, so they are counted once however many Fill
+    // quantizations are ticked. ComfyUI portable is only counted when a
+    // fresh copy is needed.
+    public const long FillSharedBytes = 5_700_000_000L;
+    public const long ComfyBytes = 2_000_000_000L;
+
+    public static long PackBytes(Pack p) => p switch
+    {
+        Pack.Qwen => 17_609_000_000L, // includes the 159 MB v1 LoRA in the same pack
+        Pack.FillQ6 => 9_860_000_000L,
+        Pack.FillQ8 => 12_700_000_000L,
+        Pack.FillQ3 => 5_240_000_000L,
+        Pack.Klein => 12_500_000_000L,
+        // Exact: RealESRGAN_x4plus.pth 67,040,989 + 4x_foolhardy_Remacri.pth 67,025,055.
+        Pack.Upscale => 134_066_044L,
+        // ~224 MB BiRefNet model, rounded up for the CPU onnxruntime wheel.
+        Pack.BackgroundRemoval => 240_000_000L,
+        _ => 0,
+    };
+
+    public static long EstimateBytes(IEnumerable<Pack> packs, bool needsComfy)
+    {
+        var set = packs.ToHashSet();
+        long total = set.Sum(PackBytes);
+        if (set.Any(IsFill)) total += FillSharedBytes;
+        if (needsComfy) total += ComfyBytes;
+        return total;
+    }
+
+    public static string InstallMode(bool wallpaper, bool logoGeneral) =>
+        wallpaper && logoGeneral ? "all" : logoGeneral ? "logo_general" : "wallpaper";
+
+    // The Fill file install.json should name, best first, or null when no
+    // Fill pack was selected this run.
+    public static string? ModelFileFor(IEnumerable<Pack> packs)
+    {
+        var set = packs.ToHashSet();
+        if (set.Contains(Pack.FillQ6)) return "flux1-fill-dev-Q6_K.gguf";
+        if (set.Contains(Pack.FillQ3)) return "flux1-fill-dev-Q3_K_S.gguf";
+        if (set.Contains(Pack.FillQ8)) return "flux1-fill-dev-Q8_0.gguf";
+        return null;
+    }
+
+    public static string FormatSize(long bytes)
+    {
+        if (bytes >= 1_000_000_000L) return $"{bytes / 1_000_000_000.0:0.0} GB";
+        if (bytes >= 1_000_000L) return $"{bytes / 1_000_000.0:0} MB";
+        return $"{bytes} bytes";
+    }
+}
+
+/// Which queued progress updates are still allowed to touch the window.
+///
+/// The bug this exists for (panhead2016, 2026-12-14): Setup sat on a moving
+/// "Finishing up" bar while Launch was already waiting at the bottom.
+/// Phase/Bytes queue their UI update with BeginInvoke, the rest of
+/// "Finishing up" is fast and synchronous, so the finished state was
+/// written in the same call stack and the queued Phase callback ran
+/// afterwards, overwriting the status and restarting the marquee.
+///
+/// So every run gets a generation number, queued callbacks capture it
+/// when they are queued and check it when they run, and the terminal
+/// state (finished, failed or cancelled) closes the gate BEFORE the
+/// final UI update.  A stale callback can then never overwrite a
+/// terminal state, and a callback from an earlier run can never
+/// overwrite a later run either.
+public sealed class ProgressGate
+{
+    private int _run;
+    private bool _live;
+
+    /// Start a run; returns its generation.
+    public int Begin() { _live = true; return ++_run; }
+
+    /// The generation a callback queued right now belongs to.
+    public int Current => _run;
+
+    /// May a callback from `run` still update the window?
+    public bool Live(int run) => _live && run == _run;
+
+    /// Terminal: no queued progress callback may touch the window again.
+    public void Finish() { _live = false; _run++; }
+}

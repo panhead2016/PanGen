@@ -1,0 +1,8663 @@
+#!/usr/bin/env python3
+"""PanGen backend: edit, create, extend, and tools.
+
+The invisible local backend for the native Windows app.  It answers only
+that program on 127.0.0.1 (JSON and image files, never a webpage, and it
+never opens anything itself) and sends workflows to a local ComfyUI
+instance.  FLUX.2 Klein handles reference edits and text-to-image
+creation; Qwen 2.1 Outpaint or FLUX.1 Fill handles specialised extension,
+where the whole source photo is fitted without cropping and composited
+back over its exact final-frame rectangle afterwards.  FLUX.1 Fill also
+does painted-mask edits (the original is composited back outside the
+feathered mask), ComfyUI core nodes do AI upscale, and BiRefNet ONNX
+background removal runs on CPU in this process.
+
+Generation never contacts a cloud service.  The one exception is the
+in-app model manager: it downloads model files only when the user picks
+a pack and presses Download (the same URLs the installer uses).
+"""
+
+from __future__ import annotations
+
+import base64
+import concurrent.futures
+import ctypes
+import hashlib
+import http.client
+import io
+import json
+import math
+import os
+import random
+import re
+import shutil
+import socket
+import ssl
+import subprocess
+import sys
+import tempfile
+import threading
+import time
+import urllib.error
+import urllib.parse
+import urllib.request
+import uuid
+import zipfile
+from array import array
+from collections import Counter, deque
+from dataclasses import asdict, dataclass
+from datetime import datetime
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
+
+from PIL import Image, ImageChops, ImageFilter, ImageOps
+
+APP_DIR = Path(__file__).resolve().parent
+ROOT_DIR = APP_DIR.parent
+OUTPUT_DIR = ROOT_DIR / "output"
+APP_DATA_DIR = ROOT_DIR / "app-data"  # history/presets/thumbs; never output/
+COMFY_URL = os.environ.get("COMFYUI_URL", "http://127.0.0.1:8188").rstrip("/")
+HOST = "127.0.0.1"
+PORT = int(os.environ.get("WALLPAPER_APP_PORT", "8765"))
+# The one backend version.  The native program carries the same release
+# as Windows metadata 1.4.0.0; BACKEND_BUILD below still distinguishes
+# stale code within a version, because a version string alone cannot.
+VERSION = "1.4"
+
+# This file's hash, taken once at import.  The launcher hashes the
+# installed app/wallpaper_app.py on disk and compares, so a backend left
+# running from before an update keeps reporting its own old hash even
+# after Setup overwrites the file -- recomputing per request would make
+# a stale process look current, which is exactly the 2026-12-14 bug
+# (a new window offering 7680x2160 upscale to a backend that predated
+# the key and refused it).  A backend too old to send the field at all
+# is stale by the same comparison.
+BACKEND_BUILD = hashlib.sha256(Path(__file__).read_bytes()).hexdigest()
+
+# The window's wallpaper prefill, mirrored here only so an exact copy
+# of the pre-v6 default restored from History or a saved batch can be
+# recognised.  "Empty background" contradicted the edge-completion
+# instruction appended below: the model was told the new area was empty
+# and to finish a cut-off subject in it at the same time.  Only this
+# exact known default is ever mapped; arbitrary user words are not
+# rewritten.
+BACKGROUND_PROMPT = (
+    "the same scene and background continuing naturally in every "
+    "direction, matching the exact location, architecture, landscape, "
+    "furniture, surfaces, colors, lighting, shadows, perspective, "
+    "focus, depth of field, and photographic grain, realistic geometry "
+    "and scale, plain uncluttered continuation, no unrelated objects, "
+    "text, logos, or repeated elements")
+OLD_BACKGROUND_PROMPT = (
+    "the same empty background continuing naturally in every direction, "
+    "matching the exact location, architecture, landscape, furniture, "
+    "surfaces, colors, lighting, shadows, perspective, focus, depth of "
+    "field, and photographic grain, realistic geometry and scale, plain "
+    "uncluttered continuation, no unrelated objects, text, logos, or "
+    "repeated elements")
+
+
+def upgrade_background_prompt(text=""):
+    """Exact pre-v6 prefill -> current prefill; anything else as-is."""
+    text = (text or "").strip()
+    return BACKGROUND_PROMPT if text == OLD_BACKGROUND_PROMPT else text
+
+
+DEFAULT_PROMPT = (
+    "plain natural background scenery continuing the picture, anything "
+    "cut off at the edges continued at the same scale with correct "
+    "anatomy and separate limbs, plain quiet setting, "
+    "soft daylight, matching colours and texture, photorealistic"
+)
+
+def wallpaper_prompt(text=""):
+    """FLUX Fill wants a description of the missing picture, not Gemini-style
+    instructions.  It still has to finish what the crop cut off -- a
+    finger, a chair leg, a roofline -- so the description says so in
+    general terms, then keeps everything else plain background."""
+    text = upgrade_background_prompt(text)
+    if not text:
+        return DEFAULT_PROMPT
+    return (text.rstrip(". ") + ", anything cut off at the edges continued "
+            "naturally at the same scale, never stretched to fill the "
+            "frame, correct anatomy and separate limbs, no added "
+            "accessories, plain continuing background scenery, "
+            "photorealistic, matching light, colours and texture")
+
+# Generation canvases are multiples of 16.  "Full" for iPhone/iPad is the
+# final frame rounded UP to a multiple of 16, never down: the few extra
+# pixels are generated padding on the right/bottom and only that generated
+# padding is trimmed.  The source photo is never cropped.
+PRESETS_16GB = {
+    "iphone": {
+        "label": "iPhone",
+        "final": (1320, 2860),
+        "anchor": "bottom",
+        "modes": {
+            "full": {
+                "label": "Full Res — native generation 1328x2864, final file 1320x2860",
+                "generation": (1328, 2864),
+                "kind": "padded-full",
+            },
+            "safe": {
+                "label": "Safe — native generation 960x2080, final file 1320x2860",
+                "generation": (960, 2080),
+                "kind": "scaled",
+            },
+        },
+    },
+    "ipad": {
+        "label": "iPad",
+        "final": (1320, 1760),
+        "anchor": "bottom",
+        "modes": {
+            "full": {
+                "label": "Full Res — native generation 1328x1760, final file 1320x1760",
+                "generation": (1328, 1760),
+                "kind": "padded-full",
+            },
+            "safe": {
+                "label": "Safe — native generation 1008x1344, final file 1320x1760",
+                "generation": (1008, 1344),
+                "kind": "scaled",
+            },
+        },
+    },
+    "ultrawide": {
+        "label": "Ultrawide",
+        "final": (3754, 1056),
+        "anchor": "center",
+        "modes": {
+            "full": {
+                "label": "Working Res — native generation 3760x1056, final file 3754x1056",
+                "generation": (3760, 1056),
+                "kind": "padded-full",
+            },
+            "safe": {
+                "label": "Safe — native generation 2560x720, final file 3754x1056",
+                "generation": (2560, 720),
+                "kind": "scaled",
+            },
+        },
+    },
+    # Desktop frames are centre-anchored.  FLUX Fill builds them from
+    # limited context windows, so a large total canvas does not mean one
+    # large model pass -- it means more passes, and it can still be slow.
+    # Full rounds the final frame UP to a multiple of 16 where needed and
+    # trims only that generated padding.
+    "mac": {
+        "label": "Mac", "final": (3024, 1964), "anchor": "center",
+        "modes": {
+            "full": {"label": "Full Res — native generation 3024x1968, final file 3024x1964",
+                     "generation": (3024, 1968), "kind": "padded-full"},
+            "safe": {"label": "Safe — native generation 1760x1152, final file 3024x1964",
+                     "generation": (1760, 1152), "kind": "scaled"}}},
+    "3840": {
+        "label": "3840x2160", "final": (3840, 2160), "anchor": "center",
+        "modes": {
+            "full": {"label": "Full Res — native generation 3840x2160, final file 3840x2160",
+                     "generation": (3840, 2160), "kind": "padded-full"},
+            "safe": {"label": "Safe — native generation 1920x1088, final file 3840x2160",
+                     "generation": (1920, 1088), "kind": "scaled"}}},
+    "2560": {
+        "label": "2560x1440", "final": (2560, 1440), "anchor": "center",
+        "modes": {
+            "full": {"label": "Full Res — native generation 2560x1440, final file 2560x1440",
+                     "generation": (2560, 1440), "kind": "padded-full"},
+            "safe": {"label": "Safe — native generation 1792x1008, final file 2560x1440",
+                     "generation": (1792, 1008), "kind": "scaled"}}},
+    "1920": {
+        "label": "1920x1080", "final": (1920, 1080), "anchor": "center",
+        "modes": {
+            "full": {"label": "Full Res — native generation 1920x1088, final file 1920x1080",
+                     "generation": (1920, 1088), "kind": "padded-full"},
+            "safe": {"label": "Safe — native generation 1280x720, final file 1920x1080",
+                     "generation": (1280, 720), "kind": "scaled"}}},
+}
+
+# 8GB profile: deliberately NOT full-res. A 5.24 GB Q3_K_S transformer,
+# text encoders on CPU, tiled VAE decode, and about 1.2 megapixels native.
+# Final files are resized to the wallpaper size and the real photo is
+# composited back at final size, so the subject stays the original photo.
+PRESETS_8GB = {
+    "iphone": {"label": "iPhone", "final": (1320, 2860), "anchor": "bottom", "modes": {
+        "standard": {"label": "8GB Standard — native generation 768x1664, final file 1320x2860 (not full-res generation)", "generation": (768, 1664), "kind": "scaled"},
+        "safe": {"label": "8GB Safe — native generation 576x1248, final file 1320x2860", "generation": (576, 1248), "kind": "scaled"}}},
+    "ipad": {"label": "iPad", "final": (1320, 1760), "anchor": "bottom", "modes": {
+        "standard": {"label": "8GB Standard — native generation 960x1280, final file 1320x1760 (not full-res generation)", "generation": (960, 1280), "kind": "scaled"},
+        "safe": {"label": "8GB Safe — native generation 768x1024, final file 1320x1760", "generation": (768, 1024), "kind": "scaled"}}},
+    "ultrawide": {"label": "Ultrawide", "final": (3754, 1056), "anchor": "center", "modes": {
+        "standard": {"label": "8GB Standard — native generation 2048x576, final file 3754x1056", "generation": (2048, 576), "kind": "scaled"},
+        "safe": {"label": "8GB Safe — native generation 1536x432, final file 3754x1056", "generation": (1536, 432), "kind": "scaled"}}},
+    "mac": {"label": "Mac", "final": (3024, 1964), "anchor": "center", "modes": {
+        "standard": {"label": "8GB Standard — native generation 1360x880, final file 3024x1964 (not full-res generation)", "generation": (1360, 880), "kind": "scaled"},
+        "safe": {"label": "8GB Safe — native generation 1056x688, final file 3024x1964", "generation": (1056, 688), "kind": "scaled"}}},
+    "3840": {"label": "3840x2160", "final": (3840, 2160), "anchor": "center", "modes": {
+        "standard": {"label": "8GB Standard — native generation 1456x816, final file 3840x2160 (not full-res generation)", "generation": (1456, 816), "kind": "scaled"},
+        "safe": {"label": "8GB Safe — native generation 1136x640, final file 3840x2160", "generation": (1136, 640), "kind": "scaled"}}},
+    "2560": {"label": "2560x1440", "final": (2560, 1440), "anchor": "center", "modes": {
+        "standard": {"label": "8GB Standard — native generation 1456x816, final file 2560x1440 (not full-res generation)", "generation": (1456, 816), "kind": "scaled"},
+        "safe": {"label": "8GB Safe — native generation 1136x640, final file 2560x1440", "generation": (1136, 640), "kind": "scaled"}}},
+    "1920": {"label": "1920x1080", "final": (1920, 1080), "anchor": "center", "modes": {
+        "standard": {"label": "8GB Standard — native generation 1456x816, final file 1920x1080 (not full-res generation)", "generation": (1456, 816), "kind": "scaled"},
+        "safe": {"label": "8GB Safe — native generation 1136x640, final file 1920x1080", "generation": (1136, 640), "kind": "scaled"}}},
+}
+
+# 12GB profile (RTX 3060 12GB, confirmed 2026-12-14): Qwen stays 16GB-only
+# (17.6 GB of INT8 files before activations) and FLUX Fill stays Q3_K_S --
+# Q6_K is 9.86 GB before VAE/activations, so on 12GB it would spill.  The
+# headroom goes into native size instead: roughly 1.7 MP Extend, Safe = the 8GB Standard canvases, CPU text
+# encoders, tiled VAE, but no ComfyUI --lowvram.  Untested on a real 3060 until the 12 GB user runs it.
+PRESETS_12GB = {
+    "iphone": {"label": "iPhone", "final": (1320, 2860), "anchor": "bottom", "modes": {
+        "standard": {"label": "12GB Standard — native generation 896x1952, final file 1320x2860 (not full-res generation)", "generation": (896, 1952), "kind": "scaled"},
+        "safe": {"label": "12GB Safe — native generation 768x1664, final file 1320x2860", "generation": (768, 1664), "kind": "scaled"}}},
+    "ipad": {"label": "iPad", "final": (1320, 1760), "anchor": "bottom", "modes": {
+        "standard": {"label": "12GB Standard — native generation 1152x1536, final file 1320x1760 (not full-res generation)", "generation": (1152, 1536), "kind": "scaled"},
+        "safe": {"label": "12GB Safe — native generation 960x1280, final file 1320x1760", "generation": (960, 1280), "kind": "scaled"}}},
+    "ultrawide": {"label": "Ultrawide", "final": (3754, 1056), "anchor": "center", "modes": {
+        "standard": {"label": "12GB Standard — native generation 2496x704, final file 3754x1056", "generation": (2496, 704), "kind": "scaled"},
+        "safe": {"label": "12GB Safe — native generation 2048x576, final file 3754x1056", "generation": (2048, 576), "kind": "scaled"}}},
+    "mac": {"label": "Mac", "final": (3024, 1964), "anchor": "center", "modes": {
+        "standard": {"label": "12GB Standard — native generation 1632x1056, final file 3024x1964 (not full-res generation)", "generation": (1632, 1056), "kind": "scaled"},
+        "safe": {"label": "12GB Safe — native generation 1360x880, final file 3024x1964", "generation": (1360, 880), "kind": "scaled"}}},
+    "3840": {"label": "3840x2160", "final": (3840, 2160), "anchor": "center", "modes": {
+        "standard": {"label": "12GB Standard — native generation 1760x992, final file 3840x2160 (not full-res generation)", "generation": (1760, 992), "kind": "scaled"},
+        "safe": {"label": "12GB Safe — native generation 1456x816, final file 3840x2160", "generation": (1456, 816), "kind": "scaled"}}},
+    "2560": {"label": "2560x1440", "final": (2560, 1440), "anchor": "center", "modes": {
+        "standard": {"label": "12GB Standard — native generation 1760x992, final file 2560x1440 (not full-res generation)", "generation": (1760, 992), "kind": "scaled"},
+        "safe": {"label": "12GB Safe — native generation 1456x816, final file 2560x1440", "generation": (1456, 816), "kind": "scaled"}}},
+    "1920": {"label": "1920x1080", "final": (1920, 1080), "anchor": "center", "modes": {
+        "standard": {"label": "12GB Standard — native generation 1760x992, final file 1920x1080", "generation": (1760, 992), "kind": "scaled"},
+        "safe": {"label": "12GB Safe — native generation 1456x816, final file 1920x1080", "generation": (1456, 816), "kind": "scaled"}}},
+}
+
+PROFILES = {
+    "16gb": {"label": "16GB+ VRAM", "presets": PRESETS_16GB,
+             "unet": "flux1-fill-dev-Q6_K.gguf", "clip_device": "cpu",  # Q6 recommended; Q8 spilled badly in a real 16GB test
+             "tiled_vae": False},
+    "12gb": {"label": "12GB VRAM", "presets": PRESETS_12GB,
+             "unet": "flux1-fill-dev-Q3_K_S.gguf", "clip_device": "cpu",
+             "tiled_vae": True},
+    "8gb": {"label": "8GB VRAM", "presets": PRESETS_8GB,
+            "unet": "flux1-fill-dev-Q3_K_S.gguf", "clip_device": "cpu",
+            "tiled_vae": True},
+}
+
+# Wallpaper model chooser.  These are all the same FLUX.1 Fill model at
+# different GGUF quantisations.  A real 16GB test on 2026-12-14 was still
+# on pass 1 of 16 after 300 seconds with Q8_0 (12.7 GB) -- almost certainly
+# VRAM spilling/offloading.  Later that day the FLUX strip method banded
+# badly on a portrait-to-ultrawide dock photo (visible vertical seams,
+# repeated dock sections), while Qwen 2.1 Outpaint did the same photo in
+# one coherent whole-scene pass -- so Qwen is the 16GB default whenever
+# it is installed, with Q6_K as the fallback when it is not.  Switching
+# between files that are already installed never downloads anything.
+WALLPAPER_MODEL_DEFS = {
+    "q6_k": {
+        "file": "flux1-fill-dev-Q6_K.gguf", "installer_toggle": "FLUX.1 Fill Q6_K",
+        "engine": "flux", "qwen_variant": None, "size_table": "flux",
+        "auto_steps": 28, "prompt_route": "flux", "filename_token": None,
+        "label": "FLUX.1 Fill Q6_K \u2014 strip-by-strip fallback",
+        "note": "9.86 GB. Fallback when Qwen is not installed. Strip-by-strip expansion can band and repeat foreground objects on very large extensions (seen in a real ultrawide test).",
+    },
+    "q8_0": {
+        "file": "flux1-fill-dev-Q8_0.gguf", "installer_toggle": "FLUX.1 Fill Q8_0",
+        "engine": "flux", "qwen_variant": None, "size_table": "flux",
+        "auto_steps": 28, "prompt_route": "flux", "filename_token": None,
+        "label": "FLUX.1 Fill Q8_0 \u2014 Best quality, may crawl",
+        "note": "12.7 GB. Highest quality quant, but on 16GB it can spill/offload and be extremely slow (still on pass 1 of 16 after 300s in a real test).",
+    },
+    "q3_k_s": {
+        "file": "flux1-fill-dev-Q3_K_S.gguf", "installer_toggle": "FLUX.1 Fill Q3_K_S",
+        "engine": "flux", "qwen_variant": None, "size_table": "flux",
+        "auto_steps": 28, "prompt_route": "flux", "filename_token": None,
+        "label": "FLUX.1 Fill Q3_K_S \u2014 Light / 8-12GB",
+        "note": "5.24 GB. The 8GB and 12GB default (Q6_K at 9.86 GB would spill on 12GB). Softer generated detail, much less VRAM.",
+    },
+    # Three explicit Qwen routes.  Training prompt became the 16 GB
+    # default in 1.1 after real-GPU hard tests; Original prompt keeps
+    # the development-v7/1.0 Current behaviour byte for byte in prompt,
+    # geometry and workflow as a manual fallback.  V1 remains a test.
+    # Internal keys and variants deliberately do not change, so old
+    # History entries restore the exact route that made them.
+    "qwen_outpaint": {
+        "file": "qwen_image_2.1_int8_convrot.safetensors", "installer_toggle": "Qwen 2.1 Outpaint",
+        "engine": "qwen", "qwen_variant": "current", "size_table": "qwen",
+        "auto_steps": 25, "prompt_route": "current",
+        "filename_token": "qwen-current",
+        "label": "Qwen v2 \u00b7 Original prompt \u2014 staged whole-scene (v7)",
+        "note": "Manual fallback: the exact v7/1.0 Current route. Whole-scene v2 extension at about 1.75 MP a stage (Safe about 1 MP), staged automatically inside the LoRA training range, with PanGen's edge-completion instruction. Extreme frames can still invent objects or stretch a subject, and the generated area is lower resolution than the final file. Qwen Research License: non-commercial use only.",
+    },
+    "qwen_v2_training_prompt": {
+        "file": "qwen_image_2.1_int8_convrot.safetensors", "installer_toggle": "Qwen 2.1 Outpaint",
+        "engine": "qwen", "qwen_variant": "training", "size_table": "qwen",
+        "auto_steps": 25, "prompt_route": "training",
+        "filename_token": "qwen-training-prompt",
+        "label": "Qwen v2 \u00b7 Training prompt \u2014 staged whole-scene, ausboss prompt format",
+        "note": "The 16 GB default after real-GPU hard tests. Exactly the Original-prompt v2 LoRA, stages, geometry, seeds, steps and workflow; only the prompt changes to ausboss's training format. A blank or untouched default prompt sends the trigger alone; your own words are sent verbatim after 'Scene:' (a description of the whole picture fits the training captions best), with no PanGen edge-completion instruction. Extreme frames can still need another seed. Qwen Research License: non-commercial use only.",
+    },
+    "qwen_v1_zoom_out": {
+        "file": "qwen_image_2.1_int8_convrot.safetensors", "installer_toggle": "Qwen 2.1 Outpaint",
+        "engine": "qwen", "qwen_variant": "v1", "size_table": "qwen_v1",
+        "auto_steps": 25, "prompt_route": "training",
+        "filename_token": "qwen-v1-zoom-out",
+        "label": "Qwen v1 \u00b7 Big zoom-out test \u2014 older LoRA for very large extensions",
+        "note": "Test only, not proven better. The older ausboss v1 LoRA saw 924 pairs including extreme small-window zoom-outs, but trained at no more than about 1 MP. PanGen therefore runs one pass on the Safe canvas (about 1 MP; ultrawide 1920x544) even on Standard, so the generated area is softer and lower native resolution than v2. Training prompt format, original photo composited back. Needs the extra 159 MB v1 file in the Qwen pack. Qwen Research License: non-commercial use only.",
+    },
+}
+WALLPAPER_MODEL_ORDER = {"16gb": ("qwen_v2_training_prompt", "qwen_outpaint",
+                                  "qwen_v1_zoom_out", "q6_k", "q8_0", "q3_k_s"),
+                         "12gb": ("q3_k_s", "q6_k"),
+                         "8gb": ("q3_k_s", "q6_k", "q8_0")}
+DEFAULT_WALLPAPER_MODEL = {"16gb": "qwen_v2_training_prompt", "12gb": "q3_k_s", "8gb": "q3_k_s"}
+
+# Qwen-Image-2.1 + ausboss Outpaint LoRA v2, core ComfyUI nodes only
+# (TextEncodeQwenImage21 landed in ComfyUI v0.37.0; the installer fetches
+# the latest portable, v0.48.x in December 2026).  The LoRA card's recipe:
+# flat #808080 pad on a 32px grid at 1-2 MP, trigger prompt first,
+# resolution 0, 25 steps CFG 1 euler/simple, no latent noise mask, paste
+# the original back.  Padding/compositing is done here in Python, so no
+# AusBoss custom nodes are needed.  16GB only: the INT8 diffusion model
+# alone is 7.26 GB before the 9.35 GB text encoder and activations.
+QWEN_FILES = {
+    "unet": "qwen_image_2.1_int8_convrot.safetensors",
+    "clip": "qwen3vl_8b_int8_convrot.safetensors",
+    "vae": "qwen_image_2.1_vae_bf16.safetensors",
+    "lora": "qwen-image-2.1-outpaint-v2.safetensors",
+}
+QWEN_FILE_FOLDERS = {"unet": "diffusion_models", "clip": "text_encoders",
+                     "vae": "vae", "lora": "loras"}
+QWEN_V1_FILES = dict(QWEN_FILES,
+                     lora="qwen-image-2.1-outpaint.safetensors")
+QWEN_VARIANT_KEYS = {"current": "qwen_outpaint",
+                     "training": "qwen_v2_training_prompt",
+                     "v1": "qwen_v1_zoom_out"}
+
+
+def _qwen_variant(model=None, variant=None):
+    """A route name from an explicit variant, a model dict, or a key.
+
+    Minimal model dicts from older callers (just ``qwen_outpaint``)
+    still mean Original prompt; an unknown explicit variant is refused rather
+    than quietly running a different model.
+    """
+    wanted = variant
+    if wanted is None and isinstance(model, dict):
+        wanted = model.get("qwen_variant")
+        if wanted is None:
+            key = model.get("key")
+            wanted = next((name for name, model_key
+                           in QWEN_VARIANT_KEYS.items()
+                           if model_key == key), None)
+    if wanted is None and isinstance(model, str):
+        wanted = next((name for name, key in QWEN_VARIANT_KEYS.items()
+                       if key == model), model)
+    wanted = str(wanted or "current").strip().lower()
+    if wanted not in QWEN_VARIANT_KEYS:
+        raise ValueError(f"Unknown Qwen route: {wanted!r}")
+    return wanted
+
+
+def qwen_files_for(model=None, variant=None):
+    return dict(QWEN_V1_FILES if _qwen_variant(model, variant) == "v1"
+                else QWEN_FILES)
+QWEN_TRIGGER = ("Outpaint the image: replace the solid gray areas with a "
+                "seamless continuation of the scene, keeping the existing "
+                "picture unchanged.")
+# App-added to Original-prompt Qwen wallpapers, after the user's own scene words
+# (which stay verbatim).  Deliberately general: the 2026-12-15 retest
+# was fingertips, but the same flat cut happens to hair, clothing,
+# furniture, buildings and landscape, on any edge, and a scene prompt
+# that only describes surroundings must not talk the model out of
+# finishing what the crop cut off.  Completing cut-off content is the
+# only new content allowed; everything else stays plain continuation.
+EDGE_COMPLETION = (
+    "Continue anything cut off by an edge -- people and body parts, "
+    "hair, clothing, animals, objects, furniture, plants, buildings "
+    "and landscape -- only as far as it would really go, at the same "
+    "scale, pose, materials, colours, lighting and perspective. The "
+    "extra frame is more surroundings: never stretch or enlarge a "
+    "subject to fill it, and leave no flat cut, stump or ghost. People "
+    "and animals keep correct anatomy, the right number of separate "
+    "limbs and natural limb length; hands and feet are complete when "
+    "in frame, otherwise they leave it naturally. Add no accessories "
+    "or clothing details that are not visible, and merge nothing into "
+    "the surroundings. Otherwise plain continuation only, with no new "
+    "or duplicated people, faces, hands, objects or buildings.")
+# Multiples of 32, v2's 1-2 MP training range. Full about 1.75 MP, Safe
+# about 1 MP; final files are resized up and the real photo composited
+# back at final size, labelled honestly in the UI and sidecar.
+QWEN_SIZES = {
+    "iphone": {"full": (896, 1952), "safe": (672, 1472)},
+    "ipad": {"full": (1152, 1536), "safe": (864, 1152)},
+    "ultrawide": {"full": (2496, 704), "safe": (1920, 544)},
+    "mac": {"full": (1632, 1056), "safe": (1248, 800)},
+    "3840": {"full": (1760, 992), "safe": (1312, 736)},
+    "2560": {"full": (1760, 992), "safe": (1312, 736)},
+    "1920": {"full": (1760, 992), "safe": (1312, 736)},
+}
+
+# Staged v2 extension (2026-12-15).  ausboss's own v2 card/workflow:
+# training kept 45-93% of the frame, extend at most about the
+# picture's own size on one side in one run, and run it again on the
+# result for more.  A 1440x1799 portrait in the ultrawide canvas keeps
+# only 22.6%, with 1.71x the photo's width to invent on EACH side --
+# far outside both rules, which is why prompt words alone kept
+# stretching the subject toward the edges.  So a frame outside the
+# rules is reached through nested whole-scene stages, each inside
+# them; a frame already inside them is the old single pass, canvas
+# and finish unchanged.  PanGen 1.1 makes the training-prompt
+# wording the v2 default without changing this geometry, keeps the
+# original wording as a fallback, and v1 only as an explicit test.
+QWEN_MIN_KEPT_FRACTION = 0.45   # v2 training floor, per stage
+QWEN_MAX_SIDE_EXTENSION = 1.0   # x the known dimension, any one side
+
+# Unified-workspace output vocabulary.  Fixed outputs are exact final
+# files (extension presets, or a Lanczos sizing of a disclosed Klein
+# native generation when creating); shapes are Create-only native sizes.
+FIXED_OUTPUTS = ("iphone", "ipad", "ultrawide", "mac", "3840", "2560", "1920")
+SHAPE_OUTPUTS = ("square", "landscape", "portrait")
+OUTPUT_LABELS = {
+    "auto": "Auto", "original": "Original size",
+    "iphone": "iPhone 1320x2860", "ipad": "iPad 1320x1760",
+    "ultrawide": "Ultrawide 3754x1056", "mac": "Mac 3024x1964",
+    "3840": "3840x2160", "2560": "2560x1440", "1920": "1920x1080",
+    "square": "Square", "landscape": "Landscape", "portrait": "Portrait",
+}
+KLEIN_INSTALLER_TOGGLE = "FLUX.2 Klein 4B Edit + Create"
+
+# Painted-mask edit, AI upscale, AI background removal (verified against
+# primary sources 2026-12-14).  Masked edit is FLUX.1 Fill only: there is
+# no verified Klein mask graph, so a Klein-only install gets a clear error
+# naming the FLUX Fill pack, never a silent whole-frame Klein edit.
+MASK_MAX_PIXELS = {"16gb": 1_500_000, "12gb": 1_250_000, "8gb": 1_000_000}
+MASK_SAFE_PIXELS = {"16gb": 900_000, "12gb": 750_000, "8gb": 600_000}
+MASK_GROW_PX = 8          # generation pixels, so the seam sits in new paint
+MASK_DEFAULT_FEATHER = 4  # Gaussian radius, generation pixels
+UPSCALE_INSTALLER_TOGGLE = "AI Upscale"
+UPSCALE_MAX_FINAL_PIXELS = 64_000_000
+UPSCALE_MAX_NATIVE_PIXELS = 160_000_000
+UPSCALE_ULTRAWIDE_SCALE = "ultrawide7680"
+UPSCALE_ULTRAWIDE_TARGET = (7680, 2160)
+UPSCALE_ULTRAWIDE_TOLERANCE = 0.01  # aspect within 1% of 32:9
+UPSCALE_MODELS = {
+    "realesrgan": {
+        "file": "RealESRGAN_x4plus.pth",
+        "label": "RealESRGAN x4plus",
+        "licence": "BSD-3-Clause",
+        "url": "https://github.com/xinntao/Real-ESRGAN/releases/download/v0.1.0/RealESRGAN_x4plus.pth",
+        "approx_bytes": 67_040_989, "minimum_bytes": 60_000_000},
+    "remacri": {
+        "file": "4x_foolhardy_Remacri.pth",
+        "label": "4x foolhardy Remacri (non-commercial)",
+        "licence": "CC BY-NC-SA 4.0 - non-commercial use only",
+        "url": "https://huggingface.co/FacehugmanIII/4x_foolhardy_Remacri/resolve/main/4x_foolhardy_Remacri.pth?download=true",
+        "approx_bytes": 67_025_055, "minimum_bytes": 60_000_000},
+}
+BACKGROUND_INSTALLER_TOGGLE = "AI Background Removal"
+BACKGROUND_MODEL_FILE = "BiRefNet-general-bb_swin_v1_tiny-epoch_232.onnx"
+BACKGROUND_MODEL_FOLDER = "background_removal"  # under ComfyUI models/
+BACKGROUND_MODEL_URL = ("https://github.com/danielgatis/rembg/releases/"
+                        "download/v0.0.0/" + BACKGROUND_MODEL_FILE)
+TOOL_ACTIONS = ("mask_edit", "upscale", "background", "logo")
+# "Just the logo" (1.3): Klein isolates the logo on one of the key
+# colours the cleanup below already supports, then that background is
+# removed in the same job.  Trimming keeps this much fully transparent
+# padding around the visible logo, clamped to the canvas.
+LOGO_TRIM_PADDING = 8
+LOGO_KEY_COLOURS = {
+    "green": ("bright green", "#00FF00", (0, 255, 0)),
+    "blue": ("bright blue", "#0000FF", (0, 0, 255)),
+    "magenta": ("bright magenta", "#FF00FF", (255, 0, 255)),
+}
+
+
+def qwen_prompt(scene=""):
+    scene = upgrade_background_prompt(scene)
+    prompt = QWEN_TRIGGER
+    if scene:
+        prompt += f" Scene: {scene}"
+        if not scene.endswith((".", "!", "?")):
+            prompt += "."
+    return prompt + " " + EDGE_COMPLETION
+
+
+def qwen_training_prompt(scene=""):
+    """ausboss's training format, with no PanGen words added.
+
+    Training captions were the trigger, with ``Scene:`` plus a whole-
+    picture description on 75% of pairs.  Blank and PanGen's exact
+    current/old background prefills therefore send the trigger alone:
+    the prefill describes the missing background in PanGen's words, not
+    the whole picture, and sending it would not be the test the label
+    promises.  Anything else is the user's, outer-trimmed and otherwise
+    verbatim -- no punctuation, anatomy or edge-completion rewrite.
+    """
+    text = "" if scene is None else scene.strip() if isinstance(scene, str) else str(scene).strip()
+    if not text or text in (BACKGROUND_PROMPT, OLD_BACKGROUND_PROMPT):
+        return QWEN_TRIGGER
+    return QWEN_TRIGGER + " Scene: " + text
+
+
+def qwen_prompt_for_variant(scene="", variant="current"):
+    return (qwen_prompt(scene) if _qwen_variant(variant=variant) == "current"
+            else qwen_training_prompt(scene))
+
+
+def install_config():
+    try:
+        return json.loads((ROOT_DIR / "install.json").read_text(encoding="utf-8-sig"))
+    except Exception:
+        return {}
+
+
+def _load_profile():
+    chosen = os.environ.get("WALLPAPER_PROFILE", "").strip().lower()
+    if chosen not in PROFILES:
+        chosen = str(install_config().get("profile", "")).strip().lower()
+    # Unknown never becomes 16GB: that silently offered Qwen and
+    # full-resolution sizes to a card nobody had verified.
+    return chosen if chosen in PROFILES else "8gb"
+
+ACTIVE_PROFILE = _load_profile()
+PRESETS = PROFILES[ACTIVE_PROFILE]["presets"]
+
+
+def _config_fingerprint(cfg=None, profile=None):
+    """Stable hash of the install choices this process depends on.
+
+    Paths are hashed, never exposed by the fingerprint itself.  The
+    startup value is kept beside a current value in /health, so the
+    launcher can tell that install.json changed under a running
+    backend instead of trusting its old profile or ComfyUI folder.
+    """
+    cfg = install_config() if cfg is None else cfg
+    if not isinstance(cfg, dict):
+        cfg = {}
+    relevant = {key: cfg.get(key) for key in
+                ("profile", "comfy_dir", "python", "wallpaper",
+                 "logo_general", "install_mode", "model_file",
+                 "gpu_name", "vram_mib")}
+    payload = json.dumps(
+        {"active_profile": profile or ACTIVE_PROFILE, "install": relevant,
+         "comfy_url": COMFY_URL},
+        sort_keys=True, separators=(",", ":"), default=str)
+    return hashlib.sha256(payload.encode("utf-8")).hexdigest()
+
+
+CONFIG_FINGERPRINT = _config_fingerprint()
+
+SEED_MAX = 2**31 - 1
+
+
+def _parse_seed(supplied=None):
+    """A real seed, including 0, or a plain refusal.
+
+    Blank means random.  The old ``int(seed or random)`` quietly threw
+    seed 0 away, and a negative or enormous manual seed reached
+    ComfyUI as a raw validation error.  Candidate/stage offsets may go
+    a few thousand past this base range; ComfyUI accepts those.
+    """
+    if supplied is None or (isinstance(supplied, str)
+                            and not supplied.strip()):
+        return random.randint(0, SEED_MAX)
+    if isinstance(supplied, bool):
+        raise ValueError("Seed must be a whole number from 0 to "
+                         f"{SEED_MAX}, or blank for random.")
+    try:
+        if isinstance(supplied, float) and not supplied.is_integer():
+            raise ValueError
+        seed = int(str(supplied).strip(), 10) if isinstance(supplied, str) else int(supplied)
+    except (TypeError, ValueError, OverflowError):
+        raise ValueError("Seed must be a whole number from 0 to "
+                         f"{SEED_MAX}, or blank for random.") from None
+    if not 0 <= seed <= SEED_MAX:
+        raise ValueError("Seed must be a whole number from 0 to "
+                         f"{SEED_MAX}, or blank for random.")
+    return seed
+
+
+
+def _seed_offset(seed, offset):
+    """Candidate/stage seeds stay in range (wrap, never overflow)."""
+    return (int(seed) + int(offset)) % (SEED_MAX + 1)
+
+
+def _check_cancelled(cancel_event):
+    if cancel_event is not None and cancel_event.is_set():
+        raise GenerationCancelled("Cancelled.")
+
+def installed_modes(cfg=None):
+    """Which modes the installer downloaded. Missing keys mean a legacy
+    install from before mode choices existed, so default to installed."""
+    if cfg is None:
+        cfg = install_config()
+    return {"wallpaper": cfg.get("wallpaper") is not False,
+            "logo_general": cfg.get("logo_general") is not False}
+
+
+def _wallpaper_required_specs(key):
+    """Catalog specs one chooser route really needs.
+
+    This is the partial-model fix in one place: Qwen routes share the
+    base files but not each other's LoRA, and a FLUX GGUF without its
+    shared text encoders/VAE is not installed.  MODEL_PACKS and
+    _file_status are defined below and looked up at call time, so the
+    chooser, Models panel and downloader can never carry different
+    minimum sizes or download-state rules.
+    """
+    info = WALLPAPER_MODEL_DEFS[key]
+    if info.get("engine") == "qwen":
+        names = list(qwen_files_for(variant=info["qwen_variant"]).values())
+        by_name = {spec["name"]: spec
+                   for spec in MODEL_PACKS["qwen_outpaint"]["files"]}
+        return [by_name[name] for name in names]
+    return list(MODEL_PACKS["flux_fill_" + key]["files"])
+
+
+def wallpaper_models(profile=None, cfg=None):
+    """Chooser options with honest, per-route installed state.
+
+    ``installed`` is True/False when install.json points at a real
+    ComfyUI folder we can inspect, and None when we cannot tell -- in
+    which case the UI leaves the choice enabled rather than locking
+    the user out on a guess.  A download state file, a file under its
+    catalog minimum, or a missing shared file is partial/missing,
+    never installed merely because a filename exists.
+    """
+    profile = profile or ACTIVE_PROFILE
+    if cfg is None:
+        cfg = install_config()
+    comfy = cfg.get("comfy_dir") if isinstance(cfg, dict) else None
+    known = bool(comfy) and Path(comfy).is_dir()
+    options = []
+    for key in WALLPAPER_MODEL_ORDER[profile]:
+        info = dict(WALLPAPER_MODEL_DEFS[key])
+        info["key"] = key
+        info["default"] = key == DEFAULT_WALLPAPER_MODEL[profile]
+        info.setdefault("engine", "flux")
+        specs = _wallpaper_required_specs(key)
+        info["files"] = [spec["name"] for spec in specs]
+        if known:
+            states = [_file_status(Path(comfy), spec) for spec in specs]
+            info["installed"] = all(state["installed"] for state in states)
+            info["any_present"] = any(state["state"] != "missing"
+                                      for state in states)
+            info["missing_files"] = [state["name"] for state in states
+                                     if state["state"] == "missing"]
+            info["partial_files"] = [state["name"] for state in states
+                                     if state["state"] == "partial"]
+            info["file_states"] = [
+                {field: state.get(field) for field in
+                 ("name", "folder", "state", "installed", "size_bytes",
+                  "minimum_bytes", "shared")}
+                for state in states]
+        else:
+            info.update(installed=None, any_present=None, missing_files=[],
+                        partial_files=[], file_states=[])
+        options.append(info)
+    return options
+
+
+def default_wallpaper_model_key(profile=None, cfg=None):
+    """Profile default, then FLUX, then another route only if alone.
+
+    The v1 test must never become the default just because it sits
+    before FLUX in the chooser.  It is used only when it is the only
+    usable wallpaper route on disk (for example the v1 LoRA and base
+    files are complete but v2 and FLUX are not).
+    """
+    profile = profile or ACTIVE_PROFILE
+    options = wallpaper_models(profile, cfg)
+    wanted = DEFAULT_WALLPAPER_MODEL[profile]
+    for option in options:
+        if option["key"] == wanted and option["installed"] is not False:
+            return wanted
+    for option in options:
+        if option.get("engine") == "flux" and option["installed"]:
+            return option["key"]
+    for option in options:
+        if option["installed"]:
+            return option["key"]
+    return wanted
+
+
+def resolve_wallpaper_model(requested=None, profile=None, cfg=None):
+    profile = profile or ACTIVE_PROFILE
+    options = {o["key"]: o for o in wallpaper_models(profile, cfg)}
+    key = (requested or "").strip().lower() or default_wallpaper_model_key(profile, cfg)
+    if key not in options:
+        raise ValueError(f"Unknown wallpaper model: {requested!r}")
+    option = options[key]
+    if option["installed"] is False:
+        installed = ", ".join(o["label"] for o in options.values() if o["installed"]) or "none found"
+        problems = []
+        if option.get("missing_files"):
+            problems.append("missing: " + ", ".join(option["missing_files"]))
+        if option.get("partial_files"):
+            problems.append("partial: " + ", ".join(option["partial_files"]))
+        detail = (" (" + "; ".join(problems) + ")") if problems else ""
+        raise ValueError(
+            f'"{option["label"]}" is not installed{detail}. '
+            f'Download or resume "{option["installer_toggle"]}" in Models, or '
+            f"run PanGen-Setup-1.4.exe again and turn it on there. "
+            f"Installed wallpaper models: {installed}.")
+    return option
+
+
+def resolve_mode_key(preset_key, requested=None, engine="flux", profile=None):
+    """Map the UI's Standard/Safe onto each engine's real mode keys.
+
+    Legacy direct keys (full/standard/safe) still work.  Standard means
+    Qwen full (~1.75 MP), 16GB FLUX full/working, or 8GB standard.
+    """
+    wanted = (requested or "standard").strip().lower()
+    if wanted not in ("standard", "safe", "full"):
+        raise ValueError(f"Unknown resolution mode: {requested!r}")
+    if engine == "qwen":
+        return "safe" if wanted == "safe" else "full"
+    modes = get_presets(profile)[preset_key]["modes"]
+    if wanted in modes:
+        return wanted
+    if wanted == "standard" and "full" in modes:
+        return "full"
+    if wanted == "full" and "standard" in modes:
+        return "standard"
+    return "safe"
+
+
+MODEL_FILES = {
+    "t5": "t5xxl_fp8_e4m3fn_scaled.safetensors",
+    "clip_l": "clip_l.safetensors",
+    "vae": "ae.safetensors",
+}
+
+# FLUX.2 Klein 4B distilled (Apache 2.0) powers Edit and Create (and the
+# legacy Logo/General endpoints).  FLUX.1 Fill above is outpainting only.
+KLEIN_FILES={"unet":"flux-2-klein-4b-fp8.safetensors","clip":"qwen_3_4b.safetensors","vae":"flux2-vae.safetensors"}
+LOGO_STYLES={
+ "retro_pinball":"original retro 1970s and 1980s pinball backglass lettering, bold painted display type, period arcade artwork",
+ "chrome":"polished chrome arcade lettering with clean bevels and strong highlights",
+ "neon":"neon arcade sign lettering, glowing tubes, dark arcade mood",
+ "horror":"original vintage horror pinball lettering, dramatic but clean and readable",
+ "scifi":"original retro science-fiction pinball lettering, sleek space-age shapes",
+ "western":"original western pinball lettering, carved wood and wanted-poster character",
+ "vector":"clean flat vector-style emblem, simple shapes, crisp edges, minimal shading"}
+LOGO_BACKGROUNDS={"white":"plain solid pure white background","black":"plain solid pure black background",
+ "dark":"plain solid very dark charcoal background","plain":"one plain solid flat background colour with nothing else in it"}
+GENERAL_STYLES={"none":"","photo":"photorealistic photograph, natural light, detailed",
+ "illustration":"detailed illustration","3d":"polished 3D render","anime":"anime artwork",
+ "poster":"bold poster artwork","pinball":"original pinball table and backglass artwork, rich arcade colour"}
+# (standard, safe) native sizes; all multiples of 16. Final PNG = native.
+LOGO_SIZES={
+ "12gb":{"square":((1248,1248),(1024,1024)),"wide":((1568,672),(1344,576)),"tall":((896,1344),(768,1152))},
+ "8gb":{"square":((1024,1024),(768,768)),"wide":((1344,576),(1008,432)),"tall":((768,1152),(576,864))},
+ "16gb":{"square":((1440,1440),(1024,1024)),"wide":((1792,768),(1344,576)),"tall":((1024,1536),(768,1152))}}
+GENERAL_SIZES={
+ "12gb":{"square":((1248,1248),(1024,1024)),"landscape":((1632,912),(1280,720)),
+        "portrait":((1008,1472),(832,1216)),"phone":((832,1808),(704,1520)),"ultrawide":((2272,640),(1536,432))},
+ "8gb":{"square":((1024,1024),(768,768)),"landscape":((1280,720),(1024,576)),
+        "portrait":((832,1216),(640,928)),"phone":((704,1520),(544,1184)),"ultrawide":((1536,432),(1152,320))},
+ "16gb":{"square":((1440,1440),(1024,1024)),"landscape":((1920,1088),(1280,720)),
+         "portrait":((1088,1568),(832,1216)),"phone":((960,2080),(704,1520)),"ultrawide":((2560,720),(1536,432))}}
+
+# Create at a fixed output: Klein generates the disclosed native size
+# below (standard, safe), then the file is Lanczos-sized to the exact
+# final frame.  That resize is not native generation and not an AI
+# upscale, and both numbers are shown in the UI and the sidecar.
+CREATE_FIXED_SIZES = {
+ "16gb": {"iphone": ((960,2080),(704,1520)), "ipad": ((1232,1648),(864,1152)),
+          "ultrawide": ((2560,720),(1536,432)), "mac": ((1744,1136),(1232,800)),
+          "3840": ((1920,1088),(1280,720)), "2560": ((1920,1088),(1280,720)),
+          "1920": ((1920,1088),(1280,720))},
+ "12gb": {"iphone": ((832,1808),(704,1520)), "ipad": ((1072,1424),(864,1152)),
+          "ultrawide": ((2272,640),(1536,432)), "mac": ((1552,1008),(1232,800)),
+          "3840": ((1632,912),(1280,720)), "2560": ((1632,912),(1280,720)),
+          "1920": ((1632,912),(1280,720))},
+ "8gb": {"iphone": ((704,1520),(544,1184)), "ipad": ((864,1152),(672,896)),
+         "ultrawide": ((1536,432),(1152,320)), "mac": ((1232,800),(960,624)),
+         "3840": ((1280,720),(1024,576)), "2560": ((1280,720),(1024,576)),
+         "1920": ((1280,720),(1024,576))}}
+
+
+def create_size_plan(output="auto", profile=None, resolution="standard"):
+    """Native/final sizes for a Create output.  Pure and testable."""
+    profile = profile or ACTIVE_PROFILE
+    output = (output or "auto").strip().lower()
+    resolution = (resolution or "standard").strip().lower()
+    if resolution not in ("standard", "safe"):
+        raise ValueError(f"Unknown resolution mode: {resolution!r}")
+    if output == "auto":
+        output = "square"
+    index = 1 if resolution == "safe" else 0
+    if output in SHAPE_OUTPUTS:
+        sizes = GENERAL_SIZES[profile][output]
+        return {"output": output, "kind": "shape", "mode": resolution,
+                "native": sizes[index], "safe_native": sizes[1],
+                "final": sizes[index]}
+    if output in FIXED_OUTPUTS:
+        sizes = CREATE_FIXED_SIZES[profile][output]
+        return {"output": output, "kind": "fixed", "mode": resolution,
+                "native": sizes[index], "safe_native": sizes[1],
+                "final": PRESETS_16GB[output]["final"]}
+    raise ValueError(f"Unknown create output size: {output!r}")
+
+
+def require_klein(cfg=None):
+    """Name the exact installer toggle when Klein is missing/partial.
+
+    The catalog's minimum sizes and segmented-download state decide,
+    exactly as in Models; a one-byte or still-downloading file is not
+    a model.  When the ComfyUI folder is unknown, the install flag is
+    the only evidence and a guess does not lock the user out.
+    """
+    if cfg is None:
+        cfg = install_config()
+    comfy = cfg.get("comfy_dir") if isinstance(cfg, dict) else None
+    problems = []
+    if comfy and Path(comfy).is_dir():
+        for spec in MODEL_PACKS["flux2_klein_4b"]["files"]:
+            state = _file_status(Path(comfy), spec)
+            if not state["installed"]:
+                problems.append(f"{state['name']} ({state['state']})")
+        if not problems:
+            return True
+    if problems or not installed_modes(cfg)["logo_general"]:
+        detail = (" Missing or partial: " + ", ".join(problems) + ".") if problems else ""
+        raise ValueError(
+            f'"{KLEIN_INSTALLER_TOGGLE}" is not installed, so Edit and '
+            f"Create cannot run.{detail} Download or resume it in Models, "
+            f"or run PanGen-Setup-1.4.exe again and turn on "
+            f'"{KLEIN_INSTALLER_TOGGLE}".')
+    return True
+
+_EXTENSION_PATTERNS = (
+    r"\boutpaint\w*\b",
+    r"\bwallpaper\b",
+    r"\b(lock|home)\s*screen\b",
+    r"\b(extend|extends|extending|expand|expands|expanding|continue|continues|continuing|widen|widening)\b(\s+\w+){0,3}?\s+(image|photo|picture|canvas|frame|background|scene|screen|edges?|sides?|top|bottom)\b",
+    # Descriptive background prompts, not only instructions: PanGen's
+    # general prompt says "the same empty background continuing
+    # naturally in every direction ... plain uncluttered continuation".
+    # The extension word must belong to the background/scene/frame, so
+    # ordinary edits ("change/remove/blur the background") stay Edit.
+    r"\b(background|scene|landscape|photo|image|picture|canvas|frame)\b(\s+\w+){0,3}?\s+(continuing|continues|continuation|extending|extends|extension|expanding|expands)\b",
+    r"\b(continuation|extension)\s+of\s+(the\s+|this\s+)?(background|scene|landscape|photo|image|picture)\b",
+    r"\b(extend|expand)\s+(this|it)\b",
+    r"\bfill\s+(the\s+|in\s+the\s+|out\s+the\s+)?(frame|screen|canvas|background|edges?|sides?)\b",
+    r"\bmore\s+background\b",
+    r"\bbackground\s+(around|above|below|on\s+the\s+(left|right|sides?))\b",
+    r"\bmake\s+(it|this|the\s+(image|photo|picture))\b[^.]{0,40}\b(wider|taller|ultrawide|iphone|ipad|mac|16:9|32:9)\b",
+    r"\bfit\s+(my\s+|the\s+)?(iphone|ipad|ultrawide|mac|screen|monitor|phone)\b",
+    r"\b(1320\s*x\s*2860|1320\s*x\s*1760|3754\s*x\s*1056|7680\s*x\s*2160|3024\s*x\s*1964|3840\s*x\s*2160|2560\s*x\s*1440|1920\s*x\s*1080)\b",
+    r"\b(generate|add)\b(\s+\w+){0,3}?\s+background\s+(around|above|below)\b",
+)
+
+
+def extension_wording(prompt=""):
+    text = (prompt or "").lower()
+    return any(re.search(pattern, text) for pattern in _EXTENSION_PATTERNS)
+
+
+def preset_from_prompt(prompt=""):
+    """Fixed preset named in the prompt, or None.  Dimensions first."""
+    text = (prompt or "").lower()
+    checks = (
+        ("ultrawide", r"7680|3754|ultra[- ]?wide|32:9"),
+        ("ipad", r"1320\s*x\s*1760|\bipad\b|\btablet\b"),
+        ("mac", r"3024|\bmacbook\b|\bmac\b"),
+        ("3840", r"3840|\b4k\b"),
+        ("2560", r"2560|1440p"),
+        ("1920", r"1920|1080p"),
+        ("iphone", r"1320\s*x\s*2860|\biphone\b|\bphone\b|lock\s*screen"),
+    )
+    for key, pattern in checks:
+        if re.search(pattern, text):
+            return key
+    return None
+
+
+def _trim_logo_option(value=None):
+    """Just the logo trims by default; only a real bool says otherwise."""
+    if value is None:
+        return True
+    if not isinstance(value, bool):
+        raise ValueError("Trim to the logo must be on or off.")
+    return value
+
+
+def decide_route(has_image, action="auto", output="auto", prompt="",
+                 input_size=None, has_mask=False, is_batch=False,
+                 options=None):
+    """Deterministic routing for the unified workspace.
+
+    Chips and the selected output size outrank prompt wording; wording
+    is only consulted in Auto with an image and no fixed size selected.
+    The Paint area / Upscale / Remove background tools are explicit
+    actions of their own, so a prompt can never wander into them (or out
+    of them).  The UI asks this same function (POST /route) for its route
+    note, so what is shown before Generate is what the server will do.
+    """
+    action = (action or "auto").strip().lower()
+    output = (output or "auto").strip().lower()
+    options = options or {}
+    if action not in ("auto", "edit", "create", "extend") + TOOL_ACTIONS:
+        raise ValueError(f"Unknown action: {action!r}")
+    if action in TOOL_ACTIONS and output in TOOL_ACTIONS:
+        # History recorded the route token itself ("upscale") as the
+        # output before record_history stopped doing that; a tool keeps
+        # the image's own shape, so its own token can only mean Auto.
+        # The window maps this too -- the backend must not refuse its
+        # own vocabulary if an older window or preset sends it.
+        output = "auto"
+    if output not in OUTPUT_LABELS:
+        raise ValueError(f"Unknown output size: {output!r}")
+    dims = ""
+    if input_size and len(input_size) == 2:
+        dims = f" {int(input_size[0])}x{int(input_size[1])}"
+
+    def edit(ignored=""):
+        return {"route": "edit", "output": "original", "preset": None,
+                "image_ignored": False,
+                "note": ("Edit with FLUX.2 Klein — original size exact" + dims +
+                         ", generated at about 1 MP first, then sized back. "
+                         "The whole frame is regenerated from your image, so "
+                         "exact details can drift." + ignored)}
+
+    def create(resolved, ignored=False):
+        return {"route": "create", "output": resolved, "preset": None,
+                "image_ignored": ignored,
+                "note": ("Create with FLUX.2 Klein text-to-image — " +
+                         OUTPUT_LABELS[resolved] + "." +
+                         (" The input image will be ignored." if ignored else ""))}
+
+    def extend(preset):
+        return {"route": "extend", "output": preset, "preset": preset,
+                "image_ignored": False,
+                "note": ("Extend with the specialised outpaint pipeline — " +
+                         OUTPUT_LABELS[preset] + ", whole photo uncropped, "
+                         "original composited back over its rectangle. Describe only "
+                         "the background to generate.")}
+
+    if action in TOOL_ACTIONS:
+        labels = {"mask_edit": "Paint area", "upscale": "Upscale",
+                  "background": "Remove background",
+                  "logo": "Just the logo"}
+        if not has_image:
+            raise ValueError(f"Add an image first — {labels[action]} "
+                             "needs one.")
+        ignored = ("" if output in ("auto", "original") else
+                   f" {OUTPUT_LABELS[output]} is ignored: this tool "
+                   "keeps the image's own shape.")
+        if action == "mask_edit":
+            if is_batch:
+                raise ValueError("Painted-mask edit is one image at a "
+                                 "time — a painted area does not transfer "
+                                 "to a batch. Clear the batch, or pick "
+                                 "another tool.")
+            if not has_mask:
+                raise ValueError("Paint the area to change first — brush "
+                                 "or ellipse over the image, then describe "
+                                 "what should be in that area.")
+            return {"route": "mask_edit", "output": "original",
+                    "preset": None, "image_ignored": False,
+                    "note": ("Masked edit with FLUX.1 Fill — only the "
+                             "painted area (grown a little, feathered) is "
+                             "regenerated, the original is composited "
+                             "back exactly outside it, final file the "
+                             "original size exact" + dims + ". Describe "
+                             "what should be IN the painted area, not an "
+                             "instruction like 'remove this'." + ignored)}
+        if action == "upscale":
+            model = upscale_model_def(options.get("upscale_model"))
+            detail = ""
+            scale = options.get("upscale_scale", "2")
+            if input_size and len(input_size) == 2:
+                # Validated here too, so a >4x or huge target is refused
+                # in the route note, not after pressing Generate.  A
+                # batch has no one input size; each photo is validated
+                # in the worker and a bad one fails alone.
+                plan = upscale_plan(tuple(int(v) for v in input_size),
+                                    scale, options.get("upscale_width"))
+                detail = (f" Target {plan['label']}. Native "
+                          f"{plan['native'][0]}x{plan['native'][1]}"
+                          f" (4x model), final file {plan['final'][0]}x"
+                          f"{plan['final'][1]}.")
+            elif is_batch and str(scale).strip().lower() == UPSCALE_ULTRAWIDE_SCALE:
+                detail = (" Each smaller 32:9 photo finishes exactly "
+                          "7680x2160; a photo that is not a smaller 32:9 "
+                          "frame fails alone, never stretched to fit.")
+            return {"route": "upscale", "output": "upscale",
+                    "preset": None, "image_ignored": False,
+                    "note": (f"AI upscale with {model['label']} — a real "
+                             "4x model pass in ComfyUI, sized down to the "
+                             "target when the target is under 4x. No "
+                             "prompt needed, and it is deterministic, so "
+                             "candidates and seed do not apply." + detail
+                             + ignored)}
+        if action == "logo":
+            # Explicit only: Auto never lands here, so ordinary edits
+            # that mention a logo stay ordinary edits.  No prompt is
+            # needed; anything typed is extra instructions on top of
+            # the built-in extraction prompt.  BiRefNet is checked now,
+            # before Klein ever runs, so a missing pack is a disclosed
+            # fallback in this note, never a surprise late failure.
+            trim = _trim_logo_option(options.get("trim_logo"))
+            cutout = ("a confident key screen is cleaned up first, "
+                      "otherwise BiRefNet (CPU) cuts it out"
+                      if _installed_background_model() else
+                      "a confident key screen is cleaned up first; "
+                      "BiRefNet is not installed, so anything else "
+                      "falls back to the solid-background flood fill")
+            return {"route": "logo", "output": "logo", "preset": None,
+                    "image_ignored": False,
+                    "note": ("Just the logo, one press, two stages — "
+                             "1 of 2 FLUX.2 Klein isolates the main logo "
+                             "on a plain flat key colour (green, blue or "
+                             "magenta, whichever is least present in "
+                             "your image), sized back to the original"
+                             + dims + "; 2 of 2 removes that background ("
+                             + cutout + "). Transparent PNG"
+                             + (f", trimmed to the logo with "
+                                f"{LOGO_TRIM_PADDING}px of transparent "
+                                "padding" if trim else
+                                " on the original canvas, untrimmed")
+                             + ", and the opaque Klein picture is kept "
+                               "beside it as a fallback. No prompt "
+                               "needed; anything you type is added as "
+                               "extra instructions. Klein regenerates "
+                               "the whole frame, so this is not "
+                               "pixel-exact — proofread the spelling "
+                               "and colours." + ignored)}
+        method = str(options.get("background_method") or "ai").lower()
+        if method not in ("ai", "solid"):
+            raise ValueError(f"Unknown background method: {method!r}")
+        return {"route": "background", "output": "background",
+                "preset": None, "image_ignored": False,
+                "note": (("Remove background, solid-background flood "
+                          "fill — the first choice for logos on one flat "
+                          "colour: only background connected to an edge "
+                          "goes, no model needed."
+                          if method == "solid" else
+                          "Remove background with BiRefNet (AI cutout, "
+                          "CPU) — original colours kept, transparent PNG "
+                          "at the original size" + dims + ". For a logo "
+                          "on one flat colour, try the solid-background "
+                          "flood fill first.")
+                         + " A green, blue or magenta screen is "
+                           "spotted automatically and cleaned up "
+                           "instead, outline and all, whichever method "
+                           "is picked. No prompt needed." + ignored)}
+
+    if action == "create":
+        if output == "original":
+            raise ValueError("Original size is for Edit. Pick Auto, a fixed "
+                             "size, or a shape for Create.")
+        return create("square" if output == "auto" else output,
+                      ignored=bool(has_image))
+    if not has_image:
+        if action in ("edit", "extend"):
+            raise ValueError(f"Add an image first — {action.title()} needs one.")
+        if output == "original":
+            raise ValueError("Original size needs an input image. Add one, "
+                             "or pick another output size.")
+        return create("square" if output == "auto" else output)
+    if action == "edit":
+        ignored = ("" if output in ("auto", "original") else
+                   f" {OUTPUT_LABELS[output]} is ignored: Edit is always "
+                   "the original size. Use Extend for a fixed frame.")
+        return edit(ignored)
+    if action == "extend":
+        if output in FIXED_OUTPUTS:
+            return extend(output)
+        if output == "auto":
+            return extend(preset_from_prompt(prompt) or "iphone")
+        raise ValueError("Extend needs a fixed output size (iPhone, iPad, "
+                         "Ultrawide, Mac, 3840x2160, 2560x1440, or "
+                         "1920x1080), or Auto.")
+    # Auto with an image.
+    if output in FIXED_OUTPUTS:
+        return extend(output)
+    if output in SHAPE_OUTPUTS:
+        raise ValueError("Square, Landscape, and Portrait are Create sizes. "
+                         "With an image, pick Edit for the original size, a "
+                         "fixed size to Extend, or the Create chip to ignore "
+                         "the image.")
+    if output == "original":
+        return edit()
+    if extension_wording(prompt):
+        return extend(preset_from_prompt(prompt) or "iphone")
+    return edit()
+
+
+def logo_prompt(text,theme="",style="retro_pinball",colours="",background="white"):
+    text=(text or "").strip()
+    if not text: raise ValueError("Enter the exact logo text first")
+    parts=[f'Original logo design. The only text in the image is exactly "{text}", spelled exactly that way, appearing once, large, centred and perfectly readable.']
+    if theme.strip(): parts.append("Theme: "+theme.strip()+".")
+    parts.append("Style: "+LOGO_STYLES.get(style,LOGO_STYLES["retro_pinball"])+".")
+    if colours.strip(): parts.append("Colours: "+colours.strip()+".")
+    parts.append(LOGO_BACKGROUNDS.get(background,LOGO_BACKGROUNDS["white"]).capitalize()+
+      ". Clean edges, generous empty margin, flat logo artwork only. No extra words, no gibberish letters, "
+      "no watermark, no mockup, no pinball table, no photograph of a scene, no people unless the theme explicitly asks for a character.")
+    return " ".join(parts)
+
+def general_prompt(prompt,style="none"):
+    prompt=(prompt or "").strip()
+    if not prompt: raise ValueError("Enter a prompt first")
+    extra=GENERAL_STYLES.get(style,"")
+    return prompt+(". "+extra if extra else "")
+
+def build_klein_workflow(prompt,seed,steps,size,profile=None,prefix="klein"):
+    """Official ComfyUI FLUX.2 Klein graph: CLIPLoader flux2, Flux2Scheduler,
+    CFGGuider CFG 1 (distilled), EmptyFlux2LatentImage, SamplerCustomAdvanced."""
+    profile=profile or ACTIVE_PROFILE; w,h=size
+    wf={
+     "1":{"class_type":"UNETLoader","inputs":{"unet_name":KLEIN_FILES["unet"],"weight_dtype":"default"}},
+     "2":{"class_type":"CLIPLoader","inputs":{"clip_name":KLEIN_FILES["clip"],"type":"flux2",
+          "device":"cpu" if profile in ("8gb","12gb") else "default"}},
+     "3":{"class_type":"VAELoader","inputs":{"vae_name":KLEIN_FILES["vae"]}},
+     "4":{"class_type":"CLIPTextEncode","inputs":{"text":prompt,"clip":["2",0]}},
+     "5":{"class_type":"CLIPTextEncode","inputs":{"text":"","clip":["2",0]}},
+     "6":{"class_type":"ConditioningZeroOut","inputs":{"conditioning":["5",0]}},
+     "7":{"class_type":"CFGGuider","inputs":{"model":["1",0],"positive":["4",0],"negative":["6",0],"cfg":1.0}},
+     "8":{"class_type":"Flux2Scheduler","inputs":{"steps":int(steps),"width":int(w),"height":int(h)}},
+     "9":{"class_type":"EmptyFlux2LatentImage","inputs":{"width":int(w),"height":int(h),"batch_size":1}},
+     "10":{"class_type":"RandomNoise","inputs":{"noise_seed":int(seed)}},
+     "11":{"class_type":"KSamplerSelect","inputs":{"sampler_name":"euler"}},
+     "12":{"class_type":"SamplerCustomAdvanced","inputs":{"noise":["10",0],"guider":["7",0],
+           "sampler":["11",0],"sigmas":["8",0],"latent_image":["9",0]}},
+     "13":{"class_type":"VAEDecode","inputs":{"samples":["12",0],"vae":["3",0]}},
+     "14":{"class_type":"SaveImage","inputs":{"images":["13",0],"filename_prefix":prefix}}}
+    if profile in ("8gb","12gb"):
+        wf["13"]={"class_type":"VAEDecodeTiled","inputs":{"samples":["12",0],"vae":["3",0],
+          "tile_size":512,"overlap":64,"temporal_size":64,"temporal_overlap":8}}
+    return wf
+
+def build_klein_edit_workflow(image_name, prompt, seed, profile=None,
+                              megapixels=1.0, prefix="klein_edit"):
+    """ComfyUI's official FLUX.2 Klein 4B distilled image-edit graph.
+
+    ReferenceLatent conditioning, not inpainting: Klein regenerates the
+    whole frame from the reference, so there are no meaningful strength,
+    denoise, negative-prompt, or CFG controls to expose.  Steps are the
+    distilled template's 4.  The reference is scaled to about 1 MP on a
+    16px grid inside the graph and GetImageSize feeds the scheduler and
+    latent, so the native size follows the input aspect ratio.  Normal
+    VAEDecode on both profiles; an OOM retries at 0.6 MP instead.
+    """
+    profile = profile or ACTIVE_PROFILE
+    return {
+     "1": {"class_type": "UNETLoader", "inputs": {
+         "unet_name": KLEIN_FILES["unet"], "weight_dtype": "default"}},
+     "2": {"class_type": "CLIPLoader", "inputs": {
+         "clip_name": KLEIN_FILES["clip"], "type": "flux2",
+         "device": "cpu" if profile in ("8gb", "12gb") else "default"}},
+     "3": {"class_type": "VAELoader", "inputs": {"vae_name": KLEIN_FILES["vae"]}},
+     "4": {"class_type": "LoadImage", "inputs": {"image": image_name}},
+     "5": {"class_type": "ImageScaleToTotalPixels", "inputs": {
+         "image": ["4", 0], "upscale_method": "lanczos",
+         "megapixels": float(megapixels), "resolution_steps": 16}},
+     "6": {"class_type": "GetImageSize", "inputs": {"image": ["5", 0]}},
+     "7": {"class_type": "CLIPTextEncode", "inputs": {
+         "text": prompt, "clip": ["2", 0]}},
+     "8": {"class_type": "ConditioningZeroOut", "inputs": {"conditioning": ["7", 0]}},
+     "9": {"class_type": "VAEEncode", "inputs": {"pixels": ["5", 0], "vae": ["3", 0]}},
+     "10": {"class_type": "ReferenceLatent", "inputs": {
+         "conditioning": ["7", 0], "latent": ["9", 0]}},
+     "11": {"class_type": "ReferenceLatent", "inputs": {
+         "conditioning": ["8", 0], "latent": ["9", 0]}},
+     "12": {"class_type": "CFGGuider", "inputs": {
+         "model": ["1", 0], "positive": ["10", 0], "negative": ["11", 0],
+         "cfg": 1.0}},
+     "13": {"class_type": "KSamplerSelect", "inputs": {"sampler_name": "euler"}},
+     "14": {"class_type": "Flux2Scheduler", "inputs": {
+         "steps": 4, "width": ["6", 0], "height": ["6", 1]}},
+     "15": {"class_type": "EmptyFlux2LatentImage", "inputs": {
+         "width": ["6", 0], "height": ["6", 1], "batch_size": 1}},
+     "16": {"class_type": "RandomNoise", "inputs": {"noise_seed": int(seed)}},
+     "17": {"class_type": "SamplerCustomAdvanced", "inputs": {
+         "noise": ["16", 0], "guider": ["12", 0], "sampler": ["13", 0],
+         "sigmas": ["14", 0], "latent_image": ["15", 0]}},
+     "18": {"class_type": "VAEDecode", "inputs": {
+         "samples": ["17", 0], "vae": ["3", 0]}},
+     "19": {"class_type": "SaveImage", "inputs": {
+         "images": ["18", 0], "filename_prefix": prefix}}}
+
+
+def edit_native_estimate(size, megapixels=1.0):
+    """About what ImageScaleToTotalPixels will do: 1 MP on a 16px grid.
+
+    Only a guard and a UI estimate -- the sidecar records the actual
+    size ComfyUI returned.
+    """
+    width, height = int(size[0]), int(size[1])
+    if min(width, height) <= 0:
+        raise ValueError("Image dimensions must be positive")
+    scale = (float(megapixels) * 1_000_000 / (width * height)) ** 0.5
+    return tuple(max(16, round(v * scale / 16) * 16) for v in (width, height))
+
+
+def validate_edit_size(size, megapixels=1.0):
+    native = edit_native_estimate(size, megapixels)
+    if min(native) < 128:
+        raise ValueError(
+            f"That image is too extreme in shape for a Klein edit: at "
+            f"{megapixels:g} MP its short side would be about "
+            f"{min(native)}px (native about {native[0]}x{native[1]}), "
+            "below the 128px floor. Use a less extreme image, or Extend "
+            "it into a fixed frame instead.")
+    return native
+
+
+# Transparency, handled in one place.  The RGB under a fully transparent
+# pixel is undefined -- a real upscaled logo (2026-12-14) carried magenta,
+# cyan and grey bars there, and the thumbnail's plain convert("RGB")
+# dropped the alpha and showed them as glitch bars over a fine PNG.  So
+# nothing here drops alpha bare: real transparency is detected (RGBA, LA,
+# palette or tRNS transparency), resizes are premultiplied so hidden RGB
+# cannot bleed into a semi-transparent edge, flattening composites onto a
+# named colour, and PNGs this app saves carry zero under alpha=0.
+
+
+def _scale_16bit_grayscale(image):
+    """16-bit grayscale to 8-bit by value, never by clipping at 255.
+
+    Pillow's bare I;16/I convert("L") clips, so everything above a
+    near-black 255/65535 used to become white.  (v+128)/257 is rounded
+    65535 -> 255 scaling; other modes are returned untouched.
+    """
+    if image.mode.startswith("I;16"):
+        return image.point(lambda v: (v + 128) / 257).convert("L")
+    if image.mode == "I":
+        low, high = image.getextrema()
+        if low < 0 or high > 255:
+            return image.point(lambda v: (v + 128) / 257).convert("L")
+    return image
+
+
+def _decode_image_bytes(raw, label="image"):
+    """One oriented, loaded first frame, or a plain corrupt-file error."""
+    try:
+        with Image.open(io.BytesIO(raw)) as opened:
+            opened.seek(0)
+            opened.load()
+            image = ImageOps.exif_transpose(opened)
+            image.load()
+            return _scale_16bit_grayscale(image.copy())
+    except Image.DecompressionBombError:
+        raise ValueError(f"That {label} is too large to open safely.") from None
+    except Exception:
+        raise ValueError(
+            f"That {label} could not be read — it may be corrupt, "
+            "incomplete, or not an image file. Try opening it again or "
+            "use another copy.") from None
+
+
+def _transparent_rgba(image):
+    """The image as RGBA when it has real transparency, else None.
+
+    An alpha band that is solid everywhere is not transparency, so an
+    opaque RGBA photo still thumbnails to a small JPEG.
+    """
+    if "A" not in image.getbands() and "transparency" not in image.info:
+        return None
+    rgba = image.convert("RGBA")
+    return rgba if rgba.getchannel("A").getextrema()[0] < 255 else None
+
+
+def _zero_transparent_rgb(image):
+    """Zero the colour under alpha=0; visible pixels stay pixel-exact."""
+    if image.mode not in ("RGBA", "LA"):
+        return image
+    alpha = image.getchannel("A")
+    if alpha.getextrema()[0] > 0:
+        return image
+    cleaned = image.copy()
+    cleaned.paste((0,) * len(image.getbands()),
+                  mask=alpha.point(lambda v: 255 if v == 0 else 0))
+    return cleaned
+
+
+def save_output_png(image, path):
+    """The one way an output PNG is written: atomic, and no hidden RGB
+    under alpha=0.
+
+    A crash or full disk during the encode leaves the previous file
+    (or no file) rather than a truncated PNG with the final name.
+    """
+    path = Path(path)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    handle, temp = tempfile.mkstemp(dir=path.parent, prefix=path.name + ".",
+                                    suffix=".tmp")
+    os.close(handle)
+    try:
+        _zero_transparent_rgb(_scale_16bit_grayscale(image)).save(
+            temp, format="PNG")
+        with open(temp, "r+b") as stream:
+            os.fsync(stream.fileno())
+        os.replace(temp, path)
+    except BaseException:
+        Path(temp).unlink(missing_ok=True)
+        raise
+
+def _premultiplied_thumbnail(rgba, bounds):
+    """Shrink RGBA in premultiplied space (Pillow's RGBa), or return it
+    as it is when it already fits -- no rounding a picture that does not
+    need resizing.  Straight-alpha Lanczos would average the garbage
+    RGB under transparent pixels into the semi-transparent edges."""
+    if rgba.width <= bounds[0] and rgba.height <= bounds[1]:
+        return rgba
+    premultiplied = rgba.convert("RGBa")
+    premultiplied.thumbnail(tuple(bounds), Image.LANCZOS)
+    return _zero_transparent_rgb(premultiplied.convert("RGBA"))
+
+
+def _flatten_on_colour(image, colour):
+    """(RGB image, had real transparency), composited, never alpha-dropped."""
+    image = _scale_16bit_grayscale(image)
+    rgba = _transparent_rgba(image)
+    if rgba is None:
+        return image.convert("RGB"), False
+    background = Image.new("RGB", rgba.size, colour)
+    background.paste(rgba, mask=rgba.getchannel("A"))
+    return background, True
+
+
+def flatten_on_white(image):
+    """(RGB image, had real transparency).  Klein output is opaque, so a
+    transparent input is composited onto white before the edit."""
+    return _flatten_on_colour(image, (255, 255, 255))
+
+
+# ---------------------------------------------------------------------------
+# Green/blue/magenta screen cleanup
+#
+# Klein cannot make transparency, so asked for a cut-out logo it often
+# paints the logo on a bright green screen instead.  Neither old route
+# cleans that up: the AI matte is made at 1024x1024 and keeps a green
+# outline around and between the letters (its RGB is untouched on
+# purpose), and the flood fill stops at the first antialiased pixel and
+# never reaches the green inside a counter.  So a confident key screen
+# is spotted from the picture itself and keyed properly, whichever
+# background method was picked -- no extra control to learn.
+#
+# Detection is deliberately hard to trip by accident.  At least 40% of
+# the border (a tight logo can touch every edge) must be one saturated
+# screen colour (its key channel at least 100 above the others at the
+# median, the 90th-percentile border pixel
+# within 85 of that median in every channel) and at least 15% of the
+# whole picture must be that screen.  Natural greens fail it: foliage
+# and grass are far less saturated and far less even, and a blue sky's
+# blue is only about 80 above its green.  A picture that already has
+# real transparency is never re-keyed.
+#
+# The keyer is a trimap, not a colour threshold, because a threshold
+# cannot tell a half-transparent red edge (olive, barely green-dominant)
+# from the letter, and eats black outlines that green light has spilled
+# onto.  Sure background is strongly screen-coloured anywhere in the
+# frame, so counters and the gaps between letters go too.  Everything
+# screen-tinted connected to that background (the glow/bloom halo, soft
+# antialiased edges, JPEG noise, a gradient screen) plus a few pixels
+# of letter edge is "unknown"; the rest is sure letter and is never
+# touched, which is what keeps a legitimately green jewel inside a
+# chrome letter green -- unlike a soft script counter, whose blurred
+# screen colour is a thin stranded region, a jewel has a deep interior.
+# Each
+# unknown pixel is then unmixed from its nearest sure-letter colour and
+# its nearest local screen colour (least squares for alpha, so a
+# gradient screen and a complementary red edge both solve correctly),
+# the screen colour is taken back out of what remains, and any leftover
+# screen dominance is clamped away.  Faint pixels are clipped to
+# transparent and near-solid ones to solid, so the outline is crisp
+# without the letters being chewed.  Transparent pixels are zeroed, so
+# no green hides under the alpha to halo again on a later resize.
+#
+# The honest limit is the usual chroma one: artwork the same colour as
+# the screen, or green lettering with no outline between it and a green
+# screen, is background as far as any keyer can tell.
+#
+# Pillow and the standard library only: numpy ships with ComfyUI's
+# Python in practice, but the installer only promises Pillow, and the
+# flood-fill route must keep working on a machine with no AI pack.
+# ---------------------------------------------------------------------------
+
+KEY_SCREEN_KINDS = ("green", "blue", "magenta")
+
+
+def _key_dominance(kind, red, green, blue):
+    """How far the screen colour stands above the rest of the pixel."""
+    if kind == "green":
+        return green - max(red, blue)
+    if kind == "blue":
+        return blue - max(red, green)
+    return min(red, blue) - green  # magenta
+
+
+def _key_channel(kind, red, green, blue):
+    if kind == "green":
+        return green
+    if kind == "blue":
+        return blue
+    return min(red, blue)
+
+
+def detect_key_screen(image):
+    """The confident key screen in a picture, or None.
+
+    Returns {"kind", "label", "colour", "dominance", "border_fraction"}
+    where colour is the median screen colour on the border.  See the
+    section comment for the thresholds and why a normal photo -- green
+    foliage, grass, a blue sky -- does not trip them.
+    """
+    rgba = image.convert("RGBA")
+    width, height = rgba.size
+    if min(width, height) < 8 or rgba.getchannel("A").getextrema()[0] < 250:
+        return None
+    pixels = rgba.convert("RGB").load()
+    border = []
+    step = max(1, (2 * width + 2 * height) // 5000)
+    for x in range(0, width, step):
+        border.append(pixels[x, 0]); border.append(pixels[x, height - 1])
+    for y in range(0, height, step):
+        border.append(pixels[0, y]); border.append(pixels[width - 1, y])
+    kind, screen = None, []
+    for candidate in KEY_SCREEN_KINDS:
+        found = [c for c in border
+                 if _key_dominance(candidate, *c) >= 55
+                 and _key_channel(candidate, *c) >= 95]
+        if len(found) > len(screen):
+            kind, screen = candidate, found
+    fraction = len(screen) / len(border)
+    if fraction < 0.40:
+        return None
+    colour = tuple(sorted(c[i] for c in screen)[len(screen) // 2]
+                   for i in range(3))
+    dominance = _key_dominance(kind, *colour)
+    if dominance < 100:
+        return None
+    deviations = sorted(max(abs(c[i] - colour[i]) for i in range(3))
+                        for c in screen)
+    if deviations[min(len(deviations) - 1, int(len(deviations) * 0.9))] > 85:
+        return None  # too uneven to be a screen: foliage, not a key
+    # The screen must be a real part of the picture, not just a frame.
+    core = max(60, round(0.60 * dominance))
+    total = hits = 0
+    for y in range(0, height, max(1, height // 240)):
+        for x in range(0, width, max(1, width // 240)):
+            total += 1
+            hits += _key_dominance(kind, *pixels[x, y]) >= core
+    if hits / total < 0.15:
+        return None
+    return {"kind": kind, "label": f"{kind}-screen", "colour": colour,
+            "dominance": dominance, "border_fraction": round(fraction, 3)}
+
+
+def _despill(kind, red, green, blue, allowed):
+    """Clamp leftover screen dominance to what the letter itself has."""
+    if kind == "green":
+        green = min(green, max(red, blue) + allowed)
+    elif kind == "blue":
+        blue = min(blue, max(red, green) + allowed)
+    else:  # magenta: take the excess off red and blue together
+        excess = min(red, blue) - green - allowed
+        if excess > 0:
+            red -= excess; blue -= excess
+    return red, green, blue
+
+
+def remove_key_screen(image, key):
+    """Key a detected screen out cleanly; see the section comment."""
+    kind = key["kind"]
+    rgba = image.convert("RGBA")
+    width, height = rgba.size
+    count = width * height
+    data = rgba.convert("RGB").tobytes()
+    dominance = array("h", [0]) * count
+    for i in range(count):
+        dominance[i] = _key_dominance(kind, data[3 * i], data[3 * i + 1],
+                                      data[3 * i + 2])
+    core_at = max(60, round(0.60 * key["dominance"]))
+    spill_at = max(12, round(0.08 * key["dominance"]))
+    core = bytearray(1 if d >= core_at else 0 for d in dominance)
+    # A few pixels of letter edge join the unknown band, wider on a
+    # larger picture because its soft edges and glow are wider too.
+    band = 3 if min(width, height) <= 400 else 4 if min(width, height) <= 900 else 5
+    reach = max(12, min(32, round(min(width, height) * 0.045)))
+
+    def neighbours(i):
+        x = i % width
+        if x:
+            yield i - 1
+        if x < width - 1:
+            yield i + 1
+        if i >= width:
+            yield i - width
+        if i < count - width:
+            yield i + width
+
+    def propagate(visited, enter, limit=None):
+        """Breadth-first out of a mask: nearest source pixel, distance,
+        and everything reached.  Only the mask's boundary is queued, so
+        a screen covering half the frame costs its edge, not its area."""
+        source = array("i", [-1]) * count
+        distance = array("h", [-1]) * count
+        seen = bytearray(visited)
+        queue = deque()
+        for i in range(count):
+            if visited[i] and any(enter[j] and not seen[j]
+                                  for j in neighbours(i)):
+                source[i] = i; distance[i] = 0; queue.append(i)
+        while queue:
+            i = queue.popleft()
+            if limit is not None and distance[i] >= limit:
+                continue
+            for j in neighbours(i):
+                if enter[j] and not seen[j]:
+                    seen[j] = 1; source[j] = source[i]
+                    distance[j] = distance[i] + 1; queue.append(j)
+        return source, distance, seen
+
+    # Everything screen-tinted connected to sure background: the halo,
+    # the soft edges, spill on the outline.  A green jewel enclosed in
+    # a letter is not connected, so it is not in here.
+    tinted = bytearray(1 if d > spill_at else 0 for d in dominance)
+    _, _, spill = propagate(core, tinted)
+    # A small script counter can be so soft that its screen colour
+    # never reaches sure-background strength -- blurred dark by the
+    # stroke around it, it is connected to nothing.  A stranded tinted
+    # region with no deep interior is that counter (or a narrow gap),
+    # not artwork: a green jewel or blue-tinted chrome letter has an
+    # interior well away from its edge, and those are kept whole.
+    stranded = bytearray(1 if tinted[i] and not spill[i] else 0
+                         for i in range(count))
+    if any(stranded):
+        deep_at = max(7, min(10, round(min(width, height) * 0.018)))
+        _, _, shell = propagate(bytearray(0 if s else 1 for s in stranded),
+                                stranded, limit=deep_at)
+        deep = bytearray(1 if stranded[i] and not shell[i] else 0
+                         for i in range(count))
+        kept = propagate(deep, stranded)[2] if any(deep) else bytearray(count)
+        counters = [i for i in range(count) if stranded[i] and not kept[i]]
+        if counters:
+            for i in counters:
+                core[i] = 1
+            _, _, spill = propagate(core, tinted)
+    _, _, reached = propagate(
+        spill, bytearray(0 if s else 1 for s in spill), limit=band)
+    unknown = bytearray(1 if reached[i] and not core[i] else 0
+                        for i in range(count))
+    letter = bytearray(0 if reached[i] else 1 for i in range(count))
+    out = bytearray(rgba.tobytes())
+    if not any(letter):
+        return Image.new("RGBA", rgba.size, (0, 0, 0, 0))
+    # Local screen colours come from screen eroded a few pixels, so an
+    # antialiased edge pixel never poses as the background; a narrow
+    # counter with no eroded screen of its own borrows the nearest.
+    _, _, near_edge = propagate(bytearray(0 if c else 1 for c in core),
+                                core, limit=4)
+    seeds = bytearray(1 if core[i] and not near_edge[i] else 0
+                      for i in range(count))
+    if not any(seeds):
+        seeds = core
+    letter_source, letter_distance, _ = propagate(letter, unknown)
+    screen_source, _, _ = propagate(
+        seeds, bytearray(1 if core[i] or unknown[i] else 0
+                         for i in range(count)))
+
+    def colour_at(i):
+        return data[3 * i], data[3 * i + 1], data[3 * i + 2]
+
+    for i in range(count):
+        if core[i]:
+            out[4 * i:4 * i + 4] = b"\x00\x00\x00\x00"
+            continue
+        if not unknown[i]:
+            continue  # sure letter: never touched
+        near = letter_source[i]
+        if near < 0 or letter_distance[i] > reach:
+            # Screen-tinted but nowhere near a letter (a gradient
+            # corner, noise): background, not a faint haze of letter.
+            out[4 * i:4 * i + 4] = b"\x00\x00\x00\x00"
+            continue
+        pixel, front = colour_at(i), colour_at(near)
+        back = (colour_at(screen_source[i]) if screen_source[i] >= 0
+                else key["colour"])
+        span = [front[c] - back[c] for c in range(3)]
+        squared = sum(v * v for v in span)
+        alpha = (sum((pixel[c] - back[c]) * span[c] for c in range(3))
+                 / squared) if squared else 0.0
+        alpha = max(0.0, min(1.0, alpha))
+        # Clip the ends: a glow pixel solves to a few percent and a
+        # spilled-on outline to most of solid, and neither should stay
+        # that way.  The middle keeps its antialiasing.
+        solid = max(0.0, min(1.0, (alpha - 0.07) / 0.75))
+        if solid <= 0:
+            out[4 * i:4 * i + 4] = b"\x00\x00\x00\x00"
+            continue
+        # Take the screen back out of the colour.  At low alpha that
+        # unmix is mostly noise (and a glow is not a mixture at all),
+        # so it leans on the nearest letter colour instead.
+        divisor = max(alpha, 0.15)
+        lean = 0.85 * max(0.0, (0.5 - alpha) / 0.5)
+        cleaned = []
+        for c in range(3):
+            unmixed = (pixel[c] - (1 - alpha) * back[c]) / divisor
+            unmixed = max(0.0, min(255.0, unmixed))
+            cleaned.append(unmixed * (1 - lean) + front[c] * lean)
+        allowed = max(0, _key_dominance(kind, *front)) + 8
+        red, green, blue = _despill(kind, *cleaned, allowed)
+        out[4 * i] = max(0, min(255, round(red)))
+        out[4 * i + 1] = max(0, min(255, round(green)))
+        out[4 * i + 2] = max(0, min(255, round(blue)))
+        out[4 * i + 3] = round(solid * out[4 * i + 3])
+    return Image.frombytes("RGBA", rgba.size, bytes(out))
+
+
+def _flood_fill_transparent(image, tolerance=32, cancel_event=None):
+    """Flood-fill the one solid border colour, not every corner colour.
+
+    The old version trusted all four corners, so a red subject touching
+    one corner made red a "background" colour and deleted the connected
+    subject.  Here the border itself votes: the candidate colour that
+    covers most of the border within tolerance is the background, every
+    matching border pixel seeds the flood, and enclosed areas stay.
+    A subject that genuinely covers most of the border in one flat
+    colour is still ambiguous -- no flood fill can tell that from a
+    background -- but one corner or one edge no longer decides it.
+    """
+    img = _scale_16bit_grayscale(image).convert("RGBA")
+    w, h = img.size
+    if not w or not h:
+        return img
+    px = img.load()
+    border_points = ([(x, 0) for x in range(w)]
+                     + [(x, h - 1) for x in range(w)]
+                     + [(0, y) for y in range(1, h - 1)]
+                     + [(w - 1, y) for y in range(1, h - 1)])
+    opaque = [point for point in border_points if px[point][3] > 0]
+    if not opaque:
+        return img
+    # Vote on a bounded sample; seed from the whole border below.
+    step = max(1, len(opaque) // 8000)
+    sample = [px[point][:3] for point in opaque[::step]]
+    candidates = [colour for colour, _ in Counter(sample).most_common(32)]
+    for point in ((0, 0), (w - 1, 0), (0, h - 1), (w - 1, h - 1)):
+        if px[point][3] > 0 and px[point][:3] not in candidates:
+            candidates.append(px[point][:3])
+
+    def close(colour, reference):
+        return max(abs(colour[i] - reference[i]) for i in range(3)) <= tolerance
+
+    reference = max(candidates,
+                    key=lambda c: sum(close(colour, c) for colour in sample))
+    seen = bytearray(w * h)
+    q = deque()
+    for x, y in opaque:
+        if close(px[x, y][:3], reference) and not seen[y * w + x]:
+            seen[y * w + x] = 1; q.append((x, y))
+    checked = 0
+    while q:
+        x, y = q.popleft()
+        checked += 1
+        if checked % 65536 == 0:
+            _check_cancelled(cancel_event)
+        red, green, blue, alpha = px[x, y]
+        if not alpha or not close((red, green, blue), reference):
+            continue
+        px[x, y] = (red, green, blue, 0)
+        for nx, ny in ((x + 1, y), (x - 1, y), (x, y + 1), (x, y - 1)):
+            if 0 <= nx < w and 0 <= ny < h and not seen[ny * w + nx]:
+                seen[ny * w + nx] = 1; q.append((nx, ny))
+    return img
+
+def make_transparent_background(image, tolerance=32):
+    """(transparent image, key screen or None).
+
+    A confident green/blue/magenta screen is keyed cleanly; anything
+    else keeps the plain flood fill it always had.
+    """
+    key = detect_key_screen(image)
+    if key:
+        return remove_key_screen(image, key), key
+    return _flood_fill_transparent(image, tolerance), None
+
+
+def transparent_from_solid_background(image,tolerance=32):
+    """A key screen cleaned up, or the border flood fill.  Klein asked
+    for transparency paints a green screen often enough that the
+    transparent companion of an edit or a logo goes through the same
+    cleanup as Remove background, with no prompt rewritten to get it."""
+    return make_transparent_background(image, tolerance)[0]
+
+
+def choose_logo_key_colour(image):
+    """The key colour least present in the source, deterministically.
+
+    A pixel counts for a colour when it is saturated in that colour by
+    exactly the test detect_key_screen() uses for a border pixel (key
+    dominance at least 55, key channel at least 95), so "present" here
+    means "could be mistaken for that screen", not merely tinted.
+    Fully transparent pixels do not vote.  Large screenshots are
+    sampled on a fixed stride (at most about 500,000 pixels), never
+    resized, so a small saturated letter is not averaged away.  Ties
+    break in KEY_SCREEN_KINDS order -- green first, the screen Klein
+    knows best -- so the same image always picks the same colour.
+    """
+    rgba = _scale_16bit_grayscale(image).convert("RGBA")
+    data = rgba.tobytes()
+    total = rgba.width * rgba.height
+    stride = max(1, -(-total // 500_000))
+    counts = {kind: 0 for kind in KEY_SCREEN_KINDS}
+    sampled = 0
+    for i in range(0, total, stride):
+        red, green, blue, alpha = data[4 * i:4 * i + 4]
+        if not alpha:
+            continue
+        sampled += 1
+        for kind in KEY_SCREEN_KINDS:
+            if (_key_dominance(kind, red, green, blue) >= 55
+                    and _key_channel(kind, red, green, blue) >= 95):
+                counts[kind] += 1
+    kind = min(KEY_SCREEN_KINDS, key=lambda k: counts[k])
+    label, hex_colour, colour = LOGO_KEY_COLOURS[kind]
+    return {"kind": kind, "label": label, "hex": hex_colour,
+            "colour": colour, "sampled_pixels": sampled,
+            "saturated_pixels": counts,
+            "saturated_fractions": {
+                k: round(counts[k] / sampled, 6) if sampled else 0.0
+                for k in KEY_SCREEN_KINDS}}
+
+
+def logo_extraction_prompt(key_kind, extra=""):
+    """The built-in Klein prompt for Just the logo, plus the user's own
+    optional instructions verbatim when they typed any."""
+    label, hex_colour, _colour = LOGO_KEY_COLOURS[key_kind]
+    prompt = (
+        "Extract only the main logo from this image. Keep only the "
+        "complete main logo or wordmark, together with any artwork and "
+        "outline that are an integral part of that logo. Remove the "
+        "pinball table, the scene, the background, the screen, any "
+        "user interface, menus, scores, other text, other logos, "
+        "objects and people. Preserve the logo itself as faithfully as "
+        "possible: the exact spelling, the exact letter shapes, "
+        "colours, outline and proportions, in its original style. Do "
+        "not redesign it, do not add or change any letters, and add no "
+        "text, watermark, mockup, shadow, glow or reflection. Show the "
+        "whole logo complete and uncropped, centred, with a clear "
+        "margin on all sides and no part touching or running off the "
+        f"edge, on a completely plain, flat, uniform, solid {label} "
+        f"({hex_colour}) background: one single colour edge to edge, "
+        "like a chroma key screen, with no gradient, texture, "
+        "vignette or lighting change. That "
+        f"{label} must appear nowhere in the logo itself.")
+    if extra and extra.strip():
+        prompt += " Additional instructions: " + extra
+    return prompt
+
+
+def _visible_alpha_box(rgba):
+    """The alpha>0 bounds, or the one plain all-transparent error."""
+    box = rgba.getchannel("A").getbbox()
+    if box is None:
+        raise ValueError(
+            "The background removal left nothing visible, so there is "
+            "no logo to save. The opaque Klein picture is kept in the "
+            "output folder; try again, or run Remove background on "
+            "that picture yourself.")
+    return box
+
+
+def trim_transparent_margins(image, padding=LOGO_TRIM_PADDING):
+    """(trimmed image, actually trimmed) for a transparent cutout.
+
+    Only fully transparent margins go: the box is the alpha channel's
+    own non-zero bounds, so no alpha>0 pixel -- not even a faint
+    antialiased one -- is ever cut, and the padding is clamped to the
+    canvas.  An all-transparent cutout is a plain error, never a file.
+    """
+    rgba = image.convert("RGBA")
+    box = _visible_alpha_box(rgba)
+    left = max(0, box[0] - padding)
+    top = max(0, box[1] - padding)
+    right = min(rgba.width, box[2] + padding)
+    bottom = min(rgba.height, box[3] + padding)
+    if (left, top, right, bottom) == (0, 0, rgba.width, rgba.height):
+        return rgba, False
+    return rgba.crop((left, top, right, bottom)), True
+
+
+def get_presets(profile=None):
+    return PROFILES[profile or ACTIVE_PROFILE]["presets"]
+
+
+@dataclass(frozen=True)
+class Placement:
+    x: int
+    y: int
+    width: int
+    height: int
+
+    @property
+    def right(self) -> int:
+        return self.x + self.width
+
+    @property
+    def bottom(self) -> int:
+        return self.y + self.height
+
+
+def fit_whole_photo(source_size, frame_size, anchor="bottom") -> Placement:
+    """Largest whole-photo placement inside a frame.  Never crops.
+
+    The scale is min(frame_w/source_w, frame_h/source_h), so at least one
+    dimension touches the frame and the other can only leave generated
+    space.  Horizontal placement is centred.  ``bottom`` anchors iPhone/iPad
+    photos to the bottom, leaving the top for the clock when the aspect
+    ratio allows it.
+    """
+    sw, sh = (int(source_size[0]), int(source_size[1]))
+    fw, fh = (int(frame_size[0]), int(frame_size[1]))
+    if min(sw, sh, fw, fh) <= 0:
+        raise ValueError("Image and frame dimensions must be positive")
+    scale = min(fw / sw, fh / sh)
+    width = max(1, min(fw, round(sw * scale)))
+    height = max(1, min(fh, round(sh * scale)))
+    x = (fw - width) // 2
+    if anchor == "bottom":
+        y = fh - height
+    elif anchor == "top":
+        y = 0
+    elif anchor == "center":
+        y = (fh - height) // 2
+    else:
+        raise ValueError(f"Unknown anchor: {anchor}")
+    return Placement(x, y, width, height)
+
+
+def generation_placement(final_placement, final_size, generation_size, kind):
+    """Map the final-frame photo rectangle onto the generation canvas."""
+    if kind == "padded-full":
+        # Generation canvas is the final frame plus generated padding at
+        # the right/bottom, at 1:1 scale.
+        return final_placement
+    sx = generation_size[0] / final_size[0]
+    sy = generation_size[1] / final_size[1]
+    x = round(final_placement.x * sx)
+    y = round(final_placement.y * sy)
+    right = round(final_placement.right * sx)
+    bottom = round(final_placement.bottom * sy)
+    x = max(0, min(x, generation_size[0] - 1))
+    y = max(0, min(y, generation_size[1] - 1))
+    right = max(x + 1, min(right, generation_size[0]))
+    bottom = max(y + 1, min(bottom, generation_size[1]))
+    return Placement(x, y, right - x, bottom - y)
+
+
+def aligned_placement(placement, from_size, to_size):
+    """The generation-canvas photo rectangle in final-file coordinates.
+
+    This is deliberately NOT a fresh fit_whole_photo() at final size.
+    Independent rounding at the two sizes can leave a few final pixels
+    of the model's redrawn photo (and its boundary artefact) exposed
+    beside the real photo: on the 2026-12-14 Qwen ultrawide retest the
+    native right edge mapped about 2.1 final pixels beyond the freshly
+    fitted rectangle, which showed as a thin dark vertical line through
+    pale bedding even after tone matching.  Scaling the actual native
+    edges instead, and rounding generated edges outward (floor for
+    left/top, ceil for right/bottom), covers the whole redrawn
+    rectangle.  Edges that touch the generation frame stay exact.  The
+    price is at most a few pixels of aspect rounding inherited from the
+    native rectangle -- the photo is still whole, uncropped and pasted
+    pixel-exact at that rectangle.
+    """
+    sx = to_size[0] / from_size[0]
+    sy = to_size[1] / from_size[1]
+    eps = 1e-9
+    x = 0 if placement.x <= 0 else math.floor(placement.x * sx + eps)
+    y = 0 if placement.y <= 0 else math.floor(placement.y * sy + eps)
+    right = (to_size[0] if placement.right >= from_size[0]
+             else math.ceil(placement.right * sx - eps))
+    bottom = (to_size[1] if placement.bottom >= from_size[1]
+              else math.ceil(placement.bottom * sy - eps))
+    x = max(0, min(x, to_size[0] - 1))
+    y = max(0, min(y, to_size[1] - 1))
+    right = max(x + 1, min(right, to_size[0]))
+    bottom = max(y + 1, min(bottom, to_size[1]))
+    return Placement(x, y, right - x, bottom - y)
+
+
+@dataclass(frozen=True)
+class OutpaintSegment:
+    strip: Placement      # new pixels kept from this generation
+    context: Placement    # known pixels shown to the model
+
+@dataclass(frozen=True)
+class OutpaintPass:
+    side: str
+    before: Placement
+    after: Placement
+    segments: tuple
+
+# Quality first.  The failed 2026-12-14 ultrawide test asked FLUX Fill to
+# invent roughly 1,500 px on each side of a portrait in ONE 4-megapixel
+# pass, and it filled the huge blank area with blurry clones.  ComfyUI's
+# official FLUX Fill template pads about 400 px a side with feathering 24;
+# this goes smaller still: one side at a time, 192 px of new background,
+# a limited context window near the edge (so each canvas stays near the
+# model's native size instead of a 32:9 panorama), then the next strip
+# builds on the background just generated.
+MAX_EXPANSION_PER_PASS = 192
+CONTEXT_DEPTH = 512
+CONTEXT_MARGIN = 256
+MAX_SEGMENT = 1280
+FEATHERING = 24
+
+def _segments(length):
+    if length <= MAX_SEGMENT:
+        return [(0, length)]
+    count = -(-length // 640)
+    bounds = [round(i * length / count) for i in range(count + 1)]
+    return [(bounds[i], bounds[i+1]) for i in range(count)]
+
+def expansion_plan(placement, target_size, max_per_pass=MAX_EXPANSION_PER_PASS):
+    """One-side-at-a-time strips from the photo rectangle to the exact
+    generation canvas.  Rectangles are in generation-canvas coordinates;
+    the photo rectangle itself never moves or shrinks."""
+    tw, th = target_size
+    current = placement
+    passes = []
+    while (current.x, current.y, current.width, current.height) != (0, 0, tw, th):
+        remaining = {"left": current.x, "right": tw - current.right,
+                     "top": current.y, "bottom": th - current.bottom}
+        side = max(remaining, key=lambda k: remaining[k])
+        depth = min(max_per_pass, remaining[side])
+        if depth <= 0:
+            break
+        if side == "left":
+            after = Placement(current.x-depth, current.y, current.width+depth, current.height)
+        elif side == "right":
+            after = Placement(current.x, current.y, current.width+depth, current.height)
+        elif side == "top":
+            after = Placement(current.x, current.y-depth, current.width, current.height+depth)
+        else:
+            after = Placement(current.x, current.y, current.width, current.height+depth)
+        segments = []
+        horizontal = side in ("left", "right")
+        length = current.height if horizontal else current.width
+        for a, b in _segments(length):
+            lo = max(0, a - CONTEXT_MARGIN); hi = min(length, b + CONTEXT_MARGIN)
+            ctx_depth = min(CONTEXT_DEPTH, current.width if horizontal else current.height)
+            if side == "left":
+                strip = Placement(after.x, current.y+a, depth, b-a)
+                context = Placement(current.x, current.y+lo, ctx_depth, hi-lo)
+            elif side == "right":
+                strip = Placement(current.right, current.y+a, depth, b-a)
+                context = Placement(current.right-ctx_depth, current.y+lo, ctx_depth, hi-lo)
+            elif side == "top":
+                strip = Placement(current.x+a, after.y, b-a, depth)
+                context = Placement(current.x+lo, current.y, hi-lo, ctx_depth)
+            else:
+                strip = Placement(current.x+a, current.bottom, b-a, depth)
+                context = Placement(current.x+lo, current.bottom-ctx_depth, hi-lo, ctx_depth)
+            segments.append(OutpaintSegment(strip, context))
+        passes.append(OutpaintPass(side, current, after, tuple(segments)))
+        current = after
+    return passes
+
+def pass_padding(segment):
+    """ImagePadForOutpaint amounts for a segment, plus throwaway alignment
+    padding on the right/bottom so the model canvas is a multiple of 16.
+    Alignment pixels are masked, generated, and cropped away."""
+    c, e = segment.context, segment.strip
+    x0, y0 = min(c.x, e.x), min(c.y, e.y)
+    x1, y1 = max(c.right, e.right), max(c.bottom, e.bottom)
+    pads = {"left": c.x-x0, "top": c.y-y0, "right": x1-c.right, "bottom": y1-c.bottom}
+    pads["right"] += (-(x1-x0)) % 16
+    pads["bottom"] += (-(y1-y0)) % 16
+    return pads, Placement(x0, y0, x1-x0, y1-y0)
+
+# Compositing the real photo back without drawing its rectangle.
+#
+# A real Qwen ultrawide on 2026-12-14 came back coherent, but with a
+# clear vertical line through white bedding at the photo's right edge,
+# which the later AI upscale then sharpened.  That is not the prompt:
+# Qwen redraws the whole frame, so its copy of the photo (and the
+# background generated to match that copy) sits at a slightly different
+# brightness, contrast and colour from the real photo, and a hard paste
+# turns that tone step into a straight line -- worst on pale, striped
+# bedding, where there is nothing to hide it.
+#
+# The fix moves the generated side, never the photo, in three steps.
+# (Before any of them, the final rectangle is the generation rectangle
+# scaled edge-for-edge -- see aligned_placement -- so no sliver of the
+# redrawn photo is left exposed by independent rounding.)
+#
+# 1. Tone match, Qwen only.  A robust per-channel gain/offset is fitted
+#    from the redrawn photo to the real one and applied to the generated
+#    frame as a LUT, so the background arrives at the seam at the
+#    photo's own tone.  Only bands just inside the generated edges are
+#    sampled: that is the tone the seam has to meet, and it keeps a
+#    redrawn face or dress in the middle of the picture from steering
+#    the background.  Samples are blurred and box-averaged first (the
+#    redraw is softer and its texture is a few pixels out of register),
+#    pairs that plainly are not the same thing are dropped, the fit is
+#    reweighted against outliers, and gain, offset and the total move
+#    of any value are all clamped.  If too little of the band
+#    corresponds at all, no tone match is applied rather than wrecking
+#    the background.  FLUX skips this step on purpose: its finish frame
+#    still holds the original pixels inside the photo rectangle (only
+#    the strips outside were generated), so an overlap fit there would
+#    measure resampling softness, not a model tone shift.
+#
+# 2. A low-frequency boundary correction on the generated side only.
+#    Along each edge that actually has generated background beyond it,
+#    the tone just inside the photo is compared with the tone just
+#    outside, both smoothed hard along the edge so stripes and grain
+#    cancel out and only the shade step remains.  That residual is
+#    added to the generated background, full at the seam and fading to
+#    nothing on a cosine over about 80 final pixels -- a one-sided,
+#    Poisson-style harmonisation, not a fill and not a blur of the
+#    picture.  Where the two sides differ by far more than tone (a hand
+#    or hair ending at the crop, with bedding generated beyond it) the
+#    correction fades out instead of painting a halo of the subject
+#    into the background.
+#
+# 3. A narrow boundary-line repair, generated side only.  Tone work
+#    cannot remove a 1-3 generation-pixel dark or light line the model
+#    (or Lanczos ringing at its rectangle) leaves in the first generated
+#    pixels -- the 2026-12-14 retest still had exactly that line after
+#    steps 1-2.  So the first few generated pixels (about 3.5 generation
+#    pixels, scaled to the final file) are rebuilt scanline by scanline:
+#    where the photo edge and the clean generated pixels beyond the line
+#    are the same kind of thing, a short ramp between them (per scanline,
+#    so horizontal stripes keep their own row's tone and are not ghosted);
+#    where they differ by far more than tone (a hand, hair or dress ending
+#    at the crop, bedding beyond), the clean generated side is extrapolated
+#    back to the edge instead, so no subject halo is painted into the
+#    background.  The choice fades continuously between the two.  This is
+#    a seam repair a few pixels wide, not a fill: everything beyond it is
+#    the generated scene, and the photo interior is never touched.
+#
+# V3 (the second real retest, 2026-12-15): the thin line was gone, but
+# the straight rectangle was still awful.  That was the 0px-feather
+# dogma failing, not a tone line: Qwen's native frame is sized UP to
+# the final file, so its bedding is smooth with faint stripes, while
+# the real photo is sized DOWN and arrives grainy, sharper and higher
+# contrast.  No tone correction hides a sharpness/grain step that ends
+# in one pixel, and correcting only the generated side of the edge
+# leaves the redraw inside it uncorrected.  panhead2016's proven desktop
+# composites (2026-12-09) already knew the answer: a plain feather,
+# even 300px, shows lines when frame tone differs, and a global
+# mean/std match is not enough -- what worked was a LOCAL tone match
+# (per-channel blurred gain map, frame-with-photo-pasted vs frame,
+# sigma 60 at 2160px, gain capped 0.78-1.28) applied to the whole
+# frame, plus a narrower 150px feather.  So a redrawn interior now
+# gets: the global fit, that local gain map, the boundary correction
+# applied to BOTH sides of the edge (full through the overlap, long
+# decay outside), the boundary line repaired across the edge, the
+# generated layer's texture brought up toward the photo's (measured
+# unsharp + fine grain, only when it really is softer), and the whole
+# uncropped photo pasted through a wide smooth feather.  Where the
+# real photo and the redraw plainly are not the same thing (hand, hair,
+# dress, face at the crop) a smoothed mismatch map raises the mask so
+# the real subject stays opaque instead of ghosting with the model's
+# redraw of it.  Beyond the feather the photo is pixel-exact; a seam
+# feather is a transition between two real layers, not a background
+# fill.  FLUX has no redrawn interior to feather against, so it keeps
+# the generated-side correction and line repair.  If the redraw does
+# not correspond to the photo at all, v3 is refused and the hard
+# composite is kept rather than blending two different pictures.
+#
+# V4 (the third real retest, 2026-12-15): "It's CLOSE" -- the bedding
+# seam was essentially gone, but two fingertips ended in flat vertical
+# cuts.  Three general causes, none of them about that photo: the
+# scene prompt asked for empty background, so the model was talked
+# out of finishing what the crop cut off (EDGE_COMPLETION now says to
+# complete it, for any content on any edge); the boundary repair
+# flat-filled every scanline whose two sides differed, extrapolating
+# background over the first generated pixels and erasing exactly the
+# continuation the model had painted; and subject protection kept the
+# real subject opaque right to the rectangle, a razor edge against
+# the softer generated layer.  So the repair now only rebuilds
+# scanlines that correspond, and on the rest it keeps the model's
+# pixels and removes just the measured boundary-line offset (the
+# median line deviation of the corresponding scanlines, per column),
+# while protection hands over to the generated layer across a narrow
+# transition at the edge instead of ending in one pixel.  No content,
+# colour or photo is special-cased anywhere in this.
+SEAM_TONE_BAND_PX = 80      # inside the photo, at a 1080px short side
+SEAM_CORRECTION_PX = 80     # outside it, same scale; cosine to nothing
+SEAM_TONE_GAIN = (0.85, 1.18)
+SEAM_TONE_OFFSET = 32.0
+SEAM_TONE_MAX_MOVE = 40.0   # no value is moved further than this
+SEAM_CORRECTION_MAX = 40.0
+SEAM_CORRECTION_FULL = 36.0   # residual up to here is tone, corrected whole
+SEAM_CORRECTION_NONE = 80.0   # beyond here it is a different thing, left alone
+SEAM_REPAIR_GENERATION_PX = 3.5  # model/Lanczos boundary line, generation px
+SEAM_REPAIR_SAME = 40.0       # edge vs clean background: same thing, ramp
+SEAM_REPAIR_DIFFERENT = 90.0  # beyond here: keep the model's own pixels
+SEAM_LINE_MAX = 48.0          # measured boundary-line offset, clamped
+SEAM_SUBJECT_TRANSITION_PX = 10  # protected subject hands over, 1080 scale
+SEAM_FEATHER_PX = 84        # at 1080px short side; ~150px on a 2160 file
+SEAM_GAIN_SIGMA = 30        # local gain map; 60 at 2160, as proven 2026-12-09
+SEAM_GAIN_CAP = (0.78, 1.28)
+SEAM_QWEN_CORRECTION_PX = 300  # long outside decay; 80 left a visible band
+SEAM_PROTECT_LO = 22.0      # blurred real-vs-redraw mismatch: background
+SEAM_PROTECT_HI = 48.0      # beyond here the real subject stays opaque
+
+
+def _median(values):
+    ordered = sorted(values)
+    middle = len(ordered) // 2
+    if len(ordered) % 2:
+        return float(ordered[middle])
+    return (ordered[middle - 1] + ordered[middle]) / 2.0
+
+
+def _pixels(image):
+    """8-bit pixels from bytes, avoiding Pillow's deprecated accessor."""
+    bands = len(image.getbands())
+    data = image.tobytes()
+    if bands == 1:
+        return list(data)
+    return list(zip(*(data[offset::bands] for offset in range(bands))))
+
+
+def _rgb_pixels(image):
+    return _pixels(image.convert("RGB"))
+
+
+_GAIN_MAP_TABLES = {}
+
+
+def _gain_map_tables(lo, hi):
+    """Exact 8-bit pair lookups for the local gain map.
+
+    The first table is the old capped gain arithmetic,
+    ``((reference + 10) * 128) // (frame + 10)``; the second applies
+    it as ``value * gain // 128``, clipped to a byte.  Integer division
+    preserves the truncation of the removed Pillow expression API for
+    every one of the 65,536 possible channel pairs.
+    """
+    key = (lo, hi)
+    if key not in _GAIN_MAP_TABLES:
+        gain = [max(lo, min(hi, ((reference + 10) * 128) // (frame + 10)))
+                for frame in range(256) for reference in range(256)]
+        apply_gain = [min(255, (value * gain_value) // 128)
+                      for gain_value in range(256) for value in range(256)]
+        _GAIN_MAP_TABLES[key] = (gain, apply_gain)
+    return _GAIN_MAP_TABLES[key]
+
+
+def _lookup_channel_pair(first, second, table):
+    """Map two L channels through a 65,536-entry Pillow point table.
+
+    Packing the bytes as ``first + 256 * second`` lets Pillow's
+    documented I-to-L point lookup do the whole channel in C, with no
+    numpy and no removed expression evaluator.  ``I;16`` is Pillow's
+    explicit little-endian 16-bit raw mode, so this does not depend on
+    the host byte order.
+    """
+    if first.size != second.size:
+        raise ValueError("channel pair sizes do not match")
+    packed = bytearray(first.width * first.height * 2)
+    packed[0::2] = first.tobytes()
+    packed[1::2] = second.tobytes()
+    return Image.frombytes("I", first.size, bytes(packed),
+                           "raw", "I;16").point(table, "L")
+
+
+def _seam_scale(frame_size):
+    """Seam widths follow the final file, so a direct 7680x2160 finish
+    gets twice the correction depth of the 3754x1056 one it is sized
+    from, and an iPhone file a little more than an ultrawide."""
+    return max(0.5, min(2.5, min(frame_size) / 1080.0))
+
+
+def _boundary_repair_px(from_size, to_size):
+    """Boundary-line repair width in final pixels for a frame generated
+    at ``from_size`` and sized to ``to_size``: the artefact is a few
+    generation pixels wide, so it grows with the sizing."""
+    scale = max(to_size[0] / from_size[0], to_size[1] / from_size[1])
+    return max(4, min(16, math.ceil(SEAM_REPAIR_GENERATION_PX * scale)))
+
+
+def _generated_edges(frame_size, placement):
+    """Only the photo edges with generated background beyond them.  A
+    fitted photo always touches the frame on at least one axis, and a
+    bottom-anchored iPhone photo usually has just the top."""
+    edges = []
+    if placement.x > 0:
+        edges.append("left")
+    if placement.right < frame_size[0]:
+        edges.append("right")
+    if placement.y > 0:
+        edges.append("top")
+    if placement.bottom < frame_size[1]:
+        edges.append("bottom")
+    return tuple(edges)
+
+
+def _seam_tone(frame, photo, placement, edges, scale):
+    """(per-channel (gain, offset) or None, what was measured).
+
+    None means the redraw did not correspond well enough to trust a
+    fit -- the caller then leaves the generated tone alone and lets the
+    boundary correction do what it safely can.
+    """
+    inset = round(8 * scale)   # past any boundary artefact of the redraw
+    depth = round(SEAM_TONE_BAND_PX * scale)
+    cell = max(4, round(10 * scale))
+    pairs = []
+    for edge in edges:
+        along_photo = photo.height if edge in ("left", "right") else photo.width
+        across = photo.width if edge in ("left", "right") else photo.height
+        start = min(inset, max(0, (across - 1) // 4))
+        if edge in ("left", "top"):
+            lo, hi = start, min(across, start + depth)
+        else:
+            lo, hi = max(0, across - start - depth), across - start
+        if hi <= lo:
+            continue
+        box = ((lo, 0, hi, along_photo) if edge in ("left", "right")
+               else (0, lo, along_photo, hi))
+        real = photo.crop(box)
+        redrawn = frame.crop((placement.x + box[0], placement.y + box[1],
+                              placement.x + box[2], placement.y + box[3]))
+        # The same blur on both, then box averages: the redraw is softer
+        # than the photo and its texture is out of register, and fitting
+        # sharp pixels against soft ones inflates the gain.
+        blur = ImageFilter.GaussianBlur(5 * scale)
+        size = (max(1, round(real.width / cell)),
+                max(1, round(real.height / cell)))
+        pairs += list(zip(_rgb_pixels(redrawn.filter(blur).resize(size, Image.BOX)),
+                          _rgb_pixels(real.filter(blur).resize(size, Image.BOX))))
+    # Pairs far apart in any channel are the model having drawn something
+    # else there, not a tone shift.
+    kept = [(g, o) for g, o in pairs
+            if max(abs(g[c] - o[c]) for c in range(3)) <= 64]
+    measured = {"samples": len(pairs), "corresponding": len(kept)}
+    if len(kept) < 40 or len(kept) < 0.35 * len(pairs):
+        return None, measured
+    coefficients = []
+    for channel in range(3):
+        xs = [g[channel] for g, _ in kept]
+        ys = [o[channel] for _, o in kept]
+        ordered = sorted(xs)
+        spread = (ordered[min(len(ordered) - 1, 9 * len(ordered) // 10)]
+                  - ordered[len(ordered) // 10])
+        if spread < 32:
+            # A band of plain wall or bedding says how much brighter the
+            # photo is, but nothing trustworthy about contrast.
+            gain, offset = 1.0, _median([y - x for x, y in zip(xs, ys)])
+        else:
+            gain, offset, weights = 1.0, 0.0, [1.0] * len(xs)
+            for _ in range(8):   # reweighted fit; redrawn detail loses
+                total = sum(weights)
+                mean_x = sum(w * x for w, x in zip(weights, xs)) / total
+                mean_y = sum(w * y for w, y in zip(weights, ys)) / total
+                variance = sum(w * (x - mean_x) ** 2
+                               for w, x in zip(weights, xs))
+                if variance <= 0:
+                    break
+                gain = sum(w * (x - mean_x) * (y - mean_y)
+                           for w, x, y in zip(weights, xs, ys)) / variance
+                gain = max(SEAM_TONE_GAIN[0], min(SEAM_TONE_GAIN[1], gain))
+                offset = mean_y - gain * mean_x
+                residuals = [y - (gain * x + offset) for x, y in zip(xs, ys)]
+                centre = _median(residuals)
+                mad = _median([abs(r - centre) for r in residuals])
+                # Bisquare, not Huber: a redrawn subject in the band is
+                # not a noisy version of the tone line, it is off it, and
+                # a third of a vote from it still bends the gain.
+                limit = max(10.0, 3.0 * 1.4826 * mad)
+                reweighted = [(1 - (r / limit) ** 2) ** 2
+                              if abs(r) < limit else 0.0 for r in residuals]
+                if sum(reweighted) < 20:
+                    break
+                weights = reweighted
+            inliers = [y - gain * x for x, y, w in zip(xs, ys, weights)
+                       if w > 0.3]
+            offset = _median(inliers or [y - gain * x for x, y in zip(xs, ys)])
+        offset = max(-SEAM_TONE_OFFSET, min(SEAM_TONE_OFFSET, offset))
+        # A fit that lands no closer to the photo than doing nothing is
+        # not a tone match, whatever the arithmetic said.
+        if (_median([abs(y - (gain * x + offset)) for x, y in zip(xs, ys)])
+                > _median([abs(y - x) for x, y in zip(xs, ys)]) + 0.5):
+            gain, offset = 1.0, 0.0
+        coefficients.append((gain, offset))
+    measured.update({"gain": [round(g, 4) for g, _ in coefficients],
+                     "offset": [round(o, 2) for _, o in coefficients]})
+    return coefficients, measured
+
+
+def _harmonise_edge(frame, photo, placement, edge, scale, repair_px=0,
+                    inside_depth=0, decay_px=None):
+    """Fade the low-frequency tone step out through the generated side
+    of one edge, in place.  Bands only, never the whole frame, and the
+    band stops at the photo's own span so corners are left to the tone
+    match.  The generated tone is measured beyond the boundary-line
+    repair band, so a dark model line at the rectangle cannot skew the
+    residual it is about to be repaired out of."""
+    p = placement
+    depth = max(3, round(6 * scale))       # tone right at the seam
+    decay = max(8, round((decay_px or SEAM_CORRECTION_PX) * scale))
+    available = {"left": p.x, "right": frame.width - p.right,
+                 "top": p.y, "bottom": frame.height - p.bottom}[edge]
+    if available <= 0:
+        return
+    skip = repair_px if available >= repair_px + 2 else 0
+    band = min(depth, available - skip)
+    if edge == "left":
+        inside = photo.crop((0, 0, min(depth, p.width), p.height))
+        outside = frame.crop((p.x - skip - band, p.y, p.x - skip, p.bottom))
+    elif edge == "right":
+        inside = photo.crop((p.width - min(depth, p.width), 0, p.width, p.height))
+        outside = frame.crop((p.right + skip, p.y,
+                              p.right + skip + band, p.bottom))
+    elif edge == "top":
+        inside = photo.crop((0, 0, p.width, min(depth, p.height)))
+        outside = frame.crop((p.x, p.y - skip - band, p.right, p.y - skip))
+    else:
+        inside = photo.crop((0, p.height - min(depth, p.height), p.width, p.height))
+        outside = frame.crop((p.x, p.bottom + skip, p.right,
+                              p.bottom + skip + band))
+    vertical = edge in ("left", "right")
+    length = p.height if vertical else p.width
+    # Averaged across the seam and smoothed hard along it: stripes,
+    # grain and a few pixels of misregistration cancel, the shade step
+    # does not.  Scanlines where the two sides are different things (a
+    # hand or hair at the crop) are masked out BEFORE smoothing and
+    # filled from the nearest background scanline, so the subject can
+    # neither steer the correction nor leave a smudge at its corners,
+    # and the background in front of it is corrected like the rest.
+    def profile(strip):
+        size = (1, length) if vertical else (length, 1)
+        return _rgb_pixels(strip.resize(size, Image.BOX))
+
+    real, generated = profile(inside), profile(outside)
+    residuals = [[float(real[i][c] - generated[i][c]) for c in range(3)]
+                 for i in range(length)]
+    # Validity is judged at the edge pixel itself, not the band average:
+    # a band half hand, half bedding averages to a plausible tone and
+    # would still smudge the corners.
+    frame_px, photo_px = frame.load(), photo.load()
+    def semantic(i):
+        if edge == "left":
+            a, b = photo_px[0, i], frame_px[p.x - 1 - skip, p.y + i]
+        elif edge == "right":
+            a, b = photo_px[p.width - 1, i], frame_px[p.right + skip, p.y + i]
+        elif edge == "top":
+            a, b = photo_px[i, 0], frame_px[p.x + i, p.y - 1 - skip]
+        else:
+            a, b = photo_px[i, p.height - 1], frame_px[p.x + i, p.bottom + skip]
+        return max(abs(a[c] - b[c]) for c in range(3)) >= SEAM_CORRECTION_NONE
+
+    masked = [semantic(i) or max(abs(v) for v in residuals[i])
+              >= SEAM_CORRECTION_NONE for i in range(length)]
+    valid = [i for i in range(length) if not masked[i]]
+    if not valid:
+        return
+    # Smooth over valid scanlines only (a nearest-row fill would carry
+    # that row's stripe phase into a blob beside the subject), then
+    # interpolate the masked gaps between the smoothed background.
+    radius = max(4, round(28 * scale))
+    counts = [0.0]
+    totals = [[0.0] for _ in range(3)]
+    for i in range(length):
+        counts.append(counts[-1] + (0 if masked[i] else 1))
+        for c in range(3):
+            totals[c].append(totals[c][-1]
+                             + (0.0 if masked[i] else residuals[i][c]))
+    smoothed = {}
+    for i in valid:
+        lo, hi = max(0, i - radius), min(length, i + radius + 1)
+        n = counts[hi] - counts[lo]
+        smoothed[i] = [(totals[c][hi] - totals[c][lo]) / n for c in range(3)]
+    residuals = []
+    for i in range(length):
+        if i in smoothed:
+            residuals.append(smoothed[i])
+            continue
+        before = max((k for k in valid if k < i), default=None)
+        after = min((k for k in valid if k > i), default=None)
+        if before is None:
+            residuals.append(list(smoothed[after]))
+        elif after is None:
+            residuals.append(list(smoothed[before]))
+        else:
+            t = (i - before) / (after - before)
+            residuals.append([smoothed[before][c]
+                              + (smoothed[after][c] - smoothed[before][c]) * t
+                              for c in range(3)])
+    # Full at the seam, nothing at the far end, flat at both: no new
+    # edge where the correction stops.  An extension narrower than the
+    # decay keeps its correction to the frame edge instead of tapering
+    # back to the model's tone in a few pixels.
+    band = min(decay, available)
+    weights = [0.5 * (1 + math.cos(math.pi * (d + 0.5) / decay))
+               for d in range(band)]
+    pixels = frame.load()
+    for i in range(length):
+        residual = residuals[i]
+        worst = max(abs(v) for v in residual)
+        trust = (1.0 if worst <= SEAM_CORRECTION_FULL else
+                 (SEAM_CORRECTION_NONE - worst)
+                 / (SEAM_CORRECTION_NONE - SEAM_CORRECTION_FULL))
+        residual = [max(-SEAM_CORRECTION_MAX, min(SEAM_CORRECTION_MAX, v)) * trust
+                    for v in residual]
+        if not any(residual):
+            continue
+        if edge == "left":
+            x, y, step = p.x - 1, p.y + i, (-1, 0)
+        elif edge == "right":
+            x, y, step = p.right, p.y + i, (1, 0)
+        elif edge == "top":
+            x, y, step = p.x + i, p.y - 1, (0, -1)
+        else:
+            x, y, step = p.x + i, p.bottom, (0, 1)
+        for weight in weights:
+            was = pixels[x, y]
+            pixels[x, y] = tuple(
+                max(0, min(255, round(was[c] + residual[c] * weight)))
+                for c in range(3))
+            x += step[0]
+            y += step[1]
+        if inside_depth:
+            # The redraw INSIDE the edge gets the same correction, full
+            # through the feather overlap and fading deeper in (where
+            # the real photo is opaque anyway).  Correcting only the
+            # outside manufactures a fresh tone step exactly at the
+            # seam -- measured on the v3 prototype.
+            span = p.width if vertical else p.height
+            depth_in = min(inside_depth, span)
+            fade = max(8, depth_in // 3)
+            for d in range(depth_in):
+                weight = (1.0 if d < depth_in - fade else
+                          0.5 * (1 + math.cos(
+                              math.pi * (d - (depth_in - fade)) / fade)))
+                if edge == "left":
+                    x, y = p.x + d, p.y + i
+                elif edge == "right":
+                    x, y = p.right - 1 - d, p.y + i
+                elif edge == "top":
+                    x, y = p.x + i, p.y + d
+                else:
+                    x, y = p.x + i, p.bottom - 1 - d
+                was = pixels[x, y]
+                pixels[x, y] = tuple(
+                    max(0, min(255, round(was[c] + residual[c] * weight)))
+                    for c in range(3))
+
+
+def _seam_repair_weight(worst):
+    """How much of a scanline the boundary repair may rebuild.
+
+    Clean pixels on the two sides that are the same kind of thing
+    (bedding against bedding, sky against sky) rebuild whole.  Sides
+    that plainly differ -- anything the crop cut off, ending or
+    turning inside the strip -- rebuild not at all: the model's own
+    continuation stays.  Smoothstep between, so there is no mode edge
+    along the seam.
+    """
+    if worst <= SEAM_REPAIR_SAME:
+        return 1.0
+    if worst >= SEAM_REPAIR_DIFFERENT:
+        return 0.0
+    t = (SEAM_REPAIR_DIFFERENT - worst) / (
+        SEAM_REPAIR_DIFFERENT - SEAM_REPAIR_SAME)
+    return t * t * (3 - 2 * t)
+
+
+def _boundary_line_offsets(rows, strip):
+    """The measured model/Lanczos line, per strip column and channel.
+
+    On corresponding scanlines the ramp between the clean sides is
+    what the strip should read, so ramp-minus-original there is the
+    line itself (a dark or light offset, strongest at the rectangle).
+    The median over those scanlines is robust against stripes, grain
+    and detail, and it is the only thing removed from scanlines the
+    repair may not rebuild -- a cut-off finger, chair leg or roofline
+    keeps its painted shape and loses just the line drawn over it.
+    Too few corresponding scanlines to measure from means no offset,
+    never a guessed one.
+    """
+    offsets = {}
+    for d in strip:
+        samples = [[ramp[d][c] - original[d][c] for c in range(3)]
+                   for weight, original, ramp in rows if weight >= 0.8]
+        if len(samples) < 4:
+            offsets[d] = (0.0, 0.0, 0.0)
+        else:
+            offsets[d] = tuple(
+                max(-SEAM_LINE_MAX, min(SEAM_LINE_MAX,
+                                        _median([v[c] for v in samples])))
+                for c in range(3))
+    return offsets
+
+
+def _apply_boundary_repair(pixels, coord, rows, strip):
+    """Rebuilt where the sides correspond, the model's own pixels
+    (minus the measured line) where they do not, faded between."""
+    offsets = _boundary_line_offsets(rows, strip)
+    for i, (weight, original, ramp) in enumerate(rows):
+        for d in strip:
+            pixels[coord(i, d)] = tuple(
+                max(0, min(255, round(
+                    weight * ramp[d][c]
+                    + (1 - weight) * (original[d][c] + offsets[d][c]))))
+                for c in range(3))
+
+
+def _repair_boundary_line(frame, photo, placement, edge, repair_px):
+    """Rebuild the first few generated pixels of one edge, in place.
+
+    Removes the thin dark/light rectangle line a whole-frame model (and
+    Lanczos ringing at its rectangle) can leave exactly where the photo
+    ends -- the line tone matching alone left on the 2026-12-14 retest.
+    Scanline by scanline, so each row of striped bedding keeps its own
+    tone: a short ramp from the photo edge to the clean generated pixels
+    beyond the line where the two are the same kind of thing.  Where
+    they are not -- anything cut off at the crop, ending or turning in
+    the strip -- the generated pixels stay exactly as painted, minus
+    the measured line offset, so a continuation is never erased or
+    smeared into the background.  Only the photo's own span is
+    touched, never corners, never the photo.
+    """
+    p = placement
+    available = {"left": p.x, "right": frame.width - p.right,
+                 "top": p.y, "bottom": frame.height - p.bottom}[edge]
+    if available <= 0 or repair_px <= 0:
+        return 0
+    vertical = edge in ("left", "right")
+    length = p.height if vertical else p.width
+    frame_px, photo_px = frame.load(), photo.load()
+
+    def inside(i):
+        if edge == "left":
+            return photo_px[0, i]
+        if edge == "right":
+            return photo_px[p.width - 1, i]
+        if edge == "top":
+            return photo_px[i, 0]
+        return photo_px[i, p.height - 1]
+
+    def coord(i, d):
+        if edge == "left":
+            return p.x - 1 - d, p.y + i
+        if edge == "right":
+            return p.right + d, p.y + i
+        if edge == "top":
+            return p.x + i, p.y - 1 - d
+        return p.x + i, p.bottom + d
+
+    if available == 1:
+        # A one-pixel extension has no clean side to measure; extending
+        # the photo edge is the only line-free answer.
+        for i in range(length):
+            frame_px[coord(i, 0)] = inside(i)
+        return 1
+    width = min(repair_px, available - 1)
+    strip = list(range(width))
+    rows = []
+    for i in range(length):
+        edge_px = inside(i)
+        clean = frame_px[coord(i, width)]
+        worst = max(abs(edge_px[c] - clean[c]) for c in range(3))
+        rows.append((_seam_repair_weight(worst),
+                     {d: frame_px[coord(i, d)] for d in strip},
+                     {d: tuple(edge_px[c] + (clean[c] - edge_px[c])
+                               * (d + 1) / (width + 1) for c in range(3))
+                      for d in strip}))
+    _apply_boundary_repair(frame_px, coord, rows, strip)
+    return width
+
+
+def _local_gain_map(frame, photo, placement, scale):
+    """panhead2016's proven 2026-12-09 local tone match, adapted.
+
+    Per-channel blurred gain map: the frame with the real photo pasted
+    in, blurred hard, divided by the frame alone blurred the same way,
+    capped 0.78-1.28 and applied to the whole frame.  A global fit
+    cannot follow tone that drifts across a room (pale bedding one way,
+    dark headboard another); this map does, locally, and returns to 1
+    far from the photo.  Sigma 60 at a 2160px file, scaled here.
+    """
+    sigma = max(8.0, SEAM_GAIN_SIGMA * scale)
+    reference = frame.copy()
+    reference.paste(photo, (placement.x, placement.y))
+    blur = ImageFilter.GaussianBlur(sigma)
+    blurred_frame = frame.filter(blur)
+    blurred_ref = reference.filter(blur)
+    lo, hi = (round(SEAM_GAIN_CAP[0] * 128), round(SEAM_GAIN_CAP[1] * 128))
+    gain_table, apply_table = _gain_map_tables(lo, hi)
+    channels = []
+    for ref_c, frame_c, original in zip(blurred_ref.split(),
+                                        blurred_frame.split(),
+                                        frame.split()):
+        gain = _lookup_channel_pair(ref_c, frame_c, gain_table)
+        channels.append(_lookup_channel_pair(original, gain, apply_table))
+    return Image.merge("RGB", channels), {"sigma_px": round(sigma, 1),
+                                          "gain_cap": list(SEAM_GAIN_CAP)}
+
+
+def _repair_boundary_across(frame, placement, edge, repair_px):
+    """Rebuild the boundary strip of the GENERATED layer, both sides.
+
+    The model/Lanczos line sits in the redraw inside the rectangle as
+    well as the background outside it, and a feather would show either
+    half.  Scanline by scanline: a ramp between the clean generated
+    pixels on each side where they are the same kind of thing.  Where
+    they are not -- anything cut off at the crop, ending or turning in
+    the strip -- the generated layer stays exactly as painted, minus
+    the measured line offset: flat-filling those rows with each side
+    extrapolated was what cut the 2026-12-15 fingertips off flat.
+    """
+    p = placement
+    available = {"left": p.x, "right": frame.width - p.right,
+                 "top": p.y, "bottom": frame.height - p.bottom}[edge]
+    vertical = edge in ("left", "right")
+    span = p.width if vertical else p.height
+    length = p.height if vertical else p.width
+    if available <= 0 or repair_px <= 0 or span <= 2:
+        return 0
+    out_w = min(repair_px, available)
+    in_w = min(repair_px, span - 1)
+    pixels = frame.load()
+
+    def coord(i, d):
+        """d<0 inside the photo rectangle, d>=0 generated outside."""
+        if edge == "right":
+            return p.right + d, p.y + i
+        if edge == "left":
+            return p.x - 1 - d, p.y + i
+        if edge == "bottom":
+            return p.x + i, p.bottom + d
+        return p.x + i, p.y - 1 - d
+
+    strip = list(range(-in_w, out_w))
+    rows = []
+    for i in range(length):
+        inside = pixels[coord(i, -in_w - 1)]
+        outside = (pixels[coord(i, out_w)] if available > out_w
+                   else pixels[coord(i, available - 1)])
+        worst = max(abs(inside[c] - outside[c]) for c in range(3))
+        rows.append((_seam_repair_weight(worst),
+                     {d: pixels[coord(i, d)] for d in strip},
+                     {d: tuple(inside[c] + (outside[c] - inside[c])
+                               * (d + in_w + 1) / (in_w + out_w + 1)
+                               for c in range(3)) for d in strip}))
+    _apply_boundary_repair(pixels, coord, rows, strip)
+    return max(in_w, out_w)
+
+
+def _texture_energy(image):
+    """Mean fine-detail energy: luminance minus its 1px blur.  Grain
+    and fine stripes register; broad tone and soft shapes mostly do
+    not."""
+    grey = image.convert("L")
+    detail = ImageChops.difference(grey, grey.filter(
+        ImageFilter.GaussianBlur(1.0)))
+    hist = detail.histogram()
+    return sum(v * n for v, n in enumerate(hist)) / max(1, sum(hist))
+
+
+def _match_generated_texture(frame, photo, placement, scale):
+    """Bring a soft, sized-up generated layer up toward the photo.
+
+    Measured, not assumed: only when the redraw's fine detail really
+    is well under the photo's does it get an unsharp pass (stripe and
+    fold contrast back) plus fine monochrome grain at the missing
+    energy.  A generated layer already as sharp as the photo is left
+    exactly alone.  This is what stops the feather band reading as a
+    smooth strip beside a grainy photo.
+    """
+    redraw = frame.crop((placement.x, placement.y,
+                         placement.right, placement.bottom))
+    photo_hf = _texture_energy(photo)
+    redraw_hf = _texture_energy(redraw)
+    deficit = photo_hf - redraw_hf
+    info = {"photo_detail": round(photo_hf, 2),
+            "redraw_detail": round(redraw_hf, 2),
+            "unsharp_percent": 0, "grain_sigma": 0.0}
+    if deficit <= 0.8:
+        return frame, info
+    percent = int(min(95, 35 + deficit * 15))
+    frame = frame.filter(ImageFilter.UnsharpMask(
+        radius=max(1.2, 2.2 * scale), percent=percent, threshold=3))
+    sigma = min(5.0, deficit * 1.05)
+    grain = Image.effect_noise(frame.size, sigma)
+    frame = ImageChops.add(frame, grain.convert("RGB"), 1.0, -128)
+    info.update(unsharp_percent=percent, grain_sigma=round(sigma, 2))
+    return frame, info
+
+
+def _edge_distance_mask(photo, placement, edges, depth):
+    """0 at each generated edge, smoothstep to 255 ``depth`` pixels in,
+    min across edges so corners agree."""
+    p = placement
+    mask = Image.new("L", photo.size, 255)
+    for edge in edges:
+        span = p.width if edge in ("left", "right") else p.height
+        width = min(depth, span)
+        ramp = []
+        for d in range(width):
+            t = min(1.0, (d + 1) / depth)
+            ramp.append(round(255 * t * t * (3 - 2 * t)))
+        edge_mask = Image.new("L", photo.size, 255)
+        if edge in ("left", "right"):
+            strip = Image.new("L", (width, 1))
+            strip.putdata(ramp if edge == "left" else ramp[::-1])
+            edge_mask.paste(strip.resize((width, p.height)),
+                            (0 if edge == "left" else p.width - width, 0))
+        else:
+            strip = Image.new("L", (1, width))
+            strip.putdata(ramp if edge == "top" else ramp[::-1])
+            edge_mask.paste(strip.resize((p.width, width)),
+                            (0, 0 if edge == "top" else p.height - width))
+        mask = ImageChops.darker(mask, edge_mask)
+    return mask
+
+
+def _seam_mask(frame, photo, placement, edges, feather, scale):
+    """(wide smooth feather with the real subject protected, transition).
+
+    Alpha rises on a smoothstep from each generated edge.  A blurred
+    real-vs-redraw mismatch map then raises it: bedding, wall and sky
+    correspond and feather fully; anything the model redrew differently
+    stays opaque, so there is no ghost or double subject.  The map is
+    dilated and blurred, so protection has soft borders of its own
+    and cannot wobble pixel to pixel along the seam.
+
+    Protection itself is capped by a narrow transition at the edge:
+    opaque right to the rectangle was a razor cut against the softer
+    generated layer whenever the crop had cut something off, whatever
+    it was.  Across the last few pixels the real subject hands over
+    to the generated layer -- its continuation, tone- and
+    texture-matched -- and is whole again inside the transition, so a
+    subject near the edge, or one the model failed to continue, is
+    softened at the very edge only, never dissolved.
+    """
+    p = placement
+    mask = _edge_distance_mask(photo, p, edges, feather)
+    redraw = frame.crop((p.x, p.y, p.right, p.bottom))
+    diff = ImageChops.difference(photo, redraw)
+    red, green, blue = diff.split()
+    mismatch = ImageChops.lighter(ImageChops.lighter(red, green), blue)
+    mismatch = mismatch.filter(ImageFilter.GaussianBlur(
+        max(2.0, 4 * scale)))
+    lut = []
+    for v in range(256):
+        if v <= SEAM_PROTECT_LO:
+            lut.append(0)
+        elif v >= SEAM_PROTECT_HI:
+            lut.append(255)
+        else:
+            t = (v - SEAM_PROTECT_LO) / (SEAM_PROTECT_HI - SEAM_PROTECT_LO)
+            lut.append(round(255 * t * t * (3 - 2 * t)))
+    protect = mismatch.point(lut)
+    protect = protect.filter(ImageFilter.MaxFilter(9)).filter(
+        ImageFilter.GaussianBlur(max(1.5, 3 * scale)))
+    transition = min(feather, max(
+        4, round(SEAM_SUBJECT_TRANSITION_PX * scale)))
+    protect = ImageChops.darker(
+        protect, _edge_distance_mask(photo, p, edges, transition))
+    return ImageChops.lighter(mask, protect), transition
+
+
+def composite_photo_back(frame, photo, placement, interior_redrawn=False,
+                         repair_px=None):
+    """Generated frame plus the whole real photo, with no rectangle.
+
+    Returns (image, treatment) for the sidecar, so a result says what
+    was measured and moved.  ``interior_redrawn`` is Qwen: the frame
+    holds the model's copy of the photo, so the v3 seam runs -- global
+    tone fit, local blurred gain map, boundary correction on both
+    sides of each edge, boundary line repaired across it, generated
+    texture matched to the photo, then the whole uncropped photo
+    through a wide subject-protected feather (pixel-exact beyond it).
+    If the redraw does not correspond to the photo, that is refused
+    and the hard composite kept.  FLUX's frame holds the original
+    pixels inside the rectangle -- there is no second layer to feather
+    against -- so it keeps the generated-side correction and repair.
+    """
+    frame = flatten_on_white(frame)[0].copy()
+    photo = flatten_on_white(photo)[0]
+    edges = _generated_edges(frame.size, placement)
+    scale = _seam_scale(frame.size)
+    if repair_px is None:
+        repair_px = max(3, round(5 * scale))
+    treatment = {
+        "method": "generated side only: low-frequency boundary "
+                  "correction fading out through the generated "
+                  "background, then a narrow boundary-line repair; "
+                  "original photo pasted whole and pixel-exact at the "
+                  "generation rectangle",
+        "generated_edges": list(edges),
+        "interior_feather_px": 0,
+        "correction_depth_px": (max(8, round(SEAM_CORRECTION_PX * scale))
+                                if edges else 0),
+        "boundary_repair_px": repair_px if edges else 0,
+        "tone_match": None,
+        "local_gain": None,
+        "texture_match": None,
+    }
+    coefficients = None
+    if edges and interior_redrawn:
+        coefficients, measured = _seam_tone(frame, photo, placement,
+                                            edges, scale)
+        treatment["tone_match"] = dict(
+            measured, applied=coefficients is not None,
+            refused=None if coefficients else
+            "redraw did not correspond to the photo in the edge bands; "
+            "local gain, texture match and feather refused too")
+        if coefficients:
+            lut = []
+            for gain, offset in coefficients:
+                for value in range(256):
+                    move = max(-SEAM_TONE_MAX_MOVE,
+                               min(SEAM_TONE_MAX_MOVE,
+                                   gain * value + offset - value))
+                    lut.append(max(0, min(255, round(value + move))))
+            frame = frame.point(lut)
+    if edges and interior_redrawn and coefficients:
+        # V3/V4.  Feather never eats more than a third of the photo on an
+        # axis that has generated edges, however small the source.
+        feather = max(12, round(SEAM_FEATHER_PX * scale))
+        spans = [placement.width if e in ("left", "right")
+                 else placement.height for e in edges]
+        feather = min(feather, max(8, min(spans) // 3))
+        frame, treatment["local_gain"] = _local_gain_map(
+            frame, photo, placement, scale)
+        for edge in edges:
+            _harmonise_edge(frame, photo, placement, edge, scale,
+                            repair_px,
+                            inside_depth=feather + round(60 * scale),
+                            decay_px=SEAM_QWEN_CORRECTION_PX)
+        for edge in edges:
+            _repair_boundary_across(frame, placement, edge, repair_px)
+        # Mask before texture work, so added grain cannot register as
+        # subject mismatch; texture after, so the layer the feather
+        # reveals already carries the photo's grain and contrast.
+        mask, transition = _seam_mask(frame, photo, placement, edges,
+                                      feather, scale)
+        frame, treatment["texture_match"] = _match_generated_texture(
+            frame, photo, placement, scale)
+        frame.paste(photo, (placement.x, placement.y), mask)
+        treatment.update(
+            method="v4: global edge-band tone fit, local blurred gain "
+                   "map, boundary correction on both sides of each "
+                   "edge, boundary line repaired across it without "
+                   "erasing anything cut off at the crop, generated "
+                   "texture matched to the photo, whole uncropped "
+                   "photo through a wide subject-protected feather "
+                   "with a narrow subject transition at the edge, "
+                   "pixel-exact beyond the feather",
+            interior_feather_px=feather,
+            correction_depth_px=max(
+                8, round(SEAM_QWEN_CORRECTION_PX * scale)),
+            subject_protection={"mismatch_lo": SEAM_PROTECT_LO,
+                                "mismatch_hi": SEAM_PROTECT_HI,
+                                "edge_transition_px": transition})
+        return frame, treatment
+    for edge in edges:
+        _harmonise_edge(frame, photo, placement, edge, scale, repair_px)
+    for edge in edges:
+        _repair_boundary_line(frame, photo, placement, edge, repair_px)
+    frame.paste(photo, (placement.x, placement.y))
+    return frame, treatment
+
+
+def finish_result(generated, source, preset_key, mode_key, ultrawide_7680=False, profile=None, model=None):
+    """Size a generated frame and composite the source photo back exactly.
+
+    Returns (image, info).  For the optional 7680x2160 ultrawide file the
+    generated 3754x1056 frame is Lanczos-resized (explicitly NOT native
+    7680 generation and not an AI upscale), then the source photo is
+    composited at the corresponding 7680-frame rectangle so the subject is
+    still the real photo rather than a redraw.
+    """
+    profile = profile or ACTIVE_PROFILE
+    preset = get_presets(profile)[preset_key]
+    mode = preset["modes"][mode_key]
+    final_size = preset["final"]
+    source = flatten_on_white(source)[0]
+    if generated.size != mode["generation"]:
+        generated = generated.resize(mode["generation"], Image.LANCZOS)
+    if mode["kind"] == "padded-full":
+        # Trim only generated multiple-of-16 padding at right/bottom.
+        frame = generated.crop((0, 0, final_size[0], final_size[1]))
+    else:
+        frame = generated.resize(final_size, Image.LANCZOS)
+
+    output_size = final_size
+    if preset_key == "ultrawide" and ultrawide_7680:
+        output_size = (7680, 2160)
+        frame = frame.resize(output_size, Image.LANCZOS)
+
+    # The rectangle the strips were actually generated around, scaled
+    # edge-for-edge to the output -- never a fresh final-size fit, whose
+    # independent rounding can expose a sliver of generated boundary.
+    # Padded-full generation is the final frame at 1:1 (plus trimmed
+    # padding); scaled generation maps straight from its own canvas,
+    # including the 7680 file sized on from the final frame.
+    final_placement = fit_whole_photo(source.size, final_size, preset["anchor"])
+    gen_placement = generation_placement(
+        final_placement, final_size, mode["generation"], mode["kind"])
+    rect_size = final_size if mode["kind"] == "padded-full" else mode["generation"]
+    placement = aligned_placement(gen_placement, rect_size, output_size)
+    real_photo = source.resize((placement.width, placement.height), Image.LANCZOS)
+    # FLUX generated only the strips outside the rectangle, so there is
+    # no redrawn interior to tone-match from; the boundary correction
+    # and line repair still work on the generated side.
+    frame, seam = composite_photo_back(
+        frame, real_photo, placement,
+        repair_px=_boundary_repair_px(rect_size, output_size))
+    info = {
+        "preset": preset_key,
+        "mode": mode_key,
+        "native_generation_resolution": list(mode["generation"]),
+        "final_file_resolution": list(output_size),
+        "source_placement": asdict(placement),
+        "native_source_placement": asdict(gen_placement),
+        "seam_treatment": seam,
+        "native_7680_generation": False,
+        "hardware_profile": profile,
+        "model_file": (model or {}).get("file", PROFILES[profile]["unet"]),
+        "model": (model or {}).get("label", "FLUX.1 Fill"),
+        "model_label": (model or {}).get("label", "FLUX.1 Fill"),
+        "model_key": (model or {}).get("key"),
+        "model_files": ((model or {}).get("files") or
+                        ([spec["name"] for spec in
+                          _wallpaper_required_specs(model["key"])]
+                         if (model or {}).get("key") in WALLPAPER_MODEL_DEFS
+                         else [(model or {}).get(
+                             "file", PROFILES[profile]["unet"])])),
+        "prompt_route": "flux",
+        "qwen_variant": None,
+    }
+    return frame, info
+
+
+def build_workflow(image_name, padding, prompt, seed, steps=28, guidance=30.0, profile=None, feathering=FEATHERING, model=None):
+    """ComfyUI API workflow for FLUX.1 Fill GGUF outpainting."""
+    profile = profile or ACTIVE_PROFILE
+    cfg = PROFILES[profile]
+    workflow = {
+        "1": {
+            "class_type": "UnetLoaderGGUF",
+            "inputs": {"unet_name": (model or {}).get("file", cfg["unet"])},
+        },
+        "2": {
+            "class_type": "DualCLIPLoader",
+            "inputs": {
+                # Order from ComfyUI's official FLUX Fill template/source:
+                # flux = clip-l, t5.
+                "clip_name1": MODEL_FILES["clip_l"],
+                "clip_name2": MODEL_FILES["t5"],
+                "type": "flux",
+                "device": cfg["clip_device"],
+            },
+        },
+        "3": {"class_type": "VAELoader", "inputs": {"vae_name": MODEL_FILES["vae"]}},
+        "4": {"class_type": "LoadImage", "inputs": {"image": image_name}},
+        "5": {
+            # ComfyUI core node, as in the official FLUX Fill outpaint
+            # template: outputs the padded image and a feathered mask of
+            # exactly the new area.
+            "class_type": "ImagePadForOutpaint",
+            "inputs": {"image": ["4", 0],
+                       "left": int(padding["left"]), "top": int(padding["top"]),
+                       "right": int(padding["right"]), "bottom": int(padding["bottom"]),
+                       "feathering": int(feathering)},
+        },
+        "6": {
+            "class_type": "CLIPTextEncode",
+            "inputs": {"text": prompt, "clip": ["2", 0]},
+        },
+        "7": {
+            "class_type": "FluxGuidance",
+            "inputs": {"conditioning": ["6", 0], "guidance": float(guidance)},
+        },
+        "8": {
+            "class_type": "ConditioningZeroOut",
+            "inputs": {"conditioning": ["7", 0]},
+        },
+        "13": {
+            "class_type": "DifferentialDiffusion",
+            "inputs": {"model": ["1", 0], "strength": 1.0},
+        },
+        "9": {
+            "class_type": "InpaintModelConditioning",
+            "inputs": {
+                "positive": ["7", 0],
+                "negative": ["8", 0],
+                "vae": ["3", 0],
+                "pixels": ["5", 0],
+                "mask": ["5", 1],
+                "noise_mask": False  # official ComfyUI FLUX Fill outpaint template,
+            },
+        },
+        "10": {
+            "class_type": "KSampler",
+            "inputs": {
+                "model": ["13", 0],
+                "seed": int(seed),
+                "steps": int(steps),
+                "cfg": 1.0,
+                "sampler_name": "euler",
+                "scheduler": "normal",
+                "positive": ["9", 0],
+                "negative": ["9", 1],
+                "latent_image": ["9", 2],
+                "denoise": 1.0,
+            },
+        },
+        "11": {
+            "class_type": "VAEDecode",
+            "inputs": {"samples": ["10", 0], "vae": ["3", 0]},
+        },
+        "12": {
+            "class_type": "SaveImage",
+            "inputs": {"images": ["11", 0], "filename_prefix": "wallpaper_fill"},
+        },
+    }
+    if cfg["tiled_vae"]:
+        workflow["11"] = {"class_type": "VAEDecodeTiled", "inputs": {
+            "samples": ["10", 0], "vae": ["3", 0], "tile_size": 512,
+            "overlap": 64, "temporal_size": 64, "temporal_overlap": 8}}
+    return workflow
+
+
+class ComfyError(RuntimeError):
+    pass
+
+
+def _plain_comfy_detail(detail):
+    """ComfyUI's JSON validation error as one readable sentence."""
+    try:
+        data = json.loads(detail)
+    except Exception:
+        text = re.sub(r"\s+", " ", str(detail or "")).strip()
+        return text[:600]
+    parts = []
+    error = data.get("error") if isinstance(data, dict) else None
+    if isinstance(error, dict):
+        parts += [str(error.get(k)).strip() for k in ("message", "details")
+                  if error.get(k)]
+    elif error:
+        parts.append(str(error))
+    node_errors = data.get("node_errors") if isinstance(data, dict) else None
+    if isinstance(node_errors, dict):
+        for node, info in node_errors.items():
+            if not isinstance(info, dict):
+                continue
+            label = info.get("class_type") or f"node {node}"
+            for item in info.get("errors") or []:
+                if isinstance(item, dict):
+                    text = " ".join(str(item.get(k)).strip()
+                                    for k in ("message", "details")
+                                    if item.get(k))
+                    if text:
+                        parts.append(f"{label}: {text}")
+    return re.sub(r"\s+", " ", "; ".join(parts)).strip()[:1200]
+
+
+def _comfy_status_error(status):
+    """The execution error inside a history status, without raw JSON."""
+    messages = status.get("messages") if isinstance(status, dict) else None
+    for message in messages or []:
+        kind, data = None, None
+        if isinstance(message, (list, tuple)) and len(message) >= 2:
+            kind, data = message[0], message[1]
+        elif isinstance(message, dict):
+            kind, data = message.get("type"), message.get("data") or message
+        if kind != "execution_error" or not isinstance(data, dict):
+            continue
+        detail = (data.get("exception_message") or data.get("message")
+                  or data.get("exception_type") or "unknown error")
+        node = data.get("node_type") or data.get("node_id")
+        text = re.sub(r"\s+", " ", str(detail)).strip()[:1200]
+        return (f"ComfyUI generation failed in {node}: {text}" if node
+                else f"ComfyUI generation failed: {text}")
+    return ("ComfyUI generation failed, but it did not say why. Check "
+            "the minimised ComfyUI window for the last error.")
+
+
+def _request_json(url, payload=None, timeout=30):
+    data = None
+    headers = {}
+    if payload is not None:
+        data = json.dumps(payload).encode("utf-8")
+        headers["Content-Type"] = "application/json"
+    req = urllib.request.Request(url, data=data, headers=headers)
+    try:
+        with urllib.request.urlopen(req, timeout=timeout) as response:
+            raw = response.read()
+            return json.loads(raw.decode("utf-8")) if raw.strip() else {}
+    except urllib.error.HTTPError as exc:
+        detail = _plain_comfy_detail(exc.read().decode("utf-8", "replace"))
+        raise ComfyError(
+            f"ComfyUI refused the job (HTTP {exc.code})"
+            + (f": {detail}" if detail else ". Check the minimised "
+               "ComfyUI window for the last error.")) from exc
+    except (ValueError, UnicodeDecodeError) as exc:
+        raise ComfyError("ComfyUI answered with something PanGen could "
+                         "not read. Close and reopen PanGen, then try "
+                         "again.") from exc
+    except OSError as exc:
+        raise ComfyError(
+            "Could not reach ComfyUI at " + COMFY_URL +
+            ". Start PanGen again and wait for ComfyUI to finish loading."
+        ) from exc
+
+def upload_image(image: Image.Image, filename: str) -> str:
+    buffer = io.BytesIO()
+    image.save(buffer, format="PNG")
+    boundary = "----wallpaper" + uuid.uuid4().hex
+    body = b"".join([
+        f"--{boundary}\r\n".encode(),
+        f'Content-Disposition: form-data; name="image"; filename="{filename}"\r\n'.encode(),
+        b"Content-Type: image/png\r\n\r\n",
+        buffer.getvalue(),
+        f"\r\n--{boundary}\r\n".encode(),
+        b'Content-Disposition: form-data; name="overwrite"\r\n\r\ntrue',
+        f"\r\n--{boundary}--\r\n".encode(),
+    ])
+    req = urllib.request.Request(
+        COMFY_URL + "/upload/image", data=body,
+        headers={"Content-Type": f"multipart/form-data; boundary={boundary}"},
+    )
+    try:
+        with urllib.request.urlopen(req, timeout=60) as response:
+            result = json.loads(response.read().decode("utf-8"))
+    except urllib.error.HTTPError as exc:
+        detail = _plain_comfy_detail(exc.read().decode("utf-8", "replace"))
+        raise ComfyError("ComfyUI would not accept the image"
+                         + (f": {detail}" if detail else ".")) from exc
+    except (OSError, ValueError) as exc:
+        raise ComfyError(
+            "Could not send the image to ComfyUI at " + COMFY_URL +
+            ". Start PanGen again and wait for ComfyUI to finish loading."
+        ) from exc
+    name = result.get("name", filename)
+    subfolder = result.get("subfolder", "")
+    return f"{subfolder}/{name}" if subfolder else name
+
+
+class GenerationCancelled(RuntimeError):
+    pass
+
+
+def comfy_progress_from_message(message, prompt_id=None, sampler_nodes=None):
+    """(step, steps) from a ComfyUI websocket message, or None.
+
+    Supports the classic ``progress`` message and the newer
+    ``progress_state`` message (per-node states).  Messages for a
+    different prompt are ignored once we know our prompt id, and when
+    the workflow's sampler nodes are known another node's counter
+    (an upscale tile count, a loader) can never pose as sampler steps.
+    A classic message with no node id is still accepted, for older
+    ComfyUI builds.
+    """
+    if not isinstance(message, dict):
+        return None
+    kind = message.get("type")
+    data = message.get("data") or {}
+    if prompt_id and data.get("prompt_id") and data["prompt_id"] != prompt_id:
+        return None
+    samplers = ({str(node) for node in sampler_nodes}
+                if sampler_nodes else None)
+    if kind == "progress":
+        node = data.get("node")
+        if samplers and node is not None and str(node) not in samplers:
+            return None
+        try:
+            value, maximum = int(data["value"]), int(data["max"])
+        except (KeyError, TypeError, ValueError):
+            return None
+        return (value, maximum) if maximum > 1 else None
+    if kind == "progress_state":
+        nodes = data.get("nodes") or {}
+        running = []
+        for node_id, node in nodes.items():
+            if not isinstance(node, dict):
+                continue
+            if samplers and str(node_id) not in samplers:
+                continue
+            if prompt_id and node.get("prompt_id") and node["prompt_id"] != prompt_id:
+                continue
+            try:
+                value, maximum = int(node.get("value", 0)), int(node.get("max", 0))
+            except (TypeError, ValueError):
+                continue
+            if maximum > 1 and node.get("state") == "running":
+                running.append((value, maximum))
+        return max(running, key=lambda x: x[1]) if running else None
+    return None
+
+
+def _sampler_nodes(workflow):
+    return {str(node) for node, info in (workflow or {}).items()
+            if isinstance(info, dict) and info.get("class_type") in
+            ("KSampler", "KSamplerAdvanced", "SamplerCustomAdvanced",
+             "SamplerCustom")}
+
+def _read_exact(stream, count):
+    data = b""
+    while len(data) < count:
+        chunk = stream.read(count - len(data))
+        if not chunk:
+            raise ConnectionError("websocket closed")
+        data += chunk
+    return data
+
+
+def _ws_read_frame(stream):
+    """One websocket frame: (fin, opcode, payload). Server frames are
+    unmasked; a mask is handled anyway so the parser is testable."""
+    first, second = _read_exact(stream, 2)
+    fin, opcode = bool(first & 0x80), first & 0x0F
+    masked, length = bool(second & 0x80), second & 0x7F
+    if length == 126:
+        length = int.from_bytes(_read_exact(stream, 2), "big")
+    elif length == 127:
+        length = int.from_bytes(_read_exact(stream, 8), "big")
+    mask = _read_exact(stream, 4) if masked else None
+    payload = _read_exact(stream, length) if length else b""
+    if mask:
+        payload = bytes(b ^ mask[i % 4] for i, b in enumerate(payload))
+    return fin, opcode, payload
+
+
+def _ws_send_frame(sock, opcode, payload=b""):
+    mask = os.urandom(4)
+    header = bytes([0x80 | opcode])
+    if len(payload) < 126:
+        header += bytes([0x80 | len(payload)])
+    elif len(payload) < 65536:
+        header += bytes([0x80 | 126]) + len(payload).to_bytes(2, "big")
+    else:
+        header += bytes([0x80 | 127]) + len(payload).to_bytes(8, "big")
+    masked = bytes(b ^ mask[i % 4] for i, b in enumerate(payload))
+    sock.sendall(header + mask + masked)
+
+
+class ComfyProgressListener:
+    """Best-effort stdlib websocket client for ComfyUI step progress.
+
+    ComfyUI pushes sampler progress over /ws?clientId=...; there is no
+    HTTP endpoint for it.  If anything about the socket fails, generation
+    carries on with honest pass-level progress instead -- the listener
+    must never be able to break a run.
+    """
+
+    def __init__(self, client_id, on_step, connect_timeout=5, on_feed=None,
+                 sampler_nodes=None):
+        self.client_id = client_id; self.on_step = on_step; self.on_feed = on_feed
+        self.connect_timeout = connect_timeout; self.prompt_id = None
+        self.sampler_nodes = sampler_nodes
+        self.sock = None; self.closed = False; self.error = None
+        self.messages_seen = 0; self.steps_seen = 0; self.activity_seen = 0
+    def _feed(self, status):
+        if self.on_feed is not None:
+            try: self.on_feed(status, self.error)
+            except Exception: pass
+
+    def start(self):
+        try:
+            parsed = urllib.parse.urlparse(COMFY_URL)
+            host = parsed.hostname or "127.0.0.1"
+            port = parsed.port or (443 if parsed.scheme == "https" else 80)
+            path = (parsed.path.rstrip("/") + "/ws?clientId=" +
+                    urllib.parse.quote(self.client_id))
+            sock = socket.create_connection((host, port), timeout=self.connect_timeout)
+            if parsed.scheme == "https":
+                sock = ssl.create_default_context().wrap_socket(sock, server_hostname=host)
+            key = base64.b64encode(os.urandom(16)).decode()
+            request = (
+                f"GET {path} HTTP/1.1\r\nHost: {host}:{port}\r\n"
+                "Upgrade: websocket\r\nConnection: Upgrade\r\n"
+                f"Sec-WebSocket-Key: {key}\r\nSec-WebSocket-Version: 13\r\n\r\n")
+            sock.sendall(request.encode())
+            stream = sock.makefile("rb")
+            status = stream.readline(4096).decode("latin-1", "replace")
+            if " 101" not in status:
+                self.error = "websocket upgrade refused: " + status.strip()[:160]
+                sock.close(); self._feed("unavailable"); return False
+            while True:  # headers
+                line = stream.readline(4096)
+                if line in (b"\r\n", b"\n", b""):
+                    break
+            # ROOT CAUSE of the 2026-12-14 "0% then 100%" Qwen run: the
+            # 5-second CONNECT timeout stayed on the socket all generation.
+            # Model loading takes longer, so the first buffered makefile()
+            # read timed out -- and a buffered reader that has timed out
+            # never delivers later frames, even though the loop caught the
+            # timeout and continued. Reproduced locally: a step message at
+            # 0.2s arrived, the same message at 6s never did. Handshake
+            # keeps its timeout; generation itself blocks.
+            sock.settimeout(None)
+            self.sock = sock
+            threading.Thread(target=self._run, args=(stream,), daemon=True).start()
+            self._feed("live"); return True
+        except Exception as exc:
+            self.error = f"{type(exc).__name__}: {exc}"; self._feed("unavailable"); return False
+
+    def _run(self, stream):
+        fragments, fragment_opcode = [], None
+        try:
+            while not self.closed:
+                try:
+                    fin, opcode, payload = _ws_read_frame(stream)
+                except (socket.timeout, TimeoutError):
+                    continue
+                if opcode == 0x8:      # close
+                    break
+                if opcode == 0x9:      # ping -> pong
+                    _ws_send_frame(self.sock, 0xA, payload)
+                    continue
+                if opcode == 0xA:      # pong
+                    continue
+                if opcode != 0x0:
+                    fragments, fragment_opcode = [payload], opcode
+                else:
+                    fragments.append(payload)
+                if not fin:
+                    continue
+                data, kind = b"".join(fragments), fragment_opcode
+                fragments, fragment_opcode = [], None
+                if kind != 0x1:        # binary preview frames etc.
+                    continue
+                try:
+                    message = json.loads(data.decode("utf-8"))
+                except Exception:
+                    continue
+                self.messages_seen += 1
+                data = message.get("data") or {}
+                if (message.get("type") in
+                        ("progress", "progress_state", "executing",
+                         "execution_start", "executed",
+                         "execution_success", "execution_error")
+                        and not (self.prompt_id and data.get("prompt_id")
+                                 and data["prompt_id"] != self.prompt_id)):
+                    self.activity_seen += 1
+                step = comfy_progress_from_message(
+                    message, self.prompt_id, self.sampler_nodes)
+                if step:
+                    self.steps_seen += 1; self.on_step(step[0], step[1])
+        except Exception as exc:
+            if not self.closed:
+                self.error = f"{type(exc).__name__}: {exc}"; self._feed("unavailable")
+
+    def close(self):
+        self.closed = True
+        if self.sock is not None:
+            try:
+                self.sock.shutdown(socket.SHUT_RDWR)
+            except Exception:
+                pass
+            try:
+                self.sock.close()
+            except Exception:
+                pass
+
+
+def interrupt_comfy():
+    """Ask ComfyUI to stop the prompt it is running."""
+    req = urllib.request.Request(COMFY_URL + "/interrupt", data=b"", method="POST")
+    try:
+        with urllib.request.urlopen(req, timeout=10) as response:
+            response.read()
+        return True
+    except Exception:
+        return False
+
+
+def _comfy_queue_state(prompt_id):
+    """'running', 'pending', 'missing', or None when ComfyUI won't say."""
+    try:
+        queue = _request_json(COMFY_URL + "/queue", timeout=10)
+    except Exception:
+        return None
+    if not isinstance(queue, dict):
+        return None
+    for field, label in (("queue_running", "running"),
+                         ("queue_pending", "pending")):
+        for item in queue.get(field) or []:
+            found = (item[1] if isinstance(item, (list, tuple))
+                     and len(item) > 1 else
+                     item.get("prompt_id") if isinstance(item, dict) else None)
+            if found == prompt_id:
+                return label
+    return "missing"
+
+
+def _delete_queued_comfy(prompt_id):
+    """Remove one pending prompt; ComfyUI answers this with no JSON."""
+    req = urllib.request.Request(
+        COMFY_URL + "/queue",
+        data=json.dumps({"delete": [prompt_id]}).encode("utf-8"),
+        headers={"Content-Type": "application/json"}, method="POST")
+    try:
+        with urllib.request.urlopen(req, timeout=10) as response:
+            response.read()
+        return True
+    except Exception:
+        return False
+
+
+def _stop_comfy_prompt(prompt_id, known_state=None):
+    """Delete a pending prompt and interrupt only a running one.
+
+    Interrupting blindly could stop somebody else's ComfyUI job while
+    PanGen's was merely queued.  When the queue cannot be read, the
+    old local-single-user behaviour (delete, then interrupt) is the
+    safest way to make Cancel actually stop the GPU.
+    """
+    state = known_state or _comfy_queue_state(prompt_id)
+    deleted = _delete_queued_comfy(prompt_id)
+    interrupted = interrupt_comfy() if state in ("running", None) else False
+    return {"state": state, "deleted": deleted, "interrupted": interrupted}
+
+
+def feed_callback(state):
+    def _on_feed(status, error=None):
+        state["progress_feed"] = status; state["progress_error"] = error
+    return _on_feed
+
+
+# One pass, not one batch.  Two hours overall and 45 minutes with no
+# sampler/node/queue activity are deliberately generous: a spilling
+# FLUX Q8 pass is slow, but it still reports steps, while a wedged
+# ComfyUI should not hold an overnight queue forever.  A pending
+# prompt is not "inactive" -- something ahead of it may be legit.
+COMFY_TIMEOUT_SECONDS = 2 * 60 * 60
+COMFY_INACTIVITY_SECONDS = 45 * 60
+
+
+def run_comfy(workflow, progress, timeout_seconds=COMFY_TIMEOUT_SECONDS,
+              on_step=None, cancel_event=None, on_feed=None,
+              inactivity_seconds=COMFY_INACTIVITY_SECONDS,
+              poll_seconds=1) -> Image.Image:
+    if cancel_event is not None and cancel_event.is_set():
+        raise GenerationCancelled("Cancelled.")
+    client_id = str(uuid.uuid4())
+    listener = None
+    if on_step is not None:
+        listener = ComfyProgressListener(
+            client_id, on_step, on_feed=on_feed,
+            sampler_nodes=_sampler_nodes(workflow))
+        listener.start()  # best-effort; False just means pass-level progress
+    prompt_id = None
+    try:
+        queued = _request_json(
+            COMFY_URL + "/prompt", {"prompt": workflow, "client_id": client_id}
+        )
+        prompt_id = queued.get("prompt_id")
+        if not prompt_id:
+            detail = _plain_comfy_detail(json.dumps(queued))
+            raise ComfyError("ComfyUI did not queue the job"
+                             + (f": {detail}" if detail else "."))
+        if listener is not None:
+            listener.prompt_id = prompt_id
+        started = last_activity = time.monotonic()
+        last_queue_check = None
+        queue_state = None
+        signature = None
+        while True:
+            now = time.monotonic()
+            if cancel_event is not None and cancel_event.is_set():
+                _stop_comfy_prompt(prompt_id)  # fresh queue state
+                raise GenerationCancelled("Cancelled.")
+            if now - started >= timeout_seconds:
+                _stop_comfy_prompt(prompt_id)  # fresh queue state
+                raise ComfyError(
+                    "ComfyUI did not finish this pass within "
+                    f"{timeout_seconds / 60:g} minutes, so PanGen removed "
+                    "or interrupted it instead of leaving the queue "
+                    "stuck. Check the minimised ComfyUI window, then try "
+                    "Safe or a smaller model.")
+            history = _request_json(
+                COMFY_URL + "/history/" + urllib.parse.quote(prompt_id))
+            entry = history.get(prompt_id)
+            if entry:
+                status = entry.get("status", {})
+                if status.get("status_str") == "error":
+                    if cancel_event is not None and cancel_event.is_set():
+                        _stop_comfy_prompt(prompt_id)  # fresh queue state
+                        raise GenerationCancelled("Cancelled.")
+                    raise ComfyError(_comfy_status_error(status))
+                outputs = entry.get("outputs", {})
+                images = [image for node_output in outputs.values()
+                          if isinstance(node_output, dict)
+                          for image in node_output.get("images", [])]
+                for image_info in images:
+                    query = urllib.parse.urlencode({
+                        "filename": image_info["filename"],
+                        "subfolder": image_info.get("subfolder", ""),
+                        "type": image_info.get("type", "output"),
+                    })
+                    try:
+                        with urllib.request.urlopen(
+                                COMFY_URL + "/view?" + query, timeout=60) as r:
+                            raw = r.read()
+                    except OSError as exc:
+                        raise ComfyError(
+                            "ComfyUI finished, but PanGen could not "
+                            "download the image it made. Close and reopen "
+                            "PanGen, then try again.") from exc
+                    try:
+                        # Every graph here saves 3-channel, but an
+                        # unexpected alpha is composited, not dropped.
+                        return flatten_on_white(
+                            _decode_image_bytes(raw, "ComfyUI result"))[0]
+                    except ValueError as exc:
+                        raise ComfyError(str(exc)) from exc
+                if status.get("completed") or status.get("status_str") in (
+                        "success", "completed"):
+                    raise ComfyError(
+                        "ComfyUI finished this job but did not return an "
+                        "image. Nothing was saved. Check the minimised "
+                        "ComfyUI window for a node error, then try again.")
+            if last_queue_check is None or now - last_queue_check >= 10:
+                queue_state = _comfy_queue_state(prompt_id)
+                last_queue_check = now
+            current = (listener.activity_seen if listener else 0,
+                       listener.steps_seen if listener else 0,
+                       queue_state,
+                       json.dumps(entry, sort_keys=True, default=str)
+                       if entry else None)
+            if signature is None or current != signature:
+                signature = current
+                last_activity = now
+            elif queue_state == "pending":
+                last_activity = now
+            elif now - last_activity >= inactivity_seconds:
+                _stop_comfy_prompt(prompt_id)  # fresh queue state
+                raise ComfyError(
+                    "ComfyUI showed no sampler, node or queue activity "
+                    f"for {inactivity_seconds / 60:g} minutes, so PanGen "
+                    "removed or interrupted this pass instead of leaving "
+                    "the queue stuck. Check the minimised ComfyUI "
+                    "window, then try Safe.")
+            progress(f"Generating on your GPU... {int(now - started)}s on this pass. "
+                     "The first pass also has to load the model.")
+            time.sleep(max(0.001, poll_seconds))
+    finally:
+        if listener is not None:
+            listener.close()
+
+def is_oom(error: Exception) -> bool:
+    """Real memory failures only -- never room, zoom or bloom."""
+    text = str(error).lower()
+    return bool(re.search(
+        r"\bout[ -]?of[ -]?memory\b|\boutofmemory(?:error)?\b|\boom\b|"
+        r"\bcuda\b[^\n]{0,80}\bmemory\b|\bmemory\b[^\n]{0,40}"
+        r"\b(?:allocation|allocat\w*|exhaust\w*)\b|"
+        r"\b(?:cannot|failed to) allocate\b[^\n]{0,40}\bmemory\b|"
+        r"\bbad_alloc\b|\balloc_failed\b|\bmemoryerror\b|"
+        r"\binsufficient memory\b|\bfailed to allocate\b|"
+        r"\ballocation failed\b", text))
+
+def generate_one(source, preset_key, mode_key, prompt, seed, steps, guidance,
+                 ultrawide_7680, progress, profile=None, model=None,
+                 cancel_event=None):
+    profile = profile or ACTIVE_PROFILE
+    preset = get_presets(profile)[preset_key]
+    mode = preset["modes"][mode_key]
+    source = flatten_on_white(source)[0]   # the worker already does; never alpha-drop
+    final_placement = fit_whole_photo(source.size, preset["final"], preset["anchor"])
+    gen_placement = generation_placement(
+        final_placement, preset["final"], mode["generation"], mode["kind"]
+    )
+    passes = expansion_plan(gen_placement, mode["generation"])
+    total = sum(len(p.segments) for p in passes)
+    progress(f"Planned {total} outpaint pass(es), {steps} steps each.",
+             {"passes_total": total, "pass_current": 0, "step": 0,
+              "steps": steps, "phase": "planned"})
+    current = source.resize((gen_placement.width, gen_placement.height), Image.LANCZOS)
+    rect = gen_placement
+    done = 0
+    for index, step in enumerate(passes):
+        grown = Image.new("RGB", (step.after.width, step.after.height), (127, 127, 127))
+        grown.paste(current, (rect.x - step.after.x, rect.y - step.after.y))
+        for segment in step.segments:
+            if cancel_event is not None and cancel_event.is_set():
+                raise GenerationCancelled("Cancelled.")
+            done += 1
+            c = segment.context
+            window = current.crop((c.x-rect.x, c.y-rect.y, c.right-rect.x, c.bottom-rect.y))
+            pads, union = pass_padding(segment)
+            label = (f"Outpaint pass {done} of {total} ({step.side} strip "
+                     f"{segment.strip.width if step.side in ('left','right') else segment.strip.height}px, "
+                     f"quality mode, this is slow on purpose). ")
+            state = {"pass_current": done, "passes_total": total,
+                     "step": 0, "steps": steps, "phase": "generating",
+                     "step_progress": False}
+            progress(label + "Starting...", dict(state))
+            token = uuid.uuid4().hex[:12]
+            name = upload_image(window, f"wallpaper_context_{token}.png")
+            workflow = build_workflow(name, pads, prompt, _seed_offset(seed, done * 1009),
+                                      steps, guidance, profile, model=model)
+            def _on_step(value, maximum, state=state, label=label):
+                state.update(step=value, steps=maximum, step_progress=True)
+                progress(label + f"Step {value} of {maximum}.", dict(state))
+            generated = run_comfy(
+                workflow,
+                lambda m, label=label, state=state: progress(label + m, dict(state)),
+                on_step=_on_step, cancel_event=cancel_event, on_feed=feed_callback(state))
+            progress(label + "Pass finished.",
+                     dict(state, step=state["steps"], pass_completed=done))
+            expected = (c.width + pads["left"] + pads["right"],
+                        c.height + pads["top"] + pads["bottom"])
+            if generated.size != expected:
+                generated = generated.resize(expected, Image.LANCZOS)
+            e = segment.strip
+            strip = generated.crop((e.x-union.x, e.y-union.y,
+                                    e.right-union.x, e.bottom-union.y))
+            grown.paste(strip, (e.x - step.after.x, e.y - step.after.y))
+        current, rect = grown, step.after
+    if not passes:
+        current = current.resize(mode["generation"], Image.LANCZOS)
+    image, info = finish_result(current, source, preset_key, mode_key,
+                                ultrawide_7680, profile, model=model)
+    info.update({"outpaint_method": "one side at a time, limited context, "
+                 "ImagePadForOutpaint feathering 24, original composited back",
+                 "outpaint_passes": total, "passes": total,
+                 "prompt_sent": prompt,
+                 "max_expansion_per_pass_px": MAX_EXPANSION_PER_PASS,
+                 "context_depth_px": CONTEXT_DEPTH})
+    return image, info
+
+def build_qwen_workflow(image_name, prompt, seed, steps=25, variant="current"):
+    """Core-node Qwen 2.1 outpaint graph.  The Autogrow reference slot is
+    the flat dotted API key ``images.image_1`` -- the nested/flat forms are
+    silently dropped by ComfyUI.  No Set Latent Noise Mask (the LoRA card
+    warns it draws a visible rectangle at the seam).  Original prompt and
+    Training prompt return the identical graph for the same prompt;
+    v1 changes the LoRA filename and nothing else."""
+    files = qwen_files_for(variant=variant)
+    return {
+        "1": {"class_type": "UNETLoader", "inputs": {
+            "unet_name": files["unet"], "weight_dtype": "default"}},
+        "2": {"class_type": "LoraLoaderModelOnly", "inputs": {
+            "model": ["1", 0], "lora_name": files["lora"],
+            "strength_model": 1.0}},
+        "3": {"class_type": "CLIPLoader", "inputs": {
+            "clip_name": files["clip"], "type": "qwen_image",
+            "device": "default"}},
+        "4": {"class_type": "VAELoader", "inputs": {"vae_name": files["vae"]}},
+        "5": {"class_type": "LoadImage", "inputs": {"image": image_name}},
+        "6": {"class_type": "TextEncodeQwenImage21", "inputs": {
+            "clip": ["3", 0], "prompt": prompt, "negative_prompt": "",
+            "vae": ["4", 0], "resolution": 0, "images.image_1": ["5", 0]}},
+        "7": {"class_type": "KSampler", "inputs": {
+            "model": ["2", 0], "seed": int(seed), "steps": int(steps),
+            "cfg": 1.0, "sampler_name": "euler", "scheduler": "simple",
+            "positive": ["6", 0], "negative": ["6", 1],
+            "latent_image": ["6", 2], "denoise": 1.0}},
+        "8": {"class_type": "VAEDecode", "inputs": {
+            "samples": ["7", 0], "vae": ["4", 0]}},
+        "9": {"class_type": "SplitImageWithAlpha", "inputs": {"image": ["8", 0]}},
+        "10": {"class_type": "SaveImage", "inputs": {
+            "images": ["9", 0], "filename_prefix": "wallpaper_qwen"}},
+    }
+
+
+def qwen_canvas(source, preset_key, mode_key, variant="current"):
+    """Whole photo, uncropped, on flat #808080 at the Qwen native size."""
+    preset = PRESETS_16GB[preset_key]
+    if _qwen_variant(variant=variant) == "v1":
+        mode_key = "safe"       # v1 trained at <= about 1 MP
+    size = QWEN_SIZES[preset_key][mode_key]
+    placement = fit_whole_photo(source.size, size, preset["anchor"])
+    canvas = Image.new("RGB", size, (128, 128, 128))
+    canvas.paste(source.resize((placement.width, placement.height), Image.LANCZOS),
+                 (placement.x, placement.y))
+    return canvas, placement
+
+
+def _qwen_side_extensions(known, target):
+    """New final-native pixels on each side of one stage."""
+    return {"left": known.x - target.x,
+            "right": target.right - known.right,
+            "top": known.y - target.y,
+            "bottom": target.bottom - known.bottom}
+
+
+def _qwen_stage_rects(placement, frame_size, count):
+    """Nested stage rectangles in final-native coordinates.
+
+    ``[photo, stage 1, ..., whole frame]``.  Each axis grows
+    geometrically, so every stage keeps the same fraction of its
+    frame instead of a first easy stage leaving an impossible last
+    one, and the extra on an axis is split in proportion to the
+    final margins: a bottom-anchored photo stays on the bottom, a
+    centred one stays centred, and an axis the photo already touches
+    never moves at all.  The last rectangle is the frame exactly,
+    never a rounded neighbour of it.
+    """
+    if count < 1:
+        raise ValueError("Qwen stage count must be at least 1")
+    frame_w, frame_h = (int(frame_size[0]), int(frame_size[1]))
+    left, right = placement.x, frame_w - placement.right
+    top, bottom = placement.y, frame_h - placement.bottom
+    rects = [placement]
+    for index in range(1, count):
+        fraction = index / count
+        dims = []
+        for known, full in ((placement.width, frame_w),
+                            (placement.height, frame_h)):
+            dims.append(full if known >= full else max(
+                known, min(full, round(known * (full / known) ** fraction))))
+        width, height = dims
+        x = (placement.x if left + right <= 0 else round(
+            placement.x - (width - placement.width) * left / (left + right)))
+        y = (placement.y if top + bottom <= 0 else round(
+            placement.y - (height - placement.height) * top / (top + bottom)))
+        # Integer rounding may never shrink a stage inside the photo
+        # or push it out of the frame.
+        x = max(0, min(x, placement.x, frame_w - width))
+        y = max(0, min(y, placement.y, frame_h - height))
+        if x + width < placement.right:
+            x = placement.right - width
+        if y + height < placement.bottom:
+            y = placement.bottom - height
+        rects.append(Placement(x, y, width, height))
+    rects.append(Placement(0, 0, frame_w, frame_h))
+    return rects
+
+
+def _qwen_stage_count(placement, frame_size):
+    """Fewest stages that obey both of ausboss's v2 rules.
+
+    A stage must keep at least the 45% training floor AND invent no
+    more than the known picture's own dimension on any one side.
+    The second rule is the stricter one for a single-sided extension
+    (a square photo bottom-anchored on iPhone keeps 45.9%, but the
+    top alone is 1.18x its height), so area alone cannot decide it.
+    Fewest, not most: every extra stage is another seam and another
+    chance for the subject to ratchet, so 22.6% ultrawide is two
+    stages of about 47.5%, not three comfortable-looking ones.
+    """
+    kept = (placement.width * placement.height
+            / (frame_size[0] * frame_size[1]))
+    if kept >= 1.0:
+        return 1
+    for count in range(1, 65):
+        if kept ** (1.0 / count) < QWEN_MIN_KEPT_FRACTION - 1e-12:
+            continue
+        rects = _qwen_stage_rects(placement, frame_size, count)
+        sides_fit = True
+        for known, target in zip(rects, rects[1:]):
+            extensions = _qwen_side_extensions(known, target)
+            if (max(extensions["left"], extensions["right"])
+                    > known.width * QWEN_MAX_SIDE_EXTENSION
+                    or max(extensions["top"], extensions["bottom"])
+                    > known.height * QWEN_MAX_SIDE_EXTENSION):
+                sides_fit = False
+                break
+        if sides_fit:
+            return count
+    raise ValueError("No Qwen stage plan fits this photo and frame")
+
+
+def _qwen_intermediate_size(rect, target_pixels):
+    """32px-grid canvas for an intermediate rectangle.
+
+    The rectangle's own aspect at the final stage's megapixels, so
+    an intermediate stage is generated at full Qwen quality rather
+    than as a small draft the final stage has to invent detail for
+    (which is also why staging costs about a pass a stage).  A small
+    search around the ideal size, aspect weighted well above exact
+    megapixels but never more than 6% of pixels away: a few percent
+    is invisible, a stretched known picture is not, and an
+    intermediate stage must not outgrow the final canvas's VRAM.
+    """
+    aspect = rect.width / rect.height
+    ideal_w = math.sqrt(target_pixels * aspect)
+    ideal_h = target_pixels / ideal_w
+    best = fallback = None
+    for width in range(max(32, (round(ideal_w / 32) - 8) * 32),
+                       (round(ideal_w / 32) + 8) * 32 + 1, 32):
+        for height in range(max(32, (round(ideal_h / 32) - 8) * 32),
+                            (round(ideal_h / 32) + 8) * 32 + 1, 32):
+            score = (abs(math.log((width / height) / aspect))
+                     + 0.2 * abs(math.log(width * height / target_pixels)),
+                     abs(width * height - target_pixels), width, height)
+            if fallback is None or score < fallback[0]:
+                fallback = (score, (width, height))
+            if (abs(width * height / target_pixels - 1.0) <= 0.06
+                    and (best is None or score < best[0])):
+                best = (score, (width, height))
+    return (best or fallback)[1]
+
+
+def _qwen_rect_placement(rect, outer, size):
+    """A final-native rectangle inside one stage's canvas.
+
+    Edge-for-edge through aligned_placement, so touching and anchored
+    edges stay exact and rounding can never expose a sliver of grey
+    or of a redraw beside the content that belongs there.
+    """
+    relative = Placement(rect.x - outer.x, rect.y - outer.y,
+                         rect.width, rect.height)
+    return aligned_placement(relative, (outer.width, outer.height), size)
+
+
+def qwen_outpaint_plan(source_size, preset_key, mode_key, stages=None,
+                       variant="current"):
+    """The whole staged plan, decided from geometry alone.
+
+    No setting and no UI control: the photo's kept fraction and its
+    per-side extensions are the decision.  ``stages`` is a
+    function-level override for tests only (the one-pass seam
+    fixtures pin it to 1); nothing a payload sends reaches it.  A
+    one-stage plan is the old pass exactly -- the QWEN_SIZES canvas,
+    the fitted placement, no intermediate size anywhere.  Training is
+    deliberately the Original-prompt plan object for object.  V1 is the one
+    exception: one pass on the Safe canvas for Standard and Safe
+    alike, because its training targets were no more than about 1 MP.
+    """
+    variant = _qwen_variant(variant=variant)
+    if mode_key not in QWEN_SIZES[preset_key]:
+        mode_key = "safe"
+    canvas_mode = "safe" if variant == "v1" else mode_key
+    frame_size = QWEN_SIZES[preset_key][canvas_mode]
+    placement = fit_whole_photo(source_size, frame_size,
+                                PRESETS_16GB[preset_key]["anchor"])
+    kept = (placement.width * placement.height
+            / (frame_size[0] * frame_size[1]))
+    count = (1 if variant == "v1" else
+             _qwen_stage_count(placement, frame_size) if stages is None
+             else int(stages))
+    if count < 1:
+        raise ValueError("Qwen stage count must be at least 1")
+    rects = _qwen_stage_rects(placement, frame_size, count)
+    planned = []
+    for index, (known, rect) in enumerate(zip(rects, rects[1:])):
+        canvas = (frame_size if index == count - 1 else
+                  _qwen_intermediate_size(rect, frame_size[0] * frame_size[1]))
+        known_placement = _qwen_rect_placement(known, rect, canvas)
+        planned.append({
+            "index": index,
+            "known_rect": known,
+            "rect": rect,
+            "canvas_size": canvas,
+            "known_placement": known_placement,
+            "original_placement": _qwen_rect_placement(placement, rect, canvas),
+            # What the model actually sees on this canvas, grey and
+            # all, beside the geometric fraction that planned it.
+            "kept_fraction": (known_placement.width * known_placement.height
+                              / (canvas[0] * canvas[1])),
+            "rect_kept_fraction": (known.width * known.height
+                                   / (rect.width * rect.height)),
+            "side_extensions": _qwen_side_extensions(known, rect),
+        })
+    return {"preset": preset_key, "mode": mode_key,
+            "canvas_mode": canvas_mode, "qwen_variant": variant,
+            "frame_size": frame_size, "placement": placement,
+            "kept_fraction": kept, "stage_count": count,
+            "rects": rects, "stages": planned}
+
+
+def _qwen_composite_stage(frame, known_image, known_placement, source,
+                          original_placement, repair_px):
+    """Known content and then the real photo, back over a redraw.
+
+    Qwen redraws the whole canvas every stage, so without this the
+    final stage could simply re-stretch the completion the stage
+    before it got right.  The previous stage therefore goes back
+    first, through the same v4 seam (its interior was redrawn too),
+    and the original high-resolution photo over that.  Doing the v4
+    twice is safe because everything in it is measured: the second
+    tone fit reads edge bands the first composite already restored,
+    texture is only added for a measured deficit, and in an
+    automatic plan the two feather bands sit on different edges far
+    enough apart not to meet.  A redraw that does not correspond is
+    refused by composite_photo_back itself and hard-pasted over, so
+    known content is protected either way.  Every later stage gets
+    this, not just the final one -- in a three-stage frame the
+    middle stage must not lose the first stage's work either.
+    ``known_placement`` is None when the known content IS the
+    original, which keeps a one-stage finish byte-for-byte the old
+    single composite.
+    """
+    seams = {"known": None, "original": None}
+    if known_placement is not None:
+        frame, seams["known"] = composite_photo_back(
+            frame,
+            known_image.resize((known_placement.width,
+                                known_placement.height), Image.LANCZOS),
+            known_placement, interior_redrawn=True, repair_px=repair_px)
+    frame, seams["original"] = composite_photo_back(
+        frame,
+        source.resize((original_placement.width,
+                       original_placement.height), Image.LANCZOS),
+        original_placement, interior_redrawn=True, repair_px=repair_px)
+    return frame, seams
+
+
+def generate_qwen_one(source, preset_key, mode_key, prompt, seed, steps,
+                      ultrawide_7680, progress, model=None, cancel_event=None,
+                      stages=None):
+    if mode_key not in QWEN_SIZES[preset_key]:
+        mode_key = "safe"
+    source = flatten_on_white(source)[0]   # the worker already does; never alpha-drop
+    variant = _qwen_variant(model)
+    model_key = QWEN_VARIANT_KEYS[variant]
+    route = WALLPAPER_MODEL_DEFS[model_key]
+    route_label = (model or {}).get("label") or route["label"]
+    files = qwen_files_for(variant=variant)
+    plan = qwen_outpaint_plan(source.size, preset_key, mode_key, stages=stages,
+                              variant=variant)
+    count = plan["stage_count"]
+    native_placement = plan["placement"]
+    frame_size = plan["frame_size"]
+
+    def _check_cancel():
+        if cancel_event is not None and cancel_event.is_set():
+            raise GenerationCancelled("Cancelled.")
+
+    # Said before the first pass, in the open: staging is automatic,
+    # so the only warning that an extreme frame costs several passes
+    # is this line and a progress bar that already knows the total.
+    covers = f"The photo covers {plan['kept_fraction'] * 100:.1f}% of this frame"
+    if variant == "v1":
+        planned = (f"{covers}. One v1 pass on the Safe "
+                   f"{frame_size[0]}x{frame_size[1]} canvas (about 1 MP, "
+                   "softer than v2), even on Standard.")
+    elif count == 1:
+        planned = f"{covers}, so Qwen can extend it in one stage."
+    else:
+        planned = (f"{covers}, too extreme for one Qwen pass, so it is being "
+                   f"extended in {count} stages inside the model's training "
+                   f"range. That takes longer, about {count}x a single pass.")
+    progress(
+        f"{route_label}: {planned}",
+        {"passes_total": count, "pass_current": 0,
+         "stage_current": 0, "stage_total": count, "step": 0,
+         "steps": steps, "phase": "planned", "step_progress": False,
+         "model_key": model_key, "qwen_variant": variant})
+    known_image = source
+    stage_info = []
+    frame = seam = placement = output_size = None
+    for stage in plan["stages"]:
+        index = stage["index"]
+        _check_cancel()
+        canvas_size = stage["canvas_size"]
+        canvas = Image.new("RGB", canvas_size, (128, 128, 128))
+        known_at = stage["known_placement"]
+        canvas.paste(known_image.resize((known_at.width, known_at.height),
+                                        Image.LANCZOS),
+                     (known_at.x, known_at.y))
+        # A fresh dict and label a stage, bound into the closures
+        # below: a late websocket step from one stage can never write
+        # into the next stage's progress.
+        state = {"passes_total": count, "pass_current": index + 1,
+                 "stage_current": index + 1, "stage_total": count,
+                 "step": 0, "steps": steps, "phase": "generating",
+                 "step_progress": False, "model_key": model_key,
+                 "qwen_variant": variant}
+        label = (f"{route_label}: Qwen 2.1 whole-scene pass, native "
+                 f"{canvas.width}x{canvas.height} "
+                 f"({canvas.width*canvas.height/1e6:.2f} MP), {steps} steps. "
+                 if count == 1 else
+                 f"{route_label}: Qwen 2.1 extension stage {index + 1} of {count}, "
+                 f"native {canvas.width}x{canvas.height} "
+                 f"({canvas.width*canvas.height/1e6:.2f} MP), {steps} steps. ")
+        progress(label + "Starting...", dict(state))
+        name = upload_image(canvas, f"wallpaper_qwen_{uuid.uuid4().hex[:12]}.png")
+        # Same prompt and sampler every stage -- the geometry was the
+        # problem, not the words.  Stage 1 keeps the base seed, so a
+        # one-stage rerun is the run it always was.
+        stage_seed = _seed_offset(seed, index * 1009)
+
+        def _on_step(value, maximum, state=state, label=label):
+            state.update(step=value, steps=maximum, step_progress=True)
+            progress(label + f"Step {value} of {maximum}.", dict(state))
+
+        generated = run_comfy(
+            build_qwen_workflow(name, prompt, stage_seed, steps, variant=variant),
+            lambda m, label=label, state=state: progress(label + m, dict(state)),
+            on_step=_on_step, cancel_event=cancel_event,
+            on_feed=feed_callback(state))
+        if generated.size != canvas_size:
+            generated = generated.resize(canvas_size, Image.LANCZOS)
+        if index < count - 1:
+            # Intermediate: composited at its own canvas size, real
+            # photo restored, then that whole picture is the next
+            # stage's known content.
+            frame, seams = _qwen_composite_stage(
+                generated, known_image,
+                known_at if index else None, source,
+                stage["original_placement"],
+                _boundary_repair_px(canvas_size, canvas_size))
+            known_image = frame
+        else:
+            preset = PRESETS_16GB[preset_key]
+            output_size = ((7680, 2160) if preset_key == "ultrawide"
+                           and ultrawide_7680 else preset["final"])
+            frame = generated.resize(output_size, Image.LANCZOS)
+            # The native canvas rectangle scaled edge-for-edge, NOT a
+            # fresh final-size fit: independent rounding left about
+            # two final pixels of Qwen's redrawn photo exposed on the
+            # 2026-12-14 ultrawide retest, a thin dark line no tone
+            # work could remove.  Staged or not, the real photo lands
+            # on exactly this rectangle.
+            placement = aligned_placement(native_placement, frame_size,
+                                          output_size)
+            # Qwen redrew the interior too, so its tone shift is
+            # measurable from the bands just inside the seam; v3
+            # local gain, texture match and subject-protected feather
+            # do the rest (composite_photo_back).
+            frame, seams = _qwen_composite_stage(
+                frame, known_image,
+                (aligned_placement(stage["known_rect"], frame_size,
+                                   output_size) if index else None),
+                source, placement,
+                _boundary_repair_px(frame_size, output_size))
+            seam = seams["original"]
+        # Compositing is real work a cancel can land in the middle
+        # of, and a pass is only completed once its picture is
+        # actually assembled -- never when the sampler merely stops.
+        _check_cancel()
+        progress(label + "Finished.",
+                 dict(state, step=state["steps"], pass_completed=index + 1))
+        stage_info.append({
+            "stage": index + 1,
+            "canvas_resolution": list(canvas_size),
+            "rect_in_final_native": asdict(stage["rect"]),
+            "known_rect_in_final_native": asdict(stage["known_rect"]),
+            "known_placement_in_canvas": asdict(stage["known_placement"]),
+            "original_placement_in_canvas": asdict(stage["original_placement"]),
+            "kept_fraction": round(stage["kept_fraction"], 6),
+            "rect_kept_fraction": round(stage["rect_kept_fraction"], 6),
+            "side_extensions_in_final_native": stage["side_extensions"],
+            "seed": stage_seed, "steps": steps,
+            "seam_treatment": seams,
+        })
+    info = {
+        "preset": preset_key, "mode": mode_key,
+        # The final stage's canvas, as before: history and the result
+        # card keep naming the native frame the file was sized from,
+        # and qwen_stages carries every stage behind it.
+        "native_generation_resolution": list(frame_size),
+        "final_file_resolution": list(output_size),
+        "source_placement": asdict(placement),
+        "seam_treatment": seam,
+        "native_source_placement": asdict(native_placement),
+        "native_7680_generation": False,
+        "hardware_profile": "16gb",
+        "model_file": files["unet"],
+        "model": route_label,
+        "model_label": route_label,
+        "model_key": model_key,
+        "model_files": dict(files),
+        "qwen_variant": variant,
+        "size_table": route["size_table"],
+        "canvas_mode": plan["canvas_mode"],
+        "prompt_route": route["prompt_route"],
+        "prompt_sent": prompt,
+        "passes": count,
+        "native_resolution_note": (
+            "V1 generated one pass at about 1 MP on the Safe canvas, "
+            "even on Standard, so the generated area is softer and "
+            "lower native resolution than v2; the final file is "
+            "sized up and the original photo composited back."
+            if variant == "v1" else
+            "The generated area was made at the native stage size "
+            "shown, then sized to the final file with the original "
+            "photo composited back."),
+        "licence": "Qwen Research License - non-commercial use only",
+        "outpaint_method": (
+            "flat #808080 pad, one whole-scene Qwen 2.1 + ausboss "
+            "Outpaint LoRA v1 pass at about 1 MP, training prompt "
+            "format, no latent noise mask, original composited back "
+            "with the v4 seam (local gain, texture match, protected "
+            "feather); explicit test route, not the default"
+            if variant == "v1" else
+            "flat #808080 pad, one whole-scene Qwen 2.1 + "
+            "ausboss Outpaint LoRA v2 pass, no latent noise "
+            "mask, original composited back with the v4 seam "
+            "(local gain, texture match, protected feather)"
+            + ("; training prompt, v2 geometry unchanged"
+               if variant == "training" else "")
+            if count == 1 else
+            f"flat #808080 pad, {count} nested whole-scene Qwen 2.1 + "
+            "ausboss Outpaint LoRA v2 stages, each planned to keep at "
+            "least 45% of its frame and extending no side by more than the "
+            "known picture, no latent noise mask, known content and "
+            "then the original composited back with the v4 seam "
+            "(local gain, texture match, protected feather) "
+            "after every stage"
+            + ("; training prompt, v2 geometry unchanged"
+               if variant == "training" else "")),
+        "outpaint_passes": count,
+        "qwen_kept_fraction": round(plan["kept_fraction"], 6),
+        "qwen_stages": stage_info,
+    }
+    return frame, info
+
+
+JOBS = {}
+JOBS_LOCK = threading.Lock()
+CANCEL_EVENTS = {}
+
+
+TERMINAL_JOB_STATUSES = ("done", "cancelled", "error")
+
+
+def _set_job(job_id, **values):
+    with JOBS_LOCK:
+        job = JOBS[job_id]
+        # Terminal is terminal (1.4): a late progress or cancel
+        # message can never resurrect a finished job, and the
+        # snapshot a terminal job keeps is frozen -- no
+        # indeterminate stripe, no ETA, elapsed at the moment it
+        # ended rather than at its last sampler step.
+        if job.get("status") in TERMINAL_JOB_STATUSES:
+            return
+        job.update(values)
+        if job.get("status") in TERMINAL_JOB_STATUSES and job.get("progress"):
+            progress = dict(job["progress"])
+            progress["indeterminate"] = False
+            if job["status"] != "done":
+                progress["eta_seconds"] = None
+            if progress.get("started_at"):
+                progress["elapsed_seconds"] = round(
+                    time.time() - progress["started_at"])
+            job["progress"] = progress
+
+
+def _prune_jobs(limit=1000):
+    """Bound finished job records on an overnight queue.
+
+    The window sends one job a photo and keeps the durable queue and
+    history itself; retaining every result dict and cancel event for
+    thousands of photos is only a leak.  Running jobs are never touched
+    and the newest thousand records stay pollable.
+    """
+    with JOBS_LOCK:
+        excess = len(JOBS) - limit
+        if excess <= 0:
+            return 0
+        removed = 0
+        for job_id, job in list(JOBS.items()):
+            if removed >= excess:
+                break
+            if job.get("status") != "running":
+                JOBS.pop(job_id, None)
+                CANCEL_EVENTS.pop(job_id, None)
+                removed += 1
+        return removed
+
+
+class ProgressTracker:
+    """Real overall progress: candidates x passes x sampler steps.
+
+    Steps come from ComfyUI's websocket when it cooperates; without it the
+    bar still moves honestly pass by pass.  ETA comes from the measured
+    interval between real sampler steps once two step intervals have been
+    seen (so one-pass Qwen gets an ETA during the pass), falling back to
+    average finished-pass time. Model loading before step 1 never enters
+    the rate. Nothing animates on a timer or invents a percentage.
+    """
+
+    def __init__(self, job_id, candidates=1):
+        self.job_id = job_id
+        self.candidates = max(1, int(candidates))
+        self.candidate = 1
+        self.started_at = time.time()
+        self.passes_total = None
+        self.pass_current = 0
+        self.stage_current = None
+        self.stage_total = None
+        self.model_key = None
+        self.qwen_variant = None
+        self.step = 0
+        self.steps = None
+        self.step_progress = False
+        self.phase = "starting"
+        self.completed_before = 0
+        self.completed_in_candidate = 0
+        self.pass_durations = []
+        self._pass_started = None
+        self._pass_key = None
+        self._completed_keys = set()
+        self.progress_feed = None; self.progress_error = None
+        self.indeterminate = False  # no sampler steps exist to count
+        self._step_samples = []; self._now = time.time
+
+    def set_candidate(self, candidate):
+        if candidate != self.candidate:
+            self.completed_before += self.completed_in_candidate
+            self.completed_in_candidate = 0
+            self.pass_current = 0
+            self.stage_current = 0 if self.stage_total else None
+            self.step = 0
+            self._pass_started = None
+            self._pass_key = None; self._step_samples = []
+        self.candidate = candidate
+
+    def restart_candidate(self):
+        """OOM fallback re-runs this candidate at a smaller size."""
+        self._completed_keys = {k for k in self._completed_keys
+                                if k[0] != self.candidate}
+        self.completed_in_candidate = 0
+        self.passes_total = None
+        self.pass_current = 0
+        self.stage_current = None
+        self.stage_total = None
+        self.step = 0
+        self._pass_started = None
+        self._pass_key = None; self._step_samples = []
+
+    def _seconds_per_step(self):
+        if len(self._step_samples) < 2: return None
+        (t0,s0),(t1,s1) = self._step_samples[0], self._step_samples[-1]
+        return (t1-t0)/(s1-s0) if s1-s0 >= 2 and t1 > t0 else None
+
+    def snapshot(self):
+        percent = eta = None
+        total_passes = None
+        if self.passes_total and not self.indeterminate:
+            total_passes = (self.completed_before + self.passes_total +
+                            self.passes_total * (self.candidates - self.candidate))
+            fraction = 0.0
+            if (self.pass_current > self.completed_in_candidate
+                    and self.steps and self.step_progress):
+                fraction = min(1.0, max(0.0, self.step / self.steps))
+            done_units = (self.completed_before + self.completed_in_candidate
+                          + fraction)
+            percent = round(100.0 * done_units / total_passes, 1) if total_passes else 100.0
+            rate = self._seconds_per_step()
+            if self.pass_durations and total_passes:
+                average = sum(self.pass_durations) / len(self.pass_durations)
+                eta = max(0, round(average * (total_passes - done_units)))
+            elif rate and self.steps and total_passes:
+                eta = max(0, round(rate * self.steps * (total_passes - done_units)))
+        return {
+            "percent": percent,
+            "candidate": self.candidate,
+            "candidates": self.candidates,
+            "pass_current": self.pass_current,
+            "passes_total": self.passes_total,
+            "stage_current": self.stage_current,
+            "stage_total": self.stage_total,
+            "model_key": self.model_key,
+            "qwen_variant": self.qwen_variant,
+            "passes_completed": self.completed_before + self.completed_in_candidate,
+            "passes_overall": total_passes,
+            "step": self.step if self.step_progress else None,
+            "steps": self.steps,
+            "step_progress": self.step_progress,
+            "phase": self.phase,
+            "started_at": self.started_at,
+            "elapsed_seconds": round(time.time() - self.started_at),
+            "eta_seconds": eta, "progress_feed": self.progress_feed,
+            "progress_error": self.progress_error,
+            # Upscale / background removal have no sampler steps: percent
+            # and ETA stay None, and the UI shows phase + elapsed instead
+            # of inventing a number.  Batch overall is still real, from
+            # finished photos.
+            "indeterminate": self.indeterminate,
+        }
+
+    def update(self, message, event=None):
+        event = event or {}
+        if "candidate" in event:
+            self.set_candidate(int(event["candidate"]))
+        if event.get("passes_total") is not None:
+            self.passes_total = int(event["passes_total"])
+        if event.get("stage_current") is not None:
+            self.stage_current = int(event["stage_current"])
+        if event.get("stage_total") is not None:
+            self.stage_total = int(event["stage_total"])
+        if event.get("model_key"):
+            self.model_key = str(event["model_key"])
+        if event.get("qwen_variant"):
+            self.qwen_variant = str(event["qwen_variant"])
+        if event.get("steps"):
+            self.steps = int(event["steps"])
+        if "step" in event:
+            self.step = int(event["step"])
+        if "step_progress" in event:
+            self.step_progress = bool(event["step_progress"])
+        if event.get("progress_feed"):
+            self.progress_feed = event["progress_feed"]
+            self.progress_error = event.get("progress_error")
+        if event.get("phase"):
+            self.phase = event["phase"]
+        if "indeterminate" in event:
+            self.indeterminate = bool(event["indeterminate"])
+        if event.get("pass_current") is not None:
+            self.pass_current = int(event["pass_current"])
+            key = (self.candidate, self.pass_current)
+            if (self.pass_current > self.completed_in_candidate
+                    and key != self._pass_key and key not in self._completed_keys):
+                self._pass_key = key; self._pass_started = time.time()
+                self._step_samples = []
+        if self.step_progress and "step" in event:
+            if not self._step_samples or int(event["step"]) > self._step_samples[-1][1]:
+                self._step_samples.append((self._now(), int(event["step"])))
+        completed = event.get("pass_completed")
+        if completed:
+            key = (self.candidate, int(completed))
+            if key not in self._completed_keys:
+                self._completed_keys.add(key)
+                if self._pass_started is not None:
+                    self.pass_durations.append(time.time() - self._pass_started)
+                self.completed_in_candidate = max(self.completed_in_candidate,
+                                                  int(completed))
+                self._pass_started = None
+                self._pass_key = None
+        _set_job(self.job_id, message=message, progress=self.snapshot())
+
+    def finish(self, message):
+        snap = self.snapshot()
+        snap.update(percent=100.0, eta_seconds=0, phase="done",
+                    indeterminate=False)
+        _set_job(self.job_id, message=message, progress=snap)
+
+
+def sanitize_source_stem(source_name=""):
+    """Safe, short stem from a client-supplied filename, or ''.
+
+    Only the basename is ever looked at, and everything outside
+    letters/digits collapses to one hyphen, so a source name can never
+    become a path.
+    """
+    name = Path(str(source_name or "").replace("\\", "/")).name
+    stem = name.rsplit(".", 1)[0] if "." in name else name
+    stem = re.sub(r"[^A-Za-z0-9]+", "-", stem).strip("-")[:48].strip("-")
+    return stem
+
+
+_OUTPUT_NAME_LOCK = threading.Lock()
+_RESERVED_OUTPUT_NAMES = set()
+
+
+def unique_output_name(name, output_dir=None, avoid_names=(), also_folders=()):
+    """Never overwrite an existing PNG or its sidecar: -2, -3, ...
+
+    Names are also reserved in this process, so two workers that finish
+    in the same second cannot both be handed the same unused name
+    before either has written its file.  PanGen 1.2 also avoids every
+    name History already knows (and the legacy folder), so a result
+    basename still identifies one result even after the output folder
+    changes -- cards, thumbnails, ZIP and Delete can never pick a
+    same-named file from the wrong folder.
+    """
+    folder = Path(output_dir) if output_dir is not None else OUTPUT_DIR
+    folders = [folder] + [Path(f) for f in also_folders]
+    avoid = {str(x) for x in avoid_names if x}
+
+    def family(candidate):
+        # A result and both companions it can ever have: the advanced
+        # transparent copy and Just the logo's opaque Klein
+        # intermediate.  None of the three may already be known,
+        # reserved or on disk, and all three are reserved together, so
+        # an intermediate can never collide with -- or be reused as --
+        # another result.
+        return (candidate, candidate[:-4] + "-transparent.png",
+                candidate[:-4] + "-intermediate.png")
+
+    with _OUTPUT_NAME_LOCK:
+        candidate, counter = name, 2
+        while (any(x in avoid for x in family(candidate))
+               or any((os.path.normcase(str(f)), x) in _RESERVED_OUTPUT_NAMES
+                      or (f / x).exists()
+                      for f in folders for x in family(candidate))
+               or any((f / (candidate + ".json")).exists()
+                      for f in folders)):
+            candidate = f"{name[:-4]}-{counter}.png"
+            counter += 1
+        for x in family(candidate):
+            _RESERVED_OUTPUT_NAMES.add((os.path.normcase(str(folder)), x))
+        return candidate
+
+def make_output_name(parts, seed, source_name="", stamp=None, output_dir=None,
+                     data_dir=None):
+    """profile-[source-]kind-...-timestamp[-seed].png, guaranteed unused.
+    Deterministic tools (upscale, background removal) pass seed=None and
+    get no invented seed in the name.  Workers pass data_dir so History
+    names in every folder are avoided too."""
+    stamp = stamp or datetime.now().strftime("%Y%m%d-%H%M%S")
+    stem = sanitize_source_stem(source_name)
+    bits = [ACTIVE_PROFILE] + ([stem] if stem else []) + list(parts)
+    avoid, also = (), ()
+    if data_dir is not None:
+        avoid = tuple(x for e in _read_json_list(_data_path("history.json", data_dir))
+                      for x in (e.get("file"), e.get("transparent_file"),
+                                e.get("intermediate_file")) if x)
+        also = (OUTPUT_DIR,)
+    return unique_output_name(
+        "-".join(bits) + f"-{stamp}"
+        + (f"-seed{seed}" if seed is not None else "") + ".png", output_dir,
+        avoid_names=avoid, also_folders=also)
+
+
+def _safe_output_name(name):
+    """One strict output PNG basename, or None.
+
+    Shared by the file routes and Delete, which must also validate a
+    name whose file is already gone: no folders, no dotfiles, nothing
+    outside letters/digits/._- and a lowercase .png, exactly the names
+    this app writes.
+    """
+    if (not isinstance(name, str) or name != Path(name).name
+            or name.startswith(".")
+            or not re.fullmatch(r"[A-Za-z0-9_.-]+\.png", name)):
+        return None
+    return name
+
+
+OUTPUT_FOLDER_SETTING = "output-folder.json"
+
+
+def _same_folder(a, b):
+    return os.path.normcase(str(Path(a))) == os.path.normcase(str(Path(b)))
+
+
+def _read_output_setting(data_dir=None):
+    """(custom Path or None, plain error or None).  A corrupt setting
+    is backed up and reported, never silently treated as default."""
+    path = _data_path(OUTPUT_FOLDER_SETTING, data_dir)
+    try:
+        raw = path.read_bytes()
+    except FileNotFoundError:
+        return None, None
+    except OSError as exc:
+        return None, f"The saved output folder setting could not be read ({exc})."
+    try:
+        data = json.loads(raw.decode("utf-8"))
+    except Exception:
+        _backup_corrupt_json(path, raw)
+        return None, ("The saved output folder setting is damaged. "
+                      "Choose an output folder again, or reset to the default.")
+    value = data.get("path") if isinstance(data, dict) else None
+    if value in (None, ""):
+        return None, None
+    if not isinstance(value, str) or "\x00" in value or not Path(value).is_absolute():
+        return None, ("The saved output folder setting is not a full folder "
+                      "path. Choose an output folder again, or reset to the default.")
+    return Path(value), None
+
+
+def validate_output_folder(raw, create=True):
+    """One usable output folder, or a plain ValueError naming it.
+
+    Absolute only; created when asked (choosing a folder), never
+    recreated behind the user's back when a saved custom folder has
+    gone missing (a disconnected drive must not become a fresh empty
+    folder).  Writability is proven with a real temporary file.
+    """
+    if isinstance(raw, Path):
+        raw = str(raw)
+    if not isinstance(raw, str) or not raw.strip() or "\x00" in raw:
+        raise ValueError("Choose an output folder first.")
+    folder = Path(raw.strip()).expanduser()
+    if not folder.is_absolute():
+        raise ValueError("The output folder must be a full path, like "
+                         "D:\\PanGen output.")
+    if folder.exists() and not folder.is_dir():
+        raise ValueError(f"{folder} is a file, not a folder. "
+                         "Choose a different output folder.")
+    if not folder.exists():
+        if not create:
+            raise ValueError(f"The output folder {folder} is missing or its "
+                             "drive is disconnected. Nothing was written "
+                             "anywhere else.")
+        try:
+            folder.mkdir(parents=True, exist_ok=True)
+        except OSError as exc:
+            raise ValueError(f"PanGen could not create the output folder "
+                             f"{folder} ({exc}). The drive may be "
+                             "disconnected, or Windows may not allow it.")
+    folder = folder.resolve()
+    if _same_folder(folder, APP_DATA_DIR) or APP_DATA_DIR.resolve() in folder.parents:
+        raise ValueError("PanGen's own app-data folder cannot be the output "
+                         "folder. Choose a different folder.")
+    try:
+        handle, probe = tempfile.mkstemp(dir=folder, prefix=".pangen-write-test-")
+        os.close(handle); Path(probe).unlink()
+    except OSError as exc:
+        raise ValueError(f"PanGen cannot write to the output folder {folder} "
+                         f"({exc}). Check the drive and its permissions, "
+                         "or choose a different folder.")
+    return folder
+
+
+def output_folder_state(data_dir=None, default_dir=None):
+    default = Path(default_dir) if default_dir is not None else OUTPUT_DIR
+    custom, error = _read_output_setting(data_dir)
+    if error:
+        return {"path": str(default), "default_path": str(default),
+                "is_default": False, "available": False, "error": error}
+    chosen = custom or default
+    is_default = custom is None or _same_folder(chosen, default)
+    try:
+        folder = validate_output_folder(chosen, create=is_default)
+        return {"path": str(folder), "default_path": str(default),
+                "is_default": is_default, "available": True, "error": None}
+    except ValueError as exc:
+        return {"path": str(chosen), "default_path": str(default),
+                "is_default": is_default, "available": False, "error": str(exc)}
+
+
+def require_output_folder(data_dir=None, default_dir=None):
+    state = output_folder_state(data_dir, default_dir)
+    if not state["available"]:
+        raise ValueError(state["error"] + " Choose another output folder, "
+                         "or reset to the default, then try again.")
+    return Path(state["path"])
+
+
+def set_output_folder(raw=None, reset=False, data_dir=None, default_dir=None):
+    """Persist the per-install choice in app-data.  Old outputs are
+    never moved, copied or deleted; only new generations change."""
+    default = Path(default_dir) if default_dir is not None else OUTPUT_DIR
+    with DATA_LOCK:
+        setting = _data_path(OUTPUT_FOLDER_SETTING, data_dir)
+        if reset:
+            validate_output_folder(default, create=True)
+            setting.unlink(missing_ok=True)
+        else:
+            folder = validate_output_folder(raw, create=True)
+            if _same_folder(folder, default):
+                setting.unlink(missing_ok=True)
+            else:
+                _write_json_atomic(setting, {"path": str(folder)})
+    return output_folder_state(data_dir, default_dir)
+
+
+def _entry_output_dir(entry, default_dir=None):
+    raw = (entry or {}).get("output_dir")
+    if isinstance(raw, str) and Path(raw).is_absolute():
+        return Path(raw)
+    return Path(default_dir) if default_dir is not None else OUTPUT_DIR
+
+
+def _safe_file_in(folder, name):
+    folder = Path(folder).resolve()
+    if (folder / name).is_symlink():
+        return None
+    path = (folder / name).resolve()
+    return path if path.parent == folder and path.is_file() else None
+
+
+def _resolve_output_file(name, output_dir=None, data_dir=None, default_dir=None):
+    """History is the location authority: a recorded result is only
+    ever looked for in its recorded folder (legacy output/ for rows
+    from before 1.2), never a same-named file elsewhere.  Unrecorded
+    names fall back to the current folder, then the legacy one."""
+    name = _safe_output_name(name)
+    if not name:
+        return None
+    if output_dir is not None:
+        return _safe_file_in(output_dir, name)
+    default = Path(default_dir) if default_dir is not None else OUTPUT_DIR
+    for entry in _read_json_list(_data_path("history.json", data_dir)):
+        if name in (entry.get("file"), entry.get("transparent_file"),
+                    entry.get("intermediate_file")):
+            return _safe_file_in(_entry_output_dir(entry, default), name)
+    custom, _error = _read_output_setting(data_dir)
+    for folder in ([custom] if custom else []) + [default]:
+        found = _safe_file_in(folder, name)
+        if found:
+            return found
+    return None
+
+
+def safe_output_files(names, output_dir=None, data_dir=None, default_dir=None):
+    """Existing output PNGs named by the client, and nothing else.
+
+    Basenames only, a strict character set, no dotfiles, and the resolved
+    path must sit directly in its recorded folder -- a zip request can
+    never reach the originals or anything outside an output folder.
+    """
+    found, seen = [], set()
+    for raw in names or []:
+        name = str(raw)
+        if name in seen:
+            continue
+        seen.add(name)
+        path = _resolve_output_file(name, output_dir, data_dir, default_dir)
+        if path:
+            found.append(path)
+    return found
+
+
+def write_batch_zip(names, destination, output_dir=None, data_dir=None,
+                    default_dir=None):
+    """Zip the listed batch PNGs plus their JSON sidecars, wherever
+    History recorded each one.  A Just the logo result brings its
+    recorded opaque Klein intermediate too -- recorded names only, a
+    strict basename sitting directly in the final's own folder, never
+    a same-named file elsewhere.  Written to a temp file on disk, so
+    50 large PNGs never sit in server memory."""
+    intermediates = {}
+    for entry in _read_json_list(_data_path("history.json", data_dir)):
+        other = _safe_output_name(entry.get("intermediate_file"))
+        if entry.get("file") and other:
+            intermediates.setdefault(entry["file"], other)
+    included = []
+    with zipfile.ZipFile(destination, "w", zipfile.ZIP_STORED) as archive:
+        for path in safe_output_files(names, output_dir, data_dir, default_dir):
+            if path.name in included:
+                continue
+            archive.write(path, path.name); included.append(path.name)
+            other = intermediates.get(path.name)
+            if other and other != path.name and other not in included:
+                found = _safe_file_in(path.parent, other)
+                if found:
+                    archive.write(found, found.name)
+                    included.append(found.name)
+            sidecar = path.with_name(path.name + ".json")
+            if sidecar.is_file() and not sidecar.is_symlink():
+                archive.write(sidecar, sidecar.name)
+                included.append(sidecar.name)
+    return included
+
+
+def output_folder():
+    """The current output folder.  Opening it is the native window's
+    job, never this backend's: this process is invisible and in the
+    background, so Windows gave the Explorer window it asked for no
+    foreground rights and it opened behind everything else.  The
+    window that was just clicked can bring Explorer to the front."""
+    return require_output_folder()
+
+
+# ---------------------------------------------------------------------------
+# Persistent history and saved prompts (app-data/, never output/)
+#
+# Plain JSON lists, written atomically (temp file + os.replace).  A
+# missing file reads as empty; a corrupt one is backed up by content
+# hash before anything can overwrite it, then reads as empty.  Removing
+# history removes the record only; the one place an output PNG is ever
+# deleted is the explicit /delete-result the Delete button calls.
+# History entries are generic -- "route" is just a string -- so a future
+# upscale / background-removal / mask-edit worker records results by
+# calling record_history() with its own kind, no schema change needed.
+# ---------------------------------------------------------------------------
+
+HISTORY_LIMIT = 5000
+PRESET_LIMIT = 200
+DATA_LOCK = threading.RLock()
+SETTINGS_KEYS = ("action", "output", "resolution", "model", "attempts",
+                 "seed", "steps", "guidance", "transparent",
+                 "ultrawide_7680", "auto_fallback", "alsomake",
+                 "mask_feather", "upscale_scale", "upscale_width",
+                 "upscale_model", "background_method", "trim_logo")
+
+
+def _clean_settings(settings):
+    """Whitelisted UI settings only -- never image data or paths."""
+    clean = {}
+    if not isinstance(settings, dict):
+        return clean
+    for key in SETTINGS_KEYS:
+        if key not in settings:
+            continue
+        value = settings[key]
+        if key == "alsomake":
+            clean[key] = ([x for x in value if x in FIXED_OUTPUTS]
+                          if isinstance(value, list) else [])
+        elif key == "trim_logo":
+            if isinstance(value, bool):
+                clean[key] = value
+        elif isinstance(value, (bool, int, float)) or value is None:
+            clean[key] = value
+        elif isinstance(value, str):
+            clean[key] = value[:200]
+    return clean
+
+
+def _data_path(name, data_dir=None):
+    return (Path(data_dir) if data_dir is not None else APP_DATA_DIR) / name
+
+
+def _backup_corrupt_json(path, raw):
+    """Preserve one corrupt JSON file exactly once per content."""
+    path = Path(path)
+    digest = hashlib.sha256(raw).hexdigest()[:12]
+    backup = path.with_name(f"{path.name}.corrupt-{digest}.bak")
+    try:
+        if not backup.exists():
+            handle, temp = tempfile.mkstemp(
+                dir=path.parent, prefix=backup.name + ".", suffix=".tmp")
+            try:
+                with os.fdopen(handle, "wb") as stream:
+                    stream.write(raw)
+                    stream.flush(); os.fsync(stream.fileno())
+                os.replace(temp, backup)
+            except BaseException:
+                Path(temp).unlink(missing_ok=True)
+                raise
+    except OSError:
+        pass            # reading history must not lock the app out
+    return backup
+
+
+def _read_json_list(path):
+    path = Path(path)
+    try:
+        raw = path.read_bytes()
+    except FileNotFoundError:
+        return []
+    except OSError:
+        return []
+    try:
+        data = json.loads(raw.decode("utf-8"))
+    except Exception:
+        _backup_corrupt_json(path, raw)
+        return []
+    if not isinstance(data, list) or any(not isinstance(x, dict) for x in data):
+        _backup_corrupt_json(path, raw)
+    return [x for x in data if isinstance(x, dict)] if isinstance(data, list) else []
+
+def _write_json_atomic(path, data):
+    path = Path(path)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    handle, temp = tempfile.mkstemp(dir=path.parent, prefix=path.name + ".",
+                                    suffix=".tmp")
+    try:
+        with os.fdopen(handle, "w", encoding="utf-8") as stream:
+            json.dump(data, stream, indent=2)
+            stream.write("\n")
+            stream.flush(); os.fsync(stream.fileno())
+        os.replace(temp, path)
+    except Exception:
+        Path(temp).unlink(missing_ok=True)
+        raise
+
+
+def _write_sidecar(path, info):
+    """Atomic result sidecar, with the release that made it."""
+    info["app_version"] = VERSION
+    info["version"] = VERSION
+    info["output_dir"] = str(Path(path).parent)
+    info.setdefault("prompt_sent", info.get("prompt"))
+    info.setdefault("model_label", info.get("model"))
+    if "passes" not in info and info.get("outpaint_passes") is not None:
+        info["passes"] = info["outpaint_passes"]
+    _write_json_atomic(path, info)
+    return info
+
+
+def load_history(data_dir=None, output_dir=None):
+    entries = _read_json_list(_data_path("history.json", data_dir))
+    default = Path(output_dir) if output_dir is not None else OUTPUT_DIR
+    scans = {}
+    for entry in entries:
+        folder = _entry_output_dir(entry, default)
+        # Derived for the window only; old rows on disk are not rewritten.
+        entry["output_dir"] = str(folder)
+        key = os.path.normcase(str(folder))
+        if key not in scans:
+            try:
+                # One scan per distinct folder, not 5,000 resolves/stats.
+                scans[key] = {item.name for item in folder.iterdir()
+                              if item.is_file() and not item.is_symlink()}
+            except OSError:
+                scans[key] = set()
+        name = entry.get("file")
+        entry["exists"] = bool(_safe_output_name(name) and name in scans[key])
+    return entries
+
+def record_history(info, payload=None, data_dir=None):
+    """Record one finished result, newest first, capped at HISTORY_LIMIT.
+
+    Called by the workers themselves when a file lands, so a closed
+    window or a crashed batch still leaves an accurate history.  The
+    user's own prompt is kept for rerun/tweak; the exact prompt sent to
+    the model is kept beside it.  The original input photo is NOT copied
+    anywhere -- only its name -- so tweak fills prompt/settings and the
+    photo has to be added again.
+    """
+    payload = payload or {}
+    settings = _clean_settings(payload.get("settings") or payload)
+    if info.get("output") in OUTPUT_LABELS:
+        # A tool's "upscale"/"background" token is a route, not a size
+        # the composer can send back; the payload's own output stands.
+        settings["output"] = info["output"]
+    if info.get("model_key"):
+        settings["model"] = info["model_key"]
+    if info.get("output") == "logo":
+        # Just the logo, not the legacy text-to-image logo (whose
+        # output is a shape): Rerun restores the explicit action and
+        # the trim choice that actually ran, whatever the composer
+        # happened to send beside them.
+        settings["action"] = "logo"
+        if isinstance(info.get("trim_logo"), bool):
+            settings["trim_logo"] = info["trim_logo"]
+    settings["seed"] = info.get("seed")
+    if payload.get("prompt") is not None:
+        prompt = payload["prompt"]
+    elif payload.get("text"):
+        prompt = payload["text"]
+    else:
+        prompt = info.get("prompt", "")
+    entry = {
+        "id": uuid.uuid4().hex,
+        "file": info.get("file"),
+        "prompt": str(prompt or ""),  # full: rerun must not silently lose the tail
+        "prompt_sent": info.get("prompt_sent", info.get("prompt")),
+        "prompt_route": info.get("prompt_route"),
+        "route": info.get("kind"),
+        "output": info.get("output"),
+        "model": info.get("model"),
+        "model_label": info.get("model_label", info.get("model")),
+        "model_key": info.get("model_key"),
+        "model_files": info.get("model_files"),
+        "qwen_variant": info.get("qwen_variant"),
+        "passes": info.get("passes", info.get("outpaint_passes")),
+        "outpaint_passes": info.get("outpaint_passes", info.get("passes")),
+        "app_version": info.get("app_version", VERSION),
+        "version": info.get("version", VERSION),
+        "seed": info.get("seed"),
+        "mode": info.get("mode"),
+        "timestamp": datetime.now().astimezone().isoformat(timespec="seconds"),
+        "source_name": info.get("source_name") or payload.get("source_name"),
+        "settings": settings,
+        "native_generation_resolution": info.get("native_generation_resolution"),
+        "final_file_resolution": info.get("final_file_resolution"),
+        "transparent_file": info.get("transparent_file"),
+        "intermediate_file": info.get("intermediate_file"),
+        "output_dir": (str(info["output_dir"])
+                       if isinstance(info.get("output_dir"), (str, Path))
+                       and Path(str(info["output_dir"])).is_absolute() else None),
+    }
+    if info.get("output") == "logo":
+        # The two stages, exactly as the sidecar has them, so a History
+        # card never has to guess which cutout really ran.
+        for key in ("trim_logo", "trimmed", "trim_padding_px",
+                    "pre_trim_size", "original_size", "stage1_model",
+                    "stage1_model_file", "stage1_prompt_sent",
+                    "stage1_key_colour", "stage1_key_colour_hex",
+                    "stage1_key_colour_rgb",
+                    "stage1_key_colour_saturated_fractions",
+                    "stage1_native_resolution", "stage1_megapixels",
+                    "stage1_oom_fallback", "stage2_method",
+                    "stage2_model", "stage2_model_file", "stage2_detail",
+                    "stage2_native_resolution", "stage2_key_screen",
+                    "stage2_birefnet_installed",
+                    "stage2_birefnet_error", "caveat"):
+            if key in info:
+                entry[key] = info[key]
+    with DATA_LOCK:
+        path = _data_path("history.json", data_dir)
+        entries = [e for e in _read_json_list(path)
+                   if not (e.get("file") == entry["file"]
+                           and _same_folder(_entry_output_dir(e),
+                                            _entry_output_dir(entry)))]
+        entries.insert(0, entry)
+        _write_json_atomic(path, entries[:HISTORY_LIMIT])
+    return entry
+
+
+def _record_history_quietly(info, payload=None):
+    """History must never fail a finished generation."""
+    try:
+        record_history(info, payload)
+    except Exception:
+        pass
+
+
+def delete_history(entry_id=None, data_dir=None):
+    """Drop one record (or all), records only.  Deleting the actual
+    output file is delete_result(), behind the explicit Delete button."""
+    with DATA_LOCK:
+        path = _data_path("history.json", data_dir)
+        entries = _read_json_list(path)
+        kept = [] if entry_id is None else [e for e in entries
+                                            if e.get("id") != entry_id]
+        _write_json_atomic(path, kept)
+        return len(entries) - len(kept)
+
+
+def _delete_one_file(path):
+    """Unlink one file if it is there; a locked file is a plain error.
+
+    A symlink here is unlinked as a link, never followed to its target
+    (the output PNG itself is refused outright if it is a link, before
+    this is called).
+    """
+    path = Path(path)
+    if not path.is_symlink() and not path.exists():
+        return False
+    try:
+        path.unlink()
+    except OSError as exc:
+        raise OSError(
+            f"Windows would not delete {path.name} — it may be open in "
+            "another program. Close it and try Delete again; nothing "
+            "was removed from history.") from exc
+    return True
+
+
+# 900px, not the old 360: a result card's picture area is 258 logical px
+# tall and as wide as the right pane (about 1100 physical px on a 2560
+# screen, so an ultrawide is width-bound), and History shows 240 logical
+# px -- 360 was visibly soft in both, while 900 still decodes instantly
+# and a 5,000-row cache stays manageable.  The .v2 name is the invalidation: a
+# pre-fix thumbs/<stem>.jpg (360px, alpha dropped, glitch bars and all)
+# is never read again, and is cleaned up when the new one is made.
+THUMBNAIL_MAX = 900
+THUMBNAIL_SIZES = (160, 900)
+
+
+def _thumbnail_caches(thumbs, stem, size=THUMBNAIL_MAX):
+    """(current .jpg, current .png, every cache name this output has had)."""
+    suffix = ".v2" if size == THUMBNAIL_MAX else f".v2.{size}"
+    jpg, png = thumbs / (stem + suffix + ".jpg"), thumbs / (stem + suffix + ".png")
+    every = []
+    for known in THUMBNAIL_SIZES:
+        known_suffix = ".v2" if known == THUMBNAIL_MAX else f".v2.{known}"
+        every += [thumbs / (stem + known_suffix + ".jpg"),
+                  thumbs / (stem + known_suffix + ".png")]
+    every += [thumbs / (stem + ".jpg"), thumbs / (stem + ".png")]
+    return jpg, png, tuple(every)
+
+def delete_result(name, entry_id=None, output_dir=None, data_dir=None):
+    """Delete one output PNG and its history, the Delete button's route.
+
+    The name must be one strict output PNG basename sitting directly in
+    the output folder -- never a source photo, a model, a dotfile, a
+    path, or a symlink out of output/.  Its .png.json sidecar and cached
+    thumbnail go with it, and so do a transparent companion and a
+    Just the logo Klein intermediate recorded on the same history
+    entry (leaving either would strand a file no history row points
+    at), unless another entry owns that file as its own result.  A
+    file already gone still loses its history row.
+
+    Files first, history last, all under DATA_LOCK: if Windows refuses a
+    locked file the history row stays, so the button can simply be
+    pressed again and no half-deleted result is ever claimed as done.
+    ValueError is a refused name or mismatched history id; OSError is a
+    file that would not delete.
+    """
+    name = _safe_output_name(name)
+    if not name:
+        raise ValueError("That is not an output PNG this app can delete.")
+    if entry_id is not None and not isinstance(entry_id, str):
+        raise ValueError("That history entry is not one this app knows.")
+    entry_id = (entry_id or "").strip() or None
+    thumbs = _data_path("thumbs", data_dir)
+    with DATA_LOCK:
+        history_path = _data_path("history.json", data_dir)
+        entries = _read_json_list(history_path)
+        if entry_id:
+            named = next((e for e in entries if e.get("id") == entry_id),
+                         None)
+            if named is not None and named.get("file") != name:
+                raise ValueError("That history entry is for a different "
+                                 "file, so nothing was deleted.")
+        matched = [e for e in entries if e.get("file") == name
+                   or (entry_id and e.get("id") == entry_id)]
+        # The recorded folder alone decides where Delete may act; a
+        # client never supplies a path.  Unrecorded names resolve to
+        # the current/legacy folder that actually holds them.
+        if output_dir is not None:
+            folder = Path(output_dir).resolve()
+        elif matched:
+            folder = _entry_output_dir(matched[0]).resolve()
+        else:
+            found = _resolve_output_file(name, data_dir=data_dir)
+            folder = (found.parent if found else
+                      Path(output_folder_state(data_dir)["path"]).resolve())
+
+        def output_path(candidate):
+            path = folder / candidate
+            if path.is_symlink() or path.resolve().parent != folder:
+                return None
+            return path
+
+        path = output_path(name)
+        if path is None:
+            raise ValueError("That is not an output PNG this app can delete.")
+        owned_elsewhere = {e.get("file") for e in entries
+                           if e not in matched}
+        def recorded(field):
+            # Recorded only, a strict basename directly in the
+            # recorded folder, never another entry's own result: the
+            # transparent companion and the Klein intermediate get
+            # exactly the same safety.
+            found = []
+            for entry in matched:
+                other = _safe_output_name(entry.get(field))
+                if (other and other != name
+                        and other not in owned_elsewhere
+                        and other not in found
+                        and output_path(other) is not None):
+                    found.append(other)
+            return found
+
+        companions = recorded("transparent_file")
+        intermediates = [x for x in recorded("intermediate_file")
+                         if x not in companions]
+        deleted_file = _delete_one_file(path)
+        deleted_sidecar = _delete_one_file(folder / (name + ".json"))
+        # Both formats and the pre-.v2 names: a transparent result's
+        # preview is a PNG, and an old install may still hold its JPEG.
+        deleted_thumbnail = any(
+            [_delete_one_file(p)
+             for p in _thumbnail_caches(thumbs, name[:-4])[2]])
+        def delete_recorded(names):
+            deleted = []
+            for other in names:
+                if _delete_one_file(folder / other):
+                    deleted.append(other)
+                _delete_one_file(folder / (other + ".json"))
+                for cache in _thumbnail_caches(thumbs, other[:-4])[2]:
+                    _delete_one_file(cache)
+            return deleted
+
+        deleted_companions = delete_recorded(companions)
+        deleted_intermediates = delete_recorded(intermediates)
+        kept = [e for e in entries if e not in matched]
+        if len(kept) != len(entries):
+            _write_json_atomic(history_path, kept)
+        result = {"ok": True, "file": name, "deleted_file": deleted_file,
+                  "removed_history": len(entries) - len(kept),
+                  "deleted_sidecar": deleted_sidecar,
+                  "deleted_thumbnail": deleted_thumbnail,
+                  "transparent_file": companions[0] if companions else None,
+                  "transparent_files": companions,
+                  "deleted_transparent_file": bool(deleted_companions)}
+        if intermediates:
+            result.update(
+                intermediate_file=intermediates[0],
+                intermediate_files=intermediates,
+                deleted_intermediate_file=bool(deleted_intermediates))
+        return result
+
+
+def load_presets(data_dir=None):
+    return _read_json_list(_data_path("presets.json", data_dir))
+
+
+def save_preset(name, prompt="", settings=None, data_dir=None):
+    name = str(name or "").strip()[:80]
+    if not name:
+        raise ValueError("Give the saved prompt a name first.")
+    with DATA_LOCK:
+        path = _data_path("presets.json", data_dir)
+        presets = load_presets(data_dir)
+        existing = next((p for p in presets
+                         if str(p.get("name", "")).lower() == name.lower()), None)
+        preset = {
+            "id": (existing or {}).get("id") or uuid.uuid4().hex,
+            "name": name,
+            "prompt": str(prompt or ""),  # full: rerun must not silently lose the tail
+            "settings": _clean_settings(settings),
+            "timestamp": datetime.now().astimezone().isoformat(timespec="seconds"),
+        }
+        presets = [p for p in presets if p.get("id") != preset["id"]]
+        presets.insert(0, preset)
+        _write_json_atomic(path, presets[:PRESET_LIMIT])
+    return preset
+
+
+def delete_preset(preset_id, data_dir=None):
+    with DATA_LOCK:
+        path = _data_path("presets.json", data_dir)
+        presets = load_presets(data_dir)
+        kept = [p for p in presets if p.get("id") != preset_id]
+        _write_json_atomic(path, kept)
+        return len(presets) - len(kept)
+
+
+def output_thumbnail(name, output_dir=None, data_dir=None, size=THUMBNAIL_MAX):
+    """Cached 900px preview for result cards and History, or None.
+
+    A transparent output previews transparent, as a PNG shrunk in
+    premultiplied space; an opaque one stays a small JPEG.  5,000 history
+    rows must never mean 5,000 full-size PNG decodes, so one fresh cache
+    file is trusted on mtime alone and the source is only opened to
+    (re)make it -- which is also what decides the format, so a file
+    replaced by hand (transparent for opaque or back) gets the right
+    preview and the stale format is removed.  Both formats fresh at
+    once can only be a hand-copied cache, so that is remade too rather
+    than guessed at.  Pre-.v2 caches are never read (see THUMBNAIL_MAX).
+    """
+    if size not in THUMBNAIL_SIZES:
+        raise ValueError("Thumbnail size must be 160 or 900.")
+    files = safe_output_files([name], output_dir, data_dir=data_dir)
+    if not files:
+        return None
+    source = files[0]
+    jpg, png, every = _thumbnail_caches(_data_path("thumbs", data_dir),
+                                        source.name[:-4], size)
+    with DATA_LOCK:
+        fresh = [p for p in (jpg, png) if p.is_file()
+                 and p.stat().st_mtime_ns >= source.stat().st_mtime_ns]
+        if len(fresh) == 1:
+            return fresh[0]
+        jpg.parent.mkdir(parents=True, exist_ok=True)
+        with Image.open(source) as image:
+            oriented = ImageOps.exif_transpose(image)
+            rgba = _transparent_rgba(oriented)
+            if rgba is not None:
+                cache = png
+                thumb = _zero_transparent_rgb(_premultiplied_thumbnail(
+                    rgba, (size, size)))
+                saving = {"format": "PNG"}
+            else:
+                cache = jpg
+                thumb = oriented.convert("RGB")
+                thumb.thumbnail((size, size), Image.LANCZOS)
+                saving = {"format": "JPEG", "quality": 82}
+            handle, temp = tempfile.mkstemp(dir=cache.parent,
+                                            suffix=cache.suffix)
+            os.close(handle)
+            try:
+                thumb.save(temp, **saving)
+                os.replace(temp, cache)
+            except Exception:
+                Path(temp).unlink(missing_ok=True)
+                raise
+        # Only this size's other format and the pre-.v2 names: a fresh
+        # 160px queue thumb must not delete the 900px card preview.
+        for stale in (jpg, png, every[-2], every[-1]):
+            if stale != cache:
+                stale.unlink(missing_ok=True)
+    return cache
+
+
+WEBP_DISPLAY_MAX_BYTES = 256 * 1024 * 1024
+WEBP_DISPLAY_MAX_PIXELS = 100_000_000
+
+
+def decode_webp_for_display(payload):
+    """PNG bytes so the native window can show a WebP source.
+
+    GDI+ has no WebP codec, but Pillow here already decodes the same file
+    for generation.  This is display only and caches nothing: generation
+    still receives the original WebP at full resolution, and decoding to
+    PNG preserves its pixels without adding resolution or detail.
+    Without max_width/max_height the PNG is the exact oriented size (the
+    mask editor and before/after depend on that alignment); with them it
+    is a thumbnail, while width/height still report the original size.
+    An animated WebP shows its first frame, which is also the frame the
+    generation pipelines read.  Alpha is kept.
+    """
+    encoded = payload.get("image_base64")
+    if not encoded or not isinstance(encoded, str):
+        raise ValueError("No WebP image was sent to decode.")
+    try:
+        raw = base64.b64decode(encoded, validate=True)
+    except Exception:
+        raise ValueError("That WebP could not be decoded (invalid data).")
+    if len(raw) > WEBP_DISPLAY_MAX_BYTES:
+        raise ValueError("That WebP is too large to preview "
+                         f"({len(raw) // (1024 * 1024)} MB); the preview "
+                         "limit is 256 MB.")
+    bounds = []
+    for key in ("max_width", "max_height"):
+        value = payload.get(key)
+        if value is not None and (isinstance(value, bool)
+                                  or not isinstance(value, int)
+                                  or not 1 <= value <= 4096):
+            raise ValueError(f"{key} must be a whole number from 1 to 4096.")
+        bounds.append(value)
+    if (bounds[0] is None) != (bounds[1] is None):
+        raise ValueError("max_width and max_height go together.")
+    try:
+        with Image.open(io.BytesIO(raw)) as image:
+            if image.format != "WEBP":
+                raise ValueError("That file is not a WebP image.")
+            if image.width * image.height > WEBP_DISPLAY_MAX_PIXELS:
+                raise ValueError(
+                    f"That WebP is {image.width}x{image.height}, too large "
+                    "to preview safely (limit 100 megapixels).")
+            frames = int(getattr(image, "n_frames", 1) or 1)
+            image.seek(0)
+            image.load()
+            # Same orientation step as _payload_image, so the picture,
+            # its reported size, a painted mask, and the job all agree.
+            oriented = ImageOps.exif_transpose(image)
+            has_alpha = ("A" in oriented.getbands()
+                         or "transparency" in oriented.info)
+            display = oriented.convert("RGBA" if has_alpha else "RGB")
+            icc = oriented.info.get("icc_profile")
+    except ValueError:
+        raise
+    except Image.DecompressionBombError:
+        raise ValueError("That WebP is too large to preview safely "
+                         "(limit 100 megapixels).")
+    except Exception:
+        raise ValueError("That WebP could not be decoded — it may be "
+                         "corrupt or incomplete.")
+    width, height = display.size
+    if bounds[0] is not None:
+        # Premultiplied, so hidden RGB under transparent pixels cannot
+        # bleed into the edges; an exact-size decode above is untouched.
+        if display.mode == "RGBA":
+            display = _premultiplied_thumbnail(display, tuple(bounds))
+        else:
+            display.thumbnail(tuple(bounds), Image.LANCZOS)
+    buffer = io.BytesIO()
+    # Level 1: this PNG crosses loopback once and is never saved, so
+    # speed matters more than squeezing it.
+    display.save(buffer, format="PNG", compress_level=1,
+                 **({"icc_profile": icc} if icc else {}))
+    return {"ok": True, "png_base64": base64.b64encode(buffer.getvalue()).decode(),
+            "width": width, "height": height,
+            "display_width": display.width, "display_height": display.height,
+            "frames": frames, "animated": frames > 1}
+
+
+# PanGen's own dark background (Theme.Bg in the native window): a desktop
+# has no transparency, so a cut-out set as wallpaper sits on this rather
+# than on white, and never on whatever RGB hid under its alpha.
+WALLPAPER_BACKGROUND = (19, 21, 29)
+
+
+def set_windows_wallpaper(path, platform=None, data_dir=None):
+    """Set an output as the Windows desktop wallpaper.  Returns
+    (ok, message); guarded so non-Windows is a clear no, not a crash.
+
+    SystemParametersInfoW is unreliable with PNG, so a high-quality JPEG
+    copy goes in app-data/ (Windows transcodes wallpapers itself anyway)
+    and the original PNG is untouched.  Transparency is composited onto
+    WALLPAPER_BACKGROUND and EXIF orientation applied, like every other
+    route.  The current Windows fit setting (fill/fit/span) and
+    per-monitor setup are left exactly as they are.
+    """
+    if (platform or os.name) != "nt":
+        return False, ("Set as wallpaper is Windows-only; this app is "
+                       "running somewhere else. The PNG is in the output "
+                       "folder.")
+    path = Path(path)
+    copy = _data_path("current-wallpaper.jpg", data_dir)
+    copy.parent.mkdir(parents=True, exist_ok=True)
+    with Image.open(path) as image:
+        flat, _ = _flatten_on_colour(ImageOps.exif_transpose(image),
+                                     WALLPAPER_BACKGROUND)
+        flat.save(copy, format="JPEG", quality=96)
+    # SPI_SETDESKWALLPAPER=20, SPIF_UPDATEINIFILE|SPIF_SENDCHANGE=3
+    ok = ctypes.windll.user32.SystemParametersInfoW(20, 0, str(copy), 3)
+    if not ok:
+        return False, ("Windows refused the wallpaper change "
+                       "(SystemParametersInfoW returned 0). The PNG is "
+                       "still in the output folder.")
+    return True, (f"{path.name} is now the desktop wallpaper, using your "
+                  "current Windows fit setting. For an ultrawide across "
+                  "stacked monitors, check Settings > Personalization > "
+                  "Background if the crop looks wrong.")
+
+
+# ---------------------------------------------------------------------------
+# Model manager
+#
+# MODEL_PACKS is the whole catalog: the panel, the downloader, and the
+# remover are all generic over it, so a pack (including AI Upscale and AI
+# Background Removal) is one entry here -- label, description, licence,
+# optional custom-node requirement, optional profile gate, optional
+# pip_packages for this app's Python, and its files.  A file is:
+#   name / folder (under ComfyUI models/) / alt_folders (other places an
+#   existing copy may already live) / url / approx_bytes (display only) /
+#   minimum_bytes (below this a present file is "partial", never
+#   "installed") / shared (True when other packs use the same file, so
+#   removal keeps it while another pack still needs it) /
+#   hardlink_folders (extra names for the same bytes, no extra space).
+# URLs and destinations are exactly install.ps1's (plus Update-Best-
+# Model.ps1 for Q8_0), so partial installer downloads resume here.
+# ---------------------------------------------------------------------------
+
+_QWEN_LICENCE = {
+    "name": "Qwen Research License",
+    "text": "Non-commercial use only.",
+    "url": "https://huggingface.co/Comfy-Org/Qwen-Image-2.1",
+    "requires_acceptance": True}
+_FLUX_FILL_LICENCE = {
+    "name": "FLUX.1-dev Non-Commercial License",
+    "text": ("The official Hugging Face repo is gated and the GGUF "
+             "conversion does not remove those terms. Accept them on the "
+             "official page first."),
+    "url": "https://huggingface.co/black-forest-labs/FLUX.1-Fill-dev",
+    "requires_acceptance": True}
+_FLUX_FILL_SHARED = [
+    {"name": "t5xxl_fp8_e4m3fn_scaled.safetensors", "folder": "text_encoders",
+     "alt_folders": ["clip"], "shared": True,
+     "url": "https://huggingface.co/comfyanonymous/flux_text_encoders/resolve/main/t5xxl_fp8_e4m3fn_scaled.safetensors",
+     "approx_bytes": 4_900_000_000, "minimum_bytes": 4_500_000_000},
+    {"name": "clip_l.safetensors", "folder": "text_encoders",
+     "alt_folders": ["clip"], "shared": True,
+     "url": "https://huggingface.co/comfyanonymous/flux_text_encoders/resolve/main/clip_l.safetensors",
+     "approx_bytes": 250_000_000, "minimum_bytes": 200_000_000},
+    {"name": "ae.safetensors", "folder": "vae", "alt_folders": [],
+     "shared": True,
+     "url": "https://huggingface.co/Comfy-Org/Lumina_Image_2.0_Repackaged/resolve/main/split_files/vae/ae.safetensors",
+     "approx_bytes": 340_000_000, "minimum_bytes": 300_000_000},
+]
+
+
+def _fill_pack(key, file_name, approx, minimum, description):
+    return {
+        "label": WALLPAPER_MODEL_DEFS[key]["installer_toggle"],
+        "description": description,
+        "licence": _FLUX_FILL_LICENCE,
+        "requires_node": "comfyui-gguf",
+        "profiles": None,
+        "files": [
+            {"name": file_name, "folder": "unet",
+             "alt_folders": ["diffusion_models"],
+             "hardlink_folders": ["diffusion_models"], "shared": False,
+             "url": "https://huggingface.co/YarvixPA/FLUX.1-Fill-dev-GGUF/resolve/main/" + file_name,
+             "approx_bytes": approx, "minimum_bytes": minimum},
+        ] + [dict(f) for f in _FLUX_FILL_SHARED],
+    }
+
+
+MODEL_PACKS = {
+    "qwen_outpaint": {
+        "label": "Qwen 2.1 Outpaint",
+        "description": ("Recommended Extend models on 16GB: Training-prompt "
+                        "staged ausboss Outpaint LoRA v2 by default, "
+                        "the original-prompt fallback, and the older v1 "
+                        "big-zoom-out test, about 17.6 GB in all. "
+                        "Core ComfyUI nodes only; weights download "
+                        "separately and are never bundled."),
+        "licence": _QWEN_LICENCE,
+        "requires_node": None,
+        "profiles": ["16gb"],
+        "files": [
+            {"name": "qwen3vl_8b_int8_convrot.safetensors",
+             "folder": "text_encoders", "alt_folders": ["clip"],
+             "shared": False,
+             "url": "https://huggingface.co/Comfy-Org/Qwen-Image-2.1/resolve/main/text_encoders/qwen3vl_8b_int8_convrot.safetensors",
+             "approx_bytes": 9_350_000_000, "minimum_bytes": 8_800_000_000},
+            {"name": "qwen_image_2.1_int8_convrot.safetensors",
+             "folder": "diffusion_models", "alt_folders": ["unet"],
+             "shared": False,
+             "url": "https://huggingface.co/Comfy-Org/Qwen-Image-2.1/resolve/main/diffusion_models/qwen_image_2.1_int8_convrot.safetensors",
+             "approx_bytes": 7_260_000_000, "minimum_bytes": 6_800_000_000},
+            {"name": "qwen_image_2.1_vae_bf16.safetensors", "folder": "vae",
+             "alt_folders": [], "shared": False,
+             "url": "https://huggingface.co/Comfy-Org/Qwen-Image-2.1/resolve/main/vae/qwen_image_2.1_vae_bf16.safetensors",
+             "approx_bytes": 680_000_000, "minimum_bytes": 600_000_000},
+            {"name": "qwen-image-2.1-outpaint-v2.safetensors",
+             "folder": "loras", "alt_folders": [], "shared": False,
+             "url": "https://huggingface.co/ausboss/Qwen-Image-2.1-Outpaint-LoRA/resolve/main/qwen-image-2.1-outpaint-v2.safetensors",
+             "approx_bytes": 160_000_000, "minimum_bytes": 140_000_000},
+            {"name": "qwen-image-2.1-outpaint.safetensors",
+             "folder": "loras", "alt_folders": [], "shared": False,
+             "url": "https://huggingface.co/ausboss/Qwen-Image-2.1-Outpaint-LoRA/resolve/main/qwen-image-2.1-outpaint.safetensors",
+             "approx_bytes": 159_000_000, "minimum_bytes": 140_000_000},
+        ],
+    },
+    "flux_fill_q6_k": _fill_pack(
+        "q6_k", "flux1-fill-dev-Q6_K.gguf", 9_860_000_000, 9_000_000_000,
+        "Strip-by-strip Extend fallback, 9.86 GB model plus the shared "
+        "FLUX text encoders and VAE. Needs the ComfyUI-GGUF node."),
+    "flux_fill_q8_0": _fill_pack(
+        "q8_0", "flux1-fill-dev-Q8_0.gguf", 12_700_000_000, 12_000_000_000,
+        "Best-quality FLUX Fill quant, 12.7 GB model plus shared files, "
+        "but on 16GB it can spill and crawl. Needs the ComfyUI-GGUF node."),
+    "flux_fill_q3_k_s": _fill_pack(
+        "q3_k_s", "flux1-fill-dev-Q3_K_S.gguf", 5_240_000_000, 4_800_000_000,
+        "The 8GB/12GB Extend model, 5.24 GB model plus shared files. Needs "
+        "the ComfyUI-GGUF node."),
+    "flux2_klein_4b": {
+        "label": KLEIN_INSTALLER_TOGGLE,
+        "description": ("Edit and Create, about 12.5 GB. Core ComfyUI "
+                        "nodes only."),
+        "licence": {"name": "Apache 2.0", "text": "Open licence.",
+                    "url": "https://huggingface.co/black-forest-labs/FLUX.2-klein-4B",
+                    "requires_acceptance": False},
+        "requires_node": None,
+        "profiles": None,
+        "files": [
+            {"name": "qwen_3_4b.safetensors", "folder": "text_encoders",
+             "alt_folders": ["clip"], "shared": False,
+             "url": "https://huggingface.co/Comfy-Org/vae-text-encorder-for-flux-klein-4b/resolve/main/split_files/text_encoders/qwen_3_4b.safetensors",
+             "approx_bytes": 8_000_000_000, "minimum_bytes": 7_500_000_000},
+            {"name": "flux-2-klein-4b-fp8.safetensors",
+             "folder": "diffusion_models", "alt_folders": ["unet"],
+             "shared": False,
+             "url": "https://huggingface.co/black-forest-labs/FLUX.2-klein-4b-fp8/resolve/main/flux-2-klein-4b-fp8.safetensors",
+             "approx_bytes": 4_100_000_000, "minimum_bytes": 3_800_000_000},
+            {"name": "flux2-vae.safetensors", "folder": "vae",
+             "alt_folders": [], "shared": False,
+             "url": "https://huggingface.co/Comfy-Org/vae-text-encorder-for-flux-klein-4b/resolve/main/split_files/vae/flux2-vae.safetensors",
+             "approx_bytes": 400_000_000, "minimum_bytes": 300_000_000},
+        ],
+    },
+    "ai_upscale": {
+        "label": UPSCALE_INSTALLER_TOGGLE,
+        "description": ("Real AI upscale, about 134 MB total: RealESRGAN "
+                        "x4plus (the default) plus 4x foolhardy Remacri. "
+                        "ComfyUI core UpscaleModelLoader nodes, no custom "
+                        "node. Remacri is non-commercial, which is why "
+                        "this one pack has a licence box."),
+        "licence": {
+            "name": "RealESRGAN BSD-3-Clause + Remacri CC BY-NC-SA 4.0",
+            "text": ("RealESRGAN x4plus is BSD-3-Clause. 4x foolhardy "
+                     "Remacri is CC BY-NC-SA 4.0: non-commercial use "
+                     "only, share-alike. The default model is "
+                     "RealESRGAN; Remacri is an explicit choice."),
+            "url": "https://huggingface.co/FacehugmanIII/4x_foolhardy_Remacri",
+            "requires_acceptance": True},
+        "requires_node": None,
+        "profiles": None,
+        "files": [
+            {"name": spec["file"], "folder": "upscale_models",
+             "alt_folders": [], "shared": False, "url": spec["url"],
+             "approx_bytes": spec["approx_bytes"],
+             "minimum_bytes": spec["minimum_bytes"]}
+            for spec in UPSCALE_MODELS.values()],
+    },
+    "ai_background_removal": {
+        "label": BACKGROUND_INSTALLER_TOGGLE,
+        "description": ("BiRefNet-general-lite AI cutout, about 224 MB, "
+                        "run on CPU in this app through ONNX Runtime (no "
+                        "ComfyUI node, no VRAM). The file lives under "
+                        "ComfyUI models/background_removal/ so the model "
+                        "manager owns it like every other pack; Download "
+                        "also pip-installs the CPU onnxruntime package "
+                        "into the app's Python if it is missing."),
+        "licence": {"name": "MIT", "text": "BiRefNet-general-lite, MIT.",
+                    "url": "https://github.com/danielgatis/rembg",
+                    "requires_acceptance": False},
+        "requires_node": None,
+        "profiles": None,
+        "pip_packages": ["onnxruntime"],
+        "files": [
+            {"name": BACKGROUND_MODEL_FILE,
+             "folder": BACKGROUND_MODEL_FOLDER, "alt_folders": [],
+             "shared": False, "url": BACKGROUND_MODEL_URL,
+             "approx_bytes": 224_000_000, "minimum_bytes": 200_000_000},
+        ],
+    },
+}
+
+GGUF_NODE_URL = "https://github.com/city96/ComfyUI-GGUF/archive/refs/heads/main.zip"
+
+
+class ModelDownloadCancelled(RuntimeError):
+    pass
+
+
+# Segmented downloads, shared on disk with Setup (the C# installer) so a
+# partial from either tool resumes in the other.  The on-disk spec must
+# match Setup exactly:
+#
+#   state file   <destination>.lgdownload.json, keys {"version": 1,
+#                "url", "remote_bytes", "etag", "prefix_bytes",
+#                "segment_bytes", "assembled_segments"}
+#   parts dir    <destination>.lgparts holding "%06d.part" files
+#   segments     64 MiB each, covering [prefix_bytes, remote_bytes);
+#                segmented only when the remote size is known and the
+#                remainder is at least 64 MiB (smaller or unknown stays
+#                single-stream), but a valid state file always continues
+#                segmented
+#
+# The destination only ever holds the contiguous prefix plus assembled
+# segments -- never preallocated, sparse, or holed -- so at any crash it
+# is also a valid single-stream partial.  A part's length is the
+# contiguous segment bytes fetched so far; assembly appends exact parts
+# in order, fsyncs, atomically rewrites the state, then deletes the part.
+# The constants are module-level so tests can shrink them.
+DOWNLOAD_SEGMENT_BYTES = 64 * 1024 * 1024
+DOWNLOAD_SEGMENT_THRESHOLD_BYTES = 64 * 1024 * 1024
+DOWNLOAD_CONNECTIONS = 12
+DOWNLOAD_RETRY_DELAY_SECONDS = 5
+
+
+class _RangeUnsupported(Exception):
+    """The server answered a segment Range request with 200."""
+
+
+class _SegmentStopped(Exception):
+    """A sibling segment stopped this file's segmented download."""
+
+
+_DOWNLOAD_SEMAPHORE = None
+_DOWNLOAD_SEMAPHORE_SIZE = None
+_DOWNLOAD_SEMAPHORE_LOCK = threading.Lock()
+
+
+def _download_connection_semaphore():
+    """One connection budget for the whole download job.
+
+    The worker runs up to 4 files at once and each big file runs its own
+    segment threads, so every segment and every single stream acquires
+    this semaphore: at most DOWNLOAD_CONNECTIONS connections exist in
+    total.  File threads never hold a slot while waiting for their
+    segment threads, so this cannot deadlock.  Recreated if the constant
+    changes (tests), which never happens mid-download in production.
+    """
+    global _DOWNLOAD_SEMAPHORE, _DOWNLOAD_SEMAPHORE_SIZE
+    size = max(1, int(DOWNLOAD_CONNECTIONS))
+    with _DOWNLOAD_SEMAPHORE_LOCK:
+        if _DOWNLOAD_SEMAPHORE is None or _DOWNLOAD_SEMAPHORE_SIZE != size:
+            _DOWNLOAD_SEMAPHORE = threading.Semaphore(size)
+            _DOWNLOAD_SEMAPHORE_SIZE = size
+        return _DOWNLOAD_SEMAPHORE
+
+
+def _check_download_stop(cancel_event, stop_event=None):
+    if cancel_event is not None and cancel_event.is_set():
+        raise ModelDownloadCancelled("Download cancelled.")
+    if stop_event is not None and stop_event.is_set():
+        raise _SegmentStopped()
+
+
+def _acquire_download_connection(cancel_event=None, stop_event=None):
+    semaphore = _download_connection_semaphore()
+    while True:
+        _check_download_stop(cancel_event, stop_event)
+        if semaphore.acquire(timeout=0.25):
+            return semaphore
+
+
+def _download_wait(delay, cancel_event, stop_event=None):
+    """Backoff sleep that still notices cancellation promptly."""
+    deadline = time.monotonic() + max(0, delay)
+    while True:
+        _check_download_stop(cancel_event, stop_event)
+        remaining = deadline - time.monotonic()
+        if remaining <= 0:
+            return
+        time.sleep(min(0.25, remaining))
+
+
+def _download_state_path(destination):
+    return Path(f"{destination}.lgdownload.json")
+
+
+def _download_parts_dir(destination):
+    return Path(f"{destination}.lgparts")
+
+
+def _download_part_path(destination, index):
+    return _download_parts_dir(destination) / f"{index:06d}.part"
+
+
+def _download_segments(state):
+    """(index, start, end) per segment, end exclusive."""
+    segments, start = [], state["prefix_bytes"]
+    while start < state["remote_bytes"]:
+        end = min(start + state["segment_bytes"], state["remote_bytes"])
+        segments.append((len(segments), start, end))
+        start = end
+    return segments
+
+
+def _assembled_bytes(state):
+    """Bytes the destination should hold: prefix plus assembled segments."""
+    if not state["assembled_segments"]:
+        return state["prefix_bytes"]
+    return _download_segments(state)[state["assembled_segments"] - 1][2]
+
+
+def _read_download_state(destination):
+    """The state dict if the file is a valid version-1 state, else None
+    (missing or corrupt; the caller tells those apart by the file)."""
+    try:
+        state = json.loads(_download_state_path(destination)
+                           .read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return None
+    if not isinstance(state, dict):
+        return None
+    try:
+        state = {key: state[key] for key in
+                 ("version", "url", "remote_bytes", "etag", "prefix_bytes",
+                  "segment_bytes", "assembled_segments")}
+    except KeyError:
+        return None
+    for key in ("version", "remote_bytes", "prefix_bytes",
+                "segment_bytes", "assembled_segments"):
+        if isinstance(state[key], bool) or not isinstance(state[key], int):
+            return None
+    if (state["version"] != 1 or not isinstance(state["url"], str)
+            or not state["url"]
+            or not (state["etag"] is None
+                    or isinstance(state["etag"], str))
+            or state["remote_bytes"] <= 0
+            or not 0 <= state["prefix_bytes"] <= state["remote_bytes"]
+            or state["segment_bytes"] <= 0
+            or not 0 <= state["assembled_segments"]
+            <= len(_download_segments(state))):
+        return None
+    state["etag"] = state["etag"] or None
+    return state
+
+
+def _write_download_state(destination, state):
+    """Atomic state rewrite: temp file beside it, fsync, os.replace."""
+    path = _download_state_path(destination)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    payload = json.dumps({key: state[key] for key in
+                          ("version", "url", "remote_bytes", "etag",
+                           "prefix_bytes", "segment_bytes",
+                           "assembled_segments")})
+    handle, temp = tempfile.mkstemp(prefix=path.name + ".", suffix=".tmp",
+                                    dir=path.parent)
+    try:
+        with os.fdopen(handle, "w", encoding="utf-8") as stream:
+            stream.write(payload)
+            stream.flush()
+            os.fsync(stream.fileno())
+        os.replace(temp, path)
+    except BaseException:
+        try:
+            os.unlink(temp)
+        except OSError:
+            pass
+        raise
+
+
+def _delete_download_sidecars(destination):
+    try:
+        _download_state_path(destination).unlink()
+    except OSError:
+        pass
+    parts = _download_parts_dir(destination)
+    if parts.is_dir() and not parts.is_symlink():
+        shutil.rmtree(parts, ignore_errors=True)
+    elif parts.exists() or parts.is_symlink():
+        try:
+            parts.unlink()
+        except OSError:
+            pass
+
+
+def _download_bytes_on_disk(destination):
+    """Honest bytes present: the contiguous destination plus usable part
+    bytes when a valid state file exists (an uncommitted mid-assembly
+    append or an oversized part is never double-counted)."""
+    destination = Path(destination)
+    actual = destination.stat().st_size if destination.is_file() else 0
+    if not _download_state_path(destination).is_file():
+        return actual
+    state = _read_download_state(destination)
+    if state is None:
+        return actual  # corrupt state: only the prefix is usable
+    total = min(actual, _assembled_bytes(state))
+    for index, start, end in _download_segments(state)[
+            state["assembled_segments"]:]:
+        part = _download_part_path(destination, index)
+        if part.is_file() and part.stat().st_size <= end - start:
+            total += part.stat().st_size
+    return min(total, state["remote_bytes"])
+
+
+def _comfy_dir(comfy_dir=None, cfg=None):
+    if comfy_dir is not None:
+        return Path(comfy_dir)
+    comfy = (cfg if cfg is not None else install_config()).get("comfy_dir")
+    return Path(comfy) if comfy else None
+
+
+def _file_locations(comfy, spec):
+    folders = [spec["folder"]] + list(spec.get("alt_folders") or [])
+    return [Path(comfy) / "models" / folder / spec["name"]
+            for folder in folders]
+
+
+def _file_status(comfy, spec):
+    info = {k: spec.get(k) for k in
+            ("name", "folder", "url", "approx_bytes", "minimum_bytes",
+             "shared")}
+    if comfy is None:
+        info.update(state="unknown", installed=False, size_bytes=0, path=None)
+        return info
+    # Judge each location on its own.  A segmented state file always
+    # makes THAT copy partial, however many part bytes it has, but it
+    # does not poison a complete copy in an alternate ComfyUI folder.
+    # A state file counts as present even before the destination exists.
+    candidates = []
+    for path in _file_locations(comfy, spec):
+        state_file = _download_state_path(path).is_file()
+        if not path.is_file() and not state_file:
+            continue
+        size = _download_bytes_on_disk(path)
+        state = ("partial" if state_file or not path.is_file() else
+                 "installed" if size >= spec.get("minimum_bytes", 1)
+                 else "partial")
+        candidates.append((state == "installed", size, state, path))
+    if not candidates:
+        info.update(state="missing", installed=False, size_bytes=0, path=None)
+        return info
+    _, size, state, path = max(candidates, key=lambda item: (item[0], item[1]))
+    info.update(state=state, installed=state == "installed",
+                size_bytes=size, path=str(path))
+    return info
+
+def gguf_node_installed(comfy):
+    return bool(comfy) and (Path(comfy) / "custom_nodes" / "ComfyUI-GGUF"
+                            / "nodes.py").is_file()
+
+
+def model_packs_status(comfy_dir=None, packs=None, profile=None):
+    """The model panel's whole truth, from the files actually on disk."""
+    packs = packs if packs is not None else MODEL_PACKS
+    profile = profile or ACTIVE_PROFILE
+    comfy = _comfy_dir(comfy_dir)
+    available = bool(comfy) and comfy.is_dir()
+    result = []
+    for key, pack in packs.items():
+        files = [_file_status(comfy if available else None, spec)
+                 for spec in pack["files"]]
+        node = pack.get("requires_node")
+        result.append({
+            "key": key, "label": pack["label"],
+            "description": pack.get("description", ""),
+            "licence": pack.get("licence") or {},
+            "profiles": pack.get("profiles"),
+            "profile_ok": not pack.get("profiles") or profile in pack["profiles"],
+            "requires_node": node,
+            "pip_packages": list(pack.get("pip_packages") or []),
+            "node_installed": (gguf_node_installed(comfy)
+                               if node == "comfyui-gguf" and available else
+                               None if node else True),
+            "files": files,
+            "installed": available and all(f["installed"] for f in files),
+            "any_present": any(f["state"] in ("installed", "partial")
+                               for f in files),
+            "present_bytes": sum(f["size_bytes"] or 0 for f in files),
+            "approx_bytes": sum(f["approx_bytes"] or 0 for f in files),
+            "download_bytes": sum(max(0, (f["approx_bytes"] or 0)
+                                      - f["size_bytes"])
+                                  for f in files if not f["installed"]),
+        })
+    try:
+        usage = shutil.disk_usage(comfy) if available else None
+    except OSError:
+        usage = None
+    # Shared FLUX files appear in several packs; the top-level present
+    # total counts each catalog file once.
+    present = {}
+    for pack in result:
+        for file in pack["files"]:
+            key = (file.get("folder"), file.get("name"))
+            present[key] = max(present.get(key, 0), file.get("size_bytes") or 0)
+    return {
+        "available": available,
+        "comfy_dir": str(comfy) if comfy else None,
+        "profile": profile,
+        "version": VERSION,
+        "disk_free": usage.free if usage else None,
+        "disk_total": usage.total if usage else None,
+        "disk_free_bytes": usage.free if usage else None,
+        "disk_total_bytes": usage.total if usage else None,
+        "present_bytes": sum(present.values()),
+        "message": ("" if available else
+                    "install.json does not point at a ComfyUI folder this "
+                    "app can see, so model files cannot be listed or "
+                    "downloaded here. Run PanGen-Setup-1.4.exe first."),
+        "packs": result,
+    }
+
+
+def _pack_in_use(comfy, pack):
+    """A pack still needs its shared files when any file only it owns is
+    on disk (even partial), or when the whole pack is present."""
+    statuses = [(spec, _file_status(comfy, spec)) for spec in pack["files"]]
+    if any(not spec.get("shared") and status["state"] != "missing"
+           for spec, status in statuses):
+        return True
+    return all(status["state"] != "missing" for _, status in statuses)
+
+
+def remove_model_pack(key, confirm=False, comfy_dir=None, packs=None):
+    """Delete one pack's model files.  Explicit confirm:true or nothing
+    happens; shared files another pack still needs are kept and named;
+    only catalog files under ComfyUI models/ can ever be unlinked, so
+    output/ and app-data/ are untouchable here."""
+    if confirm is not True:
+        raise ValueError("Removal needs explicit confirmation "
+                         "(confirm: true). Nothing was deleted.")
+    packs = packs if packs is not None else MODEL_PACKS
+    if key not in packs:
+        raise ValueError(f"Unknown model pack: {key!r}")
+    comfy = _comfy_dir(comfy_dir)
+    if not comfy or not comfy.is_dir():
+        raise ValueError("No ComfyUI folder is known, so nothing can be "
+                         "removed here.")
+    if _active_jobs():
+        raise ValueError("A generation, batch photo or model download "
+                         "is still running, so no model files were "
+                         "removed. Wait for it to finish or cancel it, "
+                         "then remove the pack.")
+    models_root = (comfy / "models").resolve()
+    protected = {}
+    for other_key, other in packs.items():
+        if other_key != key and _pack_in_use(comfy, other):
+            for spec in other["files"]:
+                protected.setdefault((spec["folder"], spec["name"]),
+                                     []).append(other["label"])
+    removed, kept = [], []
+    for spec in packs[key]["files"]:
+        owners = protected.get((spec["folder"], spec["name"]))
+        if spec.get("shared") and owners:
+            if _file_status(comfy, spec)["state"] != "missing":
+                kept.append({"name": spec["name"],
+                             "reason": "still needed by " + ", ".join(owners)})
+            continue
+        for path in _file_locations(comfy, spec):
+            if models_root in path.resolve().parents:
+                if path.is_file():
+                    path.unlink()
+                    removed.append(str(path))
+                # The segmented-download state and parts go with the
+                # file (and are cleaned up even if only they remain).
+                _delete_download_sidecars(path)
+    return {"pack": key, "label": packs[key]["label"],
+            "removed": removed, "kept": kept}
+
+
+def _remote_info(url, timeout=30):
+    """(exact bytes, ETag) from a HEAD request; either is None if the
+    server won't say.  The ETag is what lets a segmented resume notice
+    that the remote file changed under the same size."""
+    try:
+        request = urllib.request.Request(
+            url, method="HEAD",
+            headers={"User-Agent": "PanGen"})
+        with urllib.request.urlopen(request, timeout=timeout) as response:
+            length = response.headers.get("Content-Length")
+            return (int(length) if length else None,
+                    response.headers.get("ETag") or None)
+    except Exception:
+        return None, None
+
+
+def _remote_size(url, timeout=30):
+    """Exact bytes from a HEAD request, or None if the server won't say."""
+    return _remote_info(url, timeout=timeout)[0]
+
+
+def _download_once(spec, destination, on_progress, cancel_event, remote):
+    destination = Path(destination)
+    destination.parent.mkdir(parents=True, exist_ok=True)
+    local = destination.stat().st_size if destination.is_file() else 0
+    if remote and local == remote and local >= spec.get("minimum_bytes", 1):
+        if on_progress:
+            on_progress(local, remote)
+        return {"bytes": local, "remote_bytes": remote, "skipped": True}
+    if remote and local > remote:
+        raise ValueError(
+            f"{destination.name} on disk is larger than the server copy, "
+            "so it cannot be resumed safely. Remove that pack in the "
+            "model manager, then download it again.")
+    headers = {"User-Agent": "PanGen"}
+    if local:
+        headers["Range"] = f"bytes={local}-"
+    request = urllib.request.Request(spec["url"], headers=headers)
+    # A single stream spends one slot of the job's connection budget,
+    # exactly like a segment.
+    semaphore = _acquire_download_connection(cancel_event)
+    try:
+        try:
+            response = urllib.request.urlopen(request, timeout=60)
+        except urllib.error.HTTPError as exc:
+            if (exc.code == 416 and local >= spec.get("minimum_bytes", 1)
+                    and (not remote or local == remote)):
+                return {"bytes": local, "remote_bytes": remote or local,
+                        "skipped": True}
+            raise
+        with response:
+            append = local > 0 and getattr(response, "status", 200) == 206
+            if not append:
+                local = 0  # server ignored the Range; start this file over
+            if remote is None:
+                length = response.headers.get("Content-Length")
+                remote = local + int(length) if length else None
+            with open(destination, "ab" if append else "wb") as stream:
+                while True:
+                    if cancel_event is not None and cancel_event.is_set():
+                        raise ModelDownloadCancelled("Download cancelled.")
+                    chunk = response.read(1024 * 1024)
+                    if not chunk:
+                        break
+                    stream.write(chunk)
+                    local += len(chunk)
+                    if on_progress:
+                        on_progress(local, remote)
+    finally:
+        semaphore.release()
+    if remote and local != remote:
+        raise ConnectionError(f"{destination.name} stopped at {local} of "
+                           f"{remote} bytes. Press Download again and it "
+                           "resumes, not starts over.")
+    if local < spec.get("minimum_bytes", 1):
+        raise RuntimeError(f"{destination.name} is suspiciously small "
+                           f"({local} bytes), so it may be an error page.")
+    return {"bytes": local, "remote_bytes": remote, "skipped": False}
+
+
+class _DownloadProgress:
+    """Thread-safe done-bytes counter.  The callback runs under the lock
+    so reports are monotonic; 1 MiB chunks keep that cheap enough that
+    no throttling is needed, and the final report is exact."""
+
+    def __init__(self, done, remote, on_progress):
+        self.done, self.remote = done, remote
+        self.on_progress = on_progress
+        self.lock = threading.Lock()
+
+    def report(self):
+        with self.lock:
+            if self.on_progress:
+                self.on_progress(self.done, self.remote)
+
+    def add(self, count):
+        with self.lock:
+            self.done += count
+            if self.on_progress:
+                self.on_progress(self.done, self.remote)
+
+    def finish(self):
+        with self.lock:
+            self.done = self.remote
+            if self.on_progress:
+                self.on_progress(self.done, self.remote)
+
+
+def _retry_after_seconds(headers):
+    """Retry-After as seconds (or an HTTP date), capped at 120s."""
+    value = headers.get("Retry-After") if headers is not None else None
+    if not value:
+        return None
+    try:
+        return min(120.0, max(0.0, float(value)))
+    except ValueError:
+        pass
+    try:
+        from email.utils import parsedate_to_datetime
+        when = parsedate_to_datetime(value)
+        return min(120.0, max(0.0, when.timestamp() - time.time()))
+    except Exception:
+        return None
+
+
+def _truncate_download(destination, size):
+    if not Path(destination).exists():
+        Path(destination).touch()  # rolled back to nothing on disk
+    with open(destination, "r+b") as stream:
+        stream.truncate(size)
+        stream.flush()
+        os.fsync(stream.fileno())
+
+
+def _load_download_state(spec, destination, remote, etag):
+    """A reconciled state to continue, or None to decide afresh.
+
+    Corrupt state: the sidecars go and the destination stays as a
+    contiguous prefix (it never has holes, so that is always safe).
+    The remote changed (URL mismatch, a known size that differs, or
+    both ETags present and different): sidecars AND destination go, so
+    bytes from two different files can never be stitched together.
+    A destination longer than prefix-plus-assembled is an uncommitted
+    mid-assembly append and is truncated back; a shorter one rolls
+    assembled_segments back to the last boundary the destination
+    actually supports and truncates to that boundary (the parts for the
+    rolled-back segments are kept or refetched).  A destination shorter
+    than the prefix itself has lost prefix bytes the segment map cannot
+    describe, so the sidecars go and the contiguous remainder becomes
+    the new prefix.
+    """
+    if not _download_state_path(destination).is_file():
+        return None
+    state = _read_download_state(destination)
+    if state is None:
+        _delete_download_sidecars(destination)
+        return None
+    if (state["url"] != spec["url"]
+            or (remote and remote != state["remote_bytes"])
+            or (etag and state["etag"] and etag != state["etag"])):
+        _delete_download_sidecars(destination)
+        try:
+            Path(destination).unlink()
+        except OSError:
+            pass
+        return None
+    destination = Path(destination)
+    actual = destination.stat().st_size if destination.is_file() else 0
+    if actual < state["prefix_bytes"]:
+        _delete_download_sidecars(destination)
+        return None
+    expected = _assembled_bytes(state)
+    if actual > expected:
+        _truncate_download(destination, expected)
+    elif actual < expected:
+        while (state["assembled_segments"]
+               and _assembled_bytes(state) > actual):
+            state["assembled_segments"] -= 1
+        _truncate_download(destination, _assembled_bytes(state))
+        _write_download_state(destination, state)
+    return state
+
+
+def _fetch_download_segment(spec, destination, state, segment, progress,
+                            cancel_event, stop_event, retries):
+    """One segment into its part file, resuming from the part's length.
+
+    The response must be 206 with a Content-Range exactly as requested
+    (the total may be *); a 200 means Range is unsupported and stops
+    the whole file, a wrong Content-Range writes nothing and retries.
+    Transient failures retry up to `retries` times with backoff,
+    honouring 429/503 Retry-After; the connection slot is released
+    before any sleep, and partial part bytes are always kept.
+    """
+    index, start, end = segment
+    part = _download_part_path(destination, index)
+    attempt = 0
+    while True:
+        _check_download_stop(cancel_event, stop_event)
+        have = part.stat().st_size if part.is_file() else 0
+        if have > end - start:
+            part.unlink()  # longer than its segment: cannot be trusted
+            have = 0
+        if have == end - start:
+            return
+        request = urllib.request.Request(spec["url"], headers={
+            "User-Agent": "PanGen",
+            "Range": f"bytes={start + have}-{end - 1}"})
+        error, retry_after = None, None
+        semaphore = _acquire_download_connection(cancel_event, stop_event)
+        try:
+            try:
+                response = urllib.request.urlopen(request, timeout=60)
+            except urllib.error.HTTPError as exc:
+                if exc.code in (429, 503):
+                    retry_after = _retry_after_seconds(exc.headers)
+                    error = exc
+                elif exc.code < 500 and exc.code != 416:
+                    raise RuntimeError(
+                        f"{Path(destination).name}: server said HTTP "
+                        f"{exc.code} for {spec['url']}") from exc
+                else:
+                    error = exc
+                response = None
+            if response is not None:
+                with response:
+                    status = getattr(response, "status", 200)
+                    if status == 200:
+                        raise _RangeUnsupported()
+                    content_range = (response.headers.get("Content-Range")
+                                     or "")
+                    match = re.fullmatch(r"bytes (\d+)-(\d+)/(\d+|\*)",
+                                         content_range.strip())
+                    if status != 206:
+                        error = ConnectionError(
+                            f"server said HTTP {status} for a segment of "
+                            f"{Path(destination).name}")
+                    elif (not match or int(match.group(1)) != start + have
+                          or int(match.group(2)) != end - 1
+                          or (match.group(3) != "*"
+                              and int(match.group(3))
+                              != state["remote_bytes"])):
+                        error = ConnectionError(
+                            f"server sent Content-Range {content_range!r} "
+                            f"for bytes {start + have}-{end - 1} of "
+                            f"{Path(destination).name}")
+                    else:
+                        part.parent.mkdir(parents=True, exist_ok=True)
+                        with open(part, "ab") as stream:
+                            while have < end - start:
+                                _check_download_stop(cancel_event,
+                                                     stop_event)
+                                chunk = response.read(min(
+                                    1024 * 1024, end - start - have))
+                                if not chunk:
+                                    break
+                                stream.write(chunk)
+                                have += len(chunk)
+                                progress.add(len(chunk))
+                        if have != end - start:
+                            error = ConnectionError(
+                                f"a segment of {Path(destination).name} "
+                                f"stopped at {have} of {end - start} bytes")
+        except (ModelDownloadCancelled, _RangeUnsupported, _SegmentStopped,
+                RuntimeError):
+            raise
+        except (urllib.error.URLError, ConnectionError, TimeoutError,
+                http.client.HTTPException, OSError) as exc:
+            error = exc
+        finally:
+            semaphore.release()
+        if error is None:
+            return
+        attempt += 1
+        if attempt > retries:
+            raise RuntimeError(
+                f"{Path(destination).name} download failed ({error}). "
+                "Press Download again and it resumes from the bytes "
+                "already on disk.") from error
+        _download_wait(retry_after if retry_after is not None else
+                       min(30, DOWNLOAD_RETRY_DELAY_SECONDS * attempt),
+                       cancel_event, stop_event)
+
+
+def _download_segmented(spec, destination, state, on_progress,
+                        cancel_event, retries):
+    """Fetch every unassembled segment at once, then assemble in order.
+
+    Segment threads are bounded by the connection budget and every
+    connection still acquires the job-wide semaphore, so 4 files at once
+    share DOWNLOAD_CONNECTIONS connections in total.  Assembly happens
+    only when all parts are exact: per segment, append the part, fsync
+    the destination, atomically rewrite the state, delete the part --
+    a crash anywhere in that sequence is reconciled on the next load.
+    """
+    destination = Path(destination)
+    remote = state["remote_bytes"]
+    _download_parts_dir(destination).mkdir(parents=True, exist_ok=True)
+    if not destination.exists():
+        destination.touch()
+    segments = _download_segments(state)
+    for index, start, end in segments:
+        part = _download_part_path(destination, index)
+        if part.is_file() and (index < state["assembled_segments"]
+                               or part.stat().st_size > end - start):
+            part.unlink()  # already assembled, or too long to trust
+    progress = _DownloadProgress(_download_bytes_on_disk(destination),
+                                 remote, on_progress)
+    progress.report()
+    pending = segments[state["assembled_segments"]:]
+    if pending:
+        stop_event = threading.Event()
+        errors, unsupported, cancelled = [], False, False
+        workers = min(max(1, int(DOWNLOAD_CONNECTIONS)), len(pending))
+        with concurrent.futures.ThreadPoolExecutor(
+                max_workers=workers) as pool:
+            futures = [pool.submit(_fetch_download_segment, spec,
+                                   destination, state, segment, progress,
+                                   cancel_event, stop_event, retries)
+                       for segment in pending]
+            for future in concurrent.futures.as_completed(futures):
+                try:
+                    future.result()
+                except _RangeUnsupported:
+                    unsupported = True
+                    stop_event.set()  # siblings stop; caller falls back
+                except ModelDownloadCancelled:
+                    cancelled = True
+                    stop_event.set()
+                except _SegmentStopped:
+                    pass
+                except Exception as exc:
+                    # Siblings keep going: their bytes are resume progress
+                    # even when one segment has exhausted its retries.
+                    errors.append(exc)
+        if cancelled or (cancel_event is not None and cancel_event.is_set()):
+            raise ModelDownloadCancelled("Download cancelled.")
+        if unsupported:
+            raise _RangeUnsupported()
+        if errors:
+            raise errors[0]
+        for index, start, end in pending:
+            part = _download_part_path(destination, index)
+            if not part.is_file() or part.stat().st_size != end - start:
+                raise RuntimeError(
+                    f"{destination.name} is still missing segment bytes. "
+                    "Press Download again and it resumes from the bytes "
+                    "already on disk.")
+    while state["assembled_segments"] < len(segments):
+        _check_download_stop(cancel_event)
+        index = segments[state["assembled_segments"]][0]
+        part = _download_part_path(destination, index)
+        with open(destination, "ab") as out, open(part, "rb") as source:
+            shutil.copyfileobj(source, out, 1024 * 1024)
+            out.flush()
+            os.fsync(out.fileno())
+        state["assembled_segments"] += 1
+        _write_download_state(destination, state)
+        part.unlink()
+    local = destination.stat().st_size
+    if local != remote:
+        raise RuntimeError(f"{destination.name} stopped at {local} of "
+                           f"{remote} bytes. Press Download again and it "
+                           "resumes, not starts over.")
+    _delete_download_sidecars(destination)
+    progress.finish()
+    if local < spec.get("minimum_bytes", 1):
+        raise RuntimeError(f"{destination.name} is suspiciously small "
+                           f"({local} bytes), so it may be an error page.")
+    return {"bytes": local, "remote_bytes": remote, "skipped": False}
+
+
+def download_model_file(spec, destination, on_progress=None,
+                        cancel_event=None, remote_bytes="auto", retries=4):
+    """One file, resumable by HTTP Range, exact-size skip and verify.
+
+    Downloads land on the real destination, exactly like the installer,
+    so a partial from either tool resumes in the other.  A known
+    remainder of at least DOWNLOAD_SEGMENT_THRESHOLD_BYTES is split into
+    segments downloaded at once (see the shared on-disk spec above); a
+    valid state file always continues segmented, an existing contiguous
+    partial becomes the prefix and only the remainder is segmented, and
+    exact-size skip applies only when no state file exists.  Smaller or
+    unknown-size files, and servers that ignore Range, stay on the
+    single-stream path.  Transient network failures retry from the bytes
+    already on disk; a 404 or a too-big local file is reported, not
+    retried or deleted.
+    """
+    destination = Path(destination)
+    destination.parent.mkdir(parents=True, exist_ok=True)
+    if remote_bytes == "auto":
+        remote, etag = _remote_info(spec["url"])
+    else:
+        remote, etag = remote_bytes, None
+        local = destination.stat().st_size if destination.is_file() else 0
+        if remote and (_download_state_path(destination).is_file()
+                       or (local < remote and remote - local
+                           >= DOWNLOAD_SEGMENT_THRESHOLD_BYTES)):
+            # The caller supplied the size, but a segmented resume also
+            # needs the ETag; one HEAD, and only trusted when its size
+            # does not contradict the caller's.
+            probe, probe_etag = _remote_info(spec["url"])
+            etag = probe_etag if probe in (None, remote) else None
+    state = _load_download_state(spec, destination, remote, etag)
+    if state is None and remote:
+        local = destination.stat().st_size if destination.is_file() else 0
+        if (local < remote
+                and remote - local >= DOWNLOAD_SEGMENT_THRESHOLD_BYTES):
+            state = {"version": 1, "url": spec["url"],
+                     "remote_bytes": remote, "etag": etag,
+                     "prefix_bytes": local,
+                     "segment_bytes": DOWNLOAD_SEGMENT_BYTES,
+                     "assembled_segments": 0}
+            _write_download_state(destination, state)
+            _download_parts_dir(destination).mkdir(parents=True,
+                                                   exist_ok=True)
+            if not destination.exists():
+                destination.touch()
+    if state is not None:
+        try:
+            return _download_segmented(spec, destination, state,
+                                       on_progress, cancel_event, retries)
+        except _RangeUnsupported:
+            # The server ignores Range: drop the sidecars (the destination
+            # is a valid contiguous prefix) and use the single stream.
+            remote = remote or state["remote_bytes"]
+            _delete_download_sidecars(destination)
+    attempt = 0
+    while True:
+        retry_after = None
+        try:
+            return _download_once(spec, destination, on_progress,
+                                  cancel_event, remote)
+        except (ModelDownloadCancelled, ValueError):
+            raise
+        except urllib.error.HTTPError as exc:
+            if exc.code < 500 and exc.code != 429:
+                raise RuntimeError(
+                    f"{destination.name}: server said HTTP {exc.code} "
+                    f"for {spec['url']}") from exc
+            if exc.code in (429, 503):
+                retry_after = _retry_after_seconds(exc.headers)
+            error = exc
+        except (urllib.error.URLError, ConnectionError, TimeoutError,
+                http.client.HTTPException, OSError) as exc:
+            error = exc
+        attempt += 1
+        if attempt > retries or (cancel_event is not None
+                                 and cancel_event.is_set()):
+            raise RuntimeError(
+                f"{destination.name} download failed ({error}). "
+                "Press Download again and it resumes from the bytes "
+                "already on disk.") from error
+        _download_wait(retry_after if retry_after is not None else
+                       min(30, DOWNLOAD_RETRY_DELAY_SECONDS * attempt),
+                       cancel_event)
+
+
+def _ensure_pip_packages(packages, python=None, runner=None, cfg=None):
+    """pip-install a pack's app-Python packages if they are missing.
+
+    Guarded: package names come from the internal catalog and still have
+    to match a plain name pattern (never an option, URL, or path), an
+    already-importable package is left alone, and a pip failure stops
+    the pack download with the real error rather than fetching a model
+    that could not run.  The interpreter is install.json's Python (the
+    one Setup and the launcher use) or this process; when those differ,
+    this process is ensured too, because ONNX inference runs here.
+    Returns the packages actually installed.
+    """
+    packages = list(packages or [])
+    for name in packages:
+        if not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_.-]*", str(name)):
+            raise RuntimeError(f"Refusing suspicious pip package {name!r}.")
+    if not packages:
+        return []
+    runner = runner or subprocess.run
+    if python is not None:
+        interpreters = [str(python)]
+    else:
+        chosen = (cfg if cfg is not None else install_config()).get("python")
+        interpreters = []
+        for candidate in (chosen, sys.executable):
+            if candidate and str(candidate) not in interpreters:
+                interpreters.append(str(candidate))
+    installed = []
+    probe = ("import importlib.util,sys;"
+             "sys.exit(0 if all(importlib.util.find_spec(n) for n in "
+             "sys.argv[1:]) else 1)")
+    for interpreter in interpreters:
+        check = runner([interpreter, "-s", "-c", probe] + packages,
+                       capture_output=True, text=True, timeout=120)
+        if check.returncode == 0:
+            continue
+        done = runner([interpreter, "-s", "-m", "pip", "install"]
+                      + packages, capture_output=True, text=True,
+                      timeout=900)
+        if done.returncode != 0:
+            tail = ((done.stdout or "") + (done.stderr or "")).strip()[-600:]
+            raise RuntimeError(
+                f"Installing {', '.join(packages)} into {interpreter} "
+                f"failed, so nothing was downloaded: {tail}")
+        installed.extend(p for p in packages if p not in installed)
+    return installed
+
+
+def _ensure_gguf_node(comfy, cancel_event=None, download_dir=None):
+    """Install the ComfyUI-GGUF custom node if it is missing.
+
+    Same zip and pip step as install.ps1, guarded: zip members cannot
+    escape the extract folder, an existing half-installed node folder is
+    reported instead of deleted, and a pip failure stops the pack
+    download with the real error rather than fetching 15 GB that could
+    not run.  Returns True when it newly installed the node (ComfyUI
+    then needs a restart to load it).
+    """
+    comfy = Path(comfy)
+    node_dir = comfy / "custom_nodes" / "ComfyUI-GGUF"
+    if (node_dir / "nodes.py").is_file():
+        return False
+    if node_dir.exists():
+        raise RuntimeError(
+            f"{node_dir} exists but has no nodes.py, so ComfyUI-GGUF is "
+            "half-installed. Delete that one folder by hand, then press "
+            "Download again. Nothing was changed.")
+    folder = Path(download_dir) if download_dir else ROOT_DIR / "downloads"
+    archive = folder / "ComfyUI-GGUF-main.zip"
+    download_model_file({"url": GGUF_NODE_URL, "minimum_bytes": 10_000},
+                        archive, cancel_event=cancel_event)
+    extract = Path(tempfile.mkdtemp(prefix="gguf-extract-", dir=folder))
+    try:
+        with zipfile.ZipFile(archive) as bundle:
+            for member in bundle.namelist():
+                target = (extract / member).resolve()
+                if extract.resolve() not in target.parents and target != extract.resolve():
+                    raise RuntimeError("The ComfyUI-GGUF zip contains a "
+                                       "path outside its folder; refusing "
+                                       "to extract it.")
+            bundle.extractall(extract)
+        source = next((p.parent for p in extract.rglob("nodes.py")), None)
+        if source is None:
+            raise RuntimeError("The ComfyUI-GGUF zip had no nodes.py.")
+        node_dir.parent.mkdir(parents=True, exist_ok=True)
+        shutil.move(str(source), str(node_dir))
+    finally:
+        shutil.rmtree(extract, ignore_errors=True)
+    requirements = node_dir / "requirements.txt"
+    if requirements.is_file():
+        python = install_config().get("python") or sys.executable
+        done = subprocess.run(
+            [str(python), "-s", "-m", "pip", "install", "-r",
+             str(requirements)], capture_output=True, text=True,
+            timeout=900)
+        if done.returncode != 0:
+            tail = (done.stdout + done.stderr).strip()[-600:]
+            raise RuntimeError("ComfyUI-GGUF was extracted, but installing "
+                               f"its requirements failed: {tail}")
+    return True
+
+
+MODEL_DOWNLOADS = {}
+MODEL_DOWNLOAD_LOCK = threading.Lock()
+MODEL_CANCEL_EVENTS = {}
+
+
+def _model_job_snapshot(job_id):
+    with MODEL_DOWNLOAD_LOCK:
+        job = MODEL_DOWNLOADS.get(job_id)
+        if job is None:
+            return None
+        job = dict(job, files=[dict(f) for f in job["files"]])
+    job["bytes_done"] = sum(f["bytes_done"] for f in job["files"])
+    totals = [f["bytes_total"] for f in job["files"]]
+    job["bytes_total"] = sum(totals) if totals and all(totals) else None
+    job["percent"] = (round(100.0 * job["bytes_done"] / job["bytes_total"], 1)
+                      if job["bytes_total"] else None)
+    # A finished download's elapsed stops when it did (1.4).
+    job["elapsed_seconds"] = round(
+        (job.get("finished_at") or time.time()) - job["started_at"])
+    return job
+
+
+def _model_download_worker(job_id, key, comfy, packs):
+    pack = packs[key]
+    cancel_event = MODEL_CANCEL_EVENTS.get(job_id)
+    def set_job(**values):
+        if values.get("status") in TERMINAL_JOB_STATUSES:
+            values.setdefault("finished_at", time.time())
+        with MODEL_DOWNLOAD_LOCK:
+            MODEL_DOWNLOADS[job_id].update(values)
+    def set_file(index, **values):
+        with MODEL_DOWNLOAD_LOCK:
+            MODEL_DOWNLOADS[job_id]["files"][index].update(values)
+    try:
+        node_new = False
+        if pack.get("requires_node") == "comfyui-gguf" and not gguf_node_installed(comfy):
+            set_job(message="Installing the ComfyUI-GGUF custom node "
+                            "first (zip plus its pip requirements)...")
+            node_new = _ensure_gguf_node(comfy, cancel_event)
+        if pack.get("pip_packages"):
+            set_job(message="Checking this pack's Python packages ("
+                            + ", ".join(pack["pip_packages"])
+                            + "), pip-installing any that are missing...")
+            _ensure_pip_packages(pack["pip_packages"])
+        # Exact remote sizes up front, so the bar is real bytes from the
+        # first second and finished files skip on proof, not a guess.
+        plans = []
+        for index, spec in enumerate(pack["files"]):
+            # A location with only a segmented state file still counts,
+            # and bytes on disk include parts, so the resume starts from
+            # the location that really has the most.
+            existing = [p for p in _file_locations(comfy, spec)
+                        if p.is_file() or _download_state_path(p).is_file()]
+            destination = (max(existing, key=_download_bytes_on_disk)
+                           if existing else _file_locations(comfy, spec)[0])
+            remote = _remote_size(spec["url"])
+            local = _download_bytes_on_disk(destination)
+            set_file(index, bytes_done=min(local, remote) if remote else local,
+                     bytes_total=remote)
+            plans.append((index, spec, destination, remote))
+        set_job(message=f"Downloading {pack['label']} in segments, up to "
+                        f"{DOWNLOAD_CONNECTIONS} connections across up to 4 "
+                        "files at once. Partials resume; finished files are "
+                        "skipped at exact size.")
+        errors = []
+        def fetch(plan):
+            index, spec, destination, remote = plan
+            set_file(index, state="downloading")
+            try:
+                done = download_model_file(
+                    spec, destination,
+                    on_progress=lambda n, total, i=index: set_file(
+                        i, bytes_done=n, bytes_total=total),
+                    cancel_event=cancel_event, remote_bytes=remote)
+            except ModelDownloadCancelled:
+                set_file(index, state="cancelled")
+                raise
+            except Exception as exc:
+                set_file(index, state="error", error=str(exc))
+                return str(exc)
+            for folder in spec.get("hardlink_folders") or []:
+                link = Path(comfy) / "models" / folder / spec["name"]
+                if not link.exists():
+                    try:
+                        link.parent.mkdir(parents=True, exist_ok=True)
+                        os.link(destination, link)
+                    except OSError:
+                        pass  # the real file is in models/unet either way
+            set_file(index, state="skipped" if done["skipped"] else "done",
+                     bytes_done=done["bytes"],
+                     bytes_total=done["remote_bytes"] or done["bytes"])
+            return None
+        with concurrent.futures.ThreadPoolExecutor(max_workers=4) as pool:
+            futures = [pool.submit(fetch, plan) for plan in plans]
+            for future in futures:
+                try:
+                    error = future.result()
+                except ModelDownloadCancelled:
+                    error = None
+                if error:
+                    errors.append(error)
+        if cancel_event is not None and cancel_event.is_set():
+            set_job(status="cancelled",
+                    message="Download cancelled. Partial files are kept, "
+                            "so Download again resumes them.")
+        elif errors:
+            set_job(status="error", message=" ".join(errors))
+        else:
+            set_job(status="done", message=(
+                f"{pack['label']} is installed."
+                + (" The ComfyUI-GGUF node was newly installed, so restart "
+                   "PanGen (ComfyUI) before using FLUX Fill."
+                   if node_new else
+                   " If the model chooser does not show it, close and "
+                   "reopen PanGen.")))
+    except ModelDownloadCancelled:
+        set_job(status="cancelled",
+                message="Download cancelled. Partial files are kept.")
+    except Exception as exc:
+        set_job(status="error", message=str(exc))
+
+
+def start_model_download(key, licence_accepted=False, comfy_dir=None,
+                         packs=None, profile=None):
+    """Validate, then run one pack download in a thread.  One download at
+    a time, so two packs can never race on a shared file."""
+    packs = packs if packs is not None else MODEL_PACKS
+    profile = profile or ACTIVE_PROFILE
+    if key not in packs:
+        raise ValueError(f"Unknown model pack: {key!r}")
+    pack = packs[key]
+    comfy = _comfy_dir(comfy_dir)
+    if not comfy or not comfy.is_dir():
+        raise ValueError("install.json does not point at a ComfyUI folder "
+                         "this app can see. Run PanGen-Setup-1.4.exe "
+                         "first.")
+    if pack.get("profiles") and profile not in pack["profiles"]:
+        raise ValueError(f"{pack['label']} is for the "
+                         f"{'/'.join(pack['profiles'])} profile only; this "
+                         f"install is {profile}. Nothing was downloaded.")
+    licence = pack.get("licence") or {}
+    if licence.get("requires_acceptance") and licence_accepted is not True:
+        raise ValueError(f"{pack['label']} is under the "
+                         f"{licence.get('name', 'model licence')} "
+                         f"({licence.get('text', '')}) Tick the licence "
+                         "box to confirm you accept it first. Nothing was "
+                         "downloaded.")
+    with MODEL_DOWNLOAD_LOCK:
+        running = [j for j in MODEL_DOWNLOADS.values()
+                   if j["status"] == "running"]
+        if running:
+            raise ValueError(f"{running[0]['label']} is already "
+                             "downloading. One pack at a time, so shared "
+                             "files never race.")
+        job_id = uuid.uuid4().hex
+        MODEL_CANCEL_EVENTS[job_id] = threading.Event()
+        MODEL_DOWNLOADS[job_id] = {
+            "id": job_id, "pack": key, "label": pack["label"],
+            "status": "running", "message": "Starting...",
+            "started_at": time.time(),
+            "files": [{"name": spec["name"], "shared": bool(spec.get("shared")),
+                       "state": "queued", "bytes_done": 0,
+                       "bytes_total": None, "error": None}
+                      for spec in pack["files"]],
+        }
+    threading.Thread(target=_model_download_worker,
+                     args=(job_id, key, comfy, packs), daemon=True).start()
+    return job_id
+
+
+# ---------------------------------------------------------------------------
+# Painted-mask edit, AI upscale, AI background removal
+#
+# Masked edit adapts this app's own FLUX.1 Fill graph (same clip order,
+# guidance, DifferentialDiffusion) with LoadImageMask and noise_mask=True.
+# Upscale is ComfyUI core nodes only.  Background removal is direct ONNX
+# in this process, CPU, with the model file owned by the model manager
+# under ComfyUI models/background_removal/ purely so one catalog, one
+# downloader, and one remover cover it.  numpy and onnxruntime are
+# imported lazily, so the app still starts without them.
+# ---------------------------------------------------------------------------
+
+def _payload_image(payload, label, field="image_base64"):
+    encoded = payload.get(field) if isinstance(payload, dict) else None
+    if not encoded:
+        raise ValueError(f"Add an image first — {label} needs one.")
+    if not isinstance(encoded, str):
+        raise ValueError(f"That {label} image data could not be read.")
+    try:
+        raw = base64.b64decode("".join(encoded.split()), validate=True)
+    except Exception:
+        raise ValueError(
+            f"That {label} image data could not be read — it may be "
+            "incomplete. Add the file again.") from None
+    return _decode_image_bytes(raw, label)
+
+def resolve_mask_model(requested=None, profile=None, cfg=None):
+    """The FLUX.1 Fill model for a masked edit, or a clear refusal.
+
+    The Extend chooser may sit on Qwen; that is not an error here, the
+    best installed FLUX Fill is picked instead.  An explicitly chosen
+    FLUX Fill that is missing keeps the chooser's exact error.  A
+    Klein-only (or Qwen-only) install is told which pack to add: there is
+    no verified Klein mask graph, so this never falls back to a
+    whole-frame Klein edit.
+    """
+    profile = profile or ACTIVE_PROFILE
+    options = {o["key"]: o for o in wallpaper_models(profile, cfg)}
+    flux = [options[k] for k in WALLPAPER_MODEL_ORDER[profile]
+            if options[k].get("engine") != "qwen"]
+    wanted = (requested or "").strip().lower()
+    if wanted and wanted not in options:
+        raise ValueError(f"Unknown wallpaper model: {requested!r}")
+    if wanted in {o["key"] for o in flux}:
+        chosen = resolve_wallpaper_model(wanted, profile, cfg)
+    else:
+        chosen = next((o for o in flux if o["installed"]), None)
+        if chosen is None:
+            # A GGUF without its shared files should say "incomplete"
+            # and name them below, not pretend nothing is there.
+            chosen = next((o for o in flux if o.get("any_present")), None)
+        if chosen is None and any(o["installed"] is None for o in flux):
+            chosen = flux[0]  # ComfyUI folder unknown; do not lock out
+        if chosen is None:
+            toggle = flux[0]["installer_toggle"]
+            raise ValueError(
+                "Masked edit needs FLUX.1 Fill, and no FLUX Fill model "
+                "is installed. FLUX.2 Klein and Qwen cannot do a painted "
+                f'mask in this app. Download or resume "{toggle}" in Models, or '
+                f'run PanGen-Setup-1.4.exe again and turn on '
+                f'"{toggle}".')
+    comfy = _comfy_dir(cfg=cfg)
+    if comfy and comfy.is_dir():
+        pack = MODEL_PACKS["flux_fill_" + chosen["key"]]
+        missing = [f["name"] for f in
+                   (_file_status(comfy, s) for s in pack["files"])
+                   if not f["installed"]]
+        if missing:
+            raise ValueError(
+                f'"{chosen["installer_toggle"]}" is incomplete, so '
+                f"masked edit cannot run. Missing or partial: "
+                f"{', '.join(missing)}. Download or resume "
+                f'"{chosen["installer_toggle"]}" in Models.')
+    return chosen
+
+
+MASK_MAX_LONG_SIDE = 2560
+MASK_MIN_SHORT_SIDE = 128
+
+
+def mask_generation_size(size, profile=None, resolution="standard"):
+    """Source and mask share this exact size: aspect kept, 16px grid.
+
+    Pixel cap alone was not a guard: a 20000x100 banner stayed an
+    enormous, 80px-tall canvas.  The long side is capped too, and a
+    canvas whose short side would fall below 128px is refused plainly
+    instead of being sent to FLUX Fill to fail or smear.  A small image
+    is never blown up beyond rounding to the 16px grid.
+    """
+    profile = profile or ACTIVE_PROFILE
+    try:
+        width, height = int(size[0]), int(size[1])
+    except (TypeError, ValueError, IndexError):
+        raise ValueError("Image dimensions must be positive") from None
+    if min(width, height) <= 0:
+        raise ValueError("Image dimensions must be positive")
+    cap = (MASK_SAFE_PIXELS if str(resolution).lower() == "safe"
+           else MASK_MAX_PIXELS)[profile]
+    scale = min(1.0, (cap / (width * height)) ** 0.5,
+                MASK_MAX_LONG_SIDE / max(width, height))
+    dims = [max(16, round(v * scale / 16) * 16) for v in (width, height)]
+    while ((dims[0] * dims[1] > cap or max(dims) > MASK_MAX_LONG_SIDE)
+           and max(dims) > 16):
+        dims[dims.index(max(dims))] -= 16  # rounding up never beats a cap
+    if min(dims) < MASK_MIN_SHORT_SIDE:
+        raise ValueError(
+            f"That image is too small or too extreme in shape for a "
+            f"painted-mask edit: {width}x{height} would generate at "
+            f"{dims[0]}x{dims[1]}, below the {MASK_MIN_SHORT_SIDE}px "
+            "short-side floor. Use a less extreme image, or Extend it "
+            "into a fixed frame first.")
+    return tuple(dims)
+
+def prepare_mask(mask, source_size, generation_size,
+                 feather=MASK_DEFAULT_FEATHER, grow=MASK_GROW_PX):
+    """White = edit, at generation size, grown then feathered.
+
+    The painted area grows about 8 generation pixels so the transition
+    sits in newly generated paint rather than on the object edge, then a
+    Gaussian feather (the UI slider, 0-16) softens it.  This one
+    feathered mask goes to the model AND drives the final composite, so
+    what the model was allowed to change is exactly what is kept.
+    """
+    feather = max(0.0, min(16.0, float(feather)))
+    mask = mask.convert("L")
+    if mask.size != tuple(source_size):
+        mask = mask.resize(tuple(source_size), Image.NEAREST)
+    mask = mask.point(lambda v: 255 if v > 32 else 0)
+    if mask.getextrema()[1] == 0:
+        raise ValueError("The painted mask is empty. Paint the area to "
+                         "change first.")
+    if mask.size != tuple(generation_size):
+        mask = mask.resize(tuple(generation_size), Image.NEAREST)
+        if mask.getextrema()[1] == 0:
+            raise ValueError("That painted area is too small to survive "
+                             "the generation size. Paint a larger area.")
+    for _ in range(int(grow)):  # 3x3 max, 8 times = 8px, faster than 17x17
+        mask = mask.filter(ImageFilter.MaxFilter(3))
+    if feather:
+        mask = mask.filter(ImageFilter.GaussianBlur(feather))
+    return mask
+
+
+def composite_masked_edit(original, generated, feathered_mask):
+    """Generated paint inside the feathered mask, original everywhere
+    else, at the exact original size.  Bilinear mask sizing, not Lanczos:
+    Lanczos ringing would put faint non-zero mask where the original must
+    stay pixel-exact.
+
+    A transparent original is blended in premultiplied space, so the
+    RGB hidden under its alpha cannot tint the feathered seam; where
+    the mask is solidly 0 or 255 the exact original/generated pixels
+    are put back, so premultiply rounding never touches them."""
+    if generated.size != original.size:
+        generated = generated.resize(original.size, Image.LANCZOS)
+    mask = feathered_mask
+    if mask.size != original.size:
+        mask = mask.resize(original.size, Image.BILINEAR)
+    if original.mode != "RGBA":
+        return Image.composite(generated.convert(original.mode),
+                               original, mask)
+    paint = generated.convert("RGBA")
+    blended = Image.composite(paint.convert("RGBa"),
+                              original.convert("RGBa"),
+                              mask).convert("RGBA")
+    blended.paste(original, mask=mask.point(lambda v: 255 if v == 0 else 0))
+    blended.paste(paint, mask=mask.point(lambda v: 255 if v == 255 else 0))
+    return blended
+
+
+def build_mask_workflow(image_name, mask_name, prompt, seed, steps=28,
+                        guidance=30.0, profile=None, model=None):
+    """FLUX.1 Fill GGUF inpainting: this app's outpaint graph with a
+    painted LoadImageMask instead of ImagePadForOutpaint, and
+    noise_mask=True (the mask, not a pad, decides what is regenerated).
+    Source and mask arrive pre-sized identical on a 16px grid."""
+    profile = profile or ACTIVE_PROFILE
+    cfg = PROFILES[profile]
+    workflow = {
+        "1": {"class_type": "UnetLoaderGGUF", "inputs": {
+            "unet_name": (model or {}).get("file", cfg["unet"])}},
+        "2": {"class_type": "DualCLIPLoader", "inputs": {
+            # Same established order as build_workflow: clip-l, t5.
+            "clip_name1": MODEL_FILES["clip_l"],
+            "clip_name2": MODEL_FILES["t5"],
+            "type": "flux", "device": cfg["clip_device"]}},
+        "3": {"class_type": "VAELoader",
+              "inputs": {"vae_name": MODEL_FILES["vae"]}},
+        "4": {"class_type": "LoadImage", "inputs": {"image": image_name}},
+        "5": {"class_type": "LoadImageMask", "inputs": {
+            "image": mask_name, "channel": "red"}},
+        "6": {"class_type": "CLIPTextEncode",
+              "inputs": {"text": prompt, "clip": ["2", 0]}},
+        "7": {"class_type": "FluxGuidance", "inputs": {
+            "conditioning": ["6", 0], "guidance": float(guidance)}},
+        "8": {"class_type": "ConditioningZeroOut",
+              "inputs": {"conditioning": ["7", 0]}},
+        "9": {"class_type": "DifferentialDiffusion",
+              "inputs": {"model": ["1", 0], "strength": 1.0}},
+        "10": {"class_type": "InpaintModelConditioning", "inputs": {
+            "positive": ["7", 0], "negative": ["8", 0], "vae": ["3", 0],
+            "pixels": ["4", 0], "mask": ["5", 0], "noise_mask": True}},
+        "11": {"class_type": "KSampler", "inputs": {
+            "model": ["9", 0], "seed": int(seed), "steps": int(steps),
+            "cfg": 1.0, "sampler_name": "euler", "scheduler": "normal",
+            "positive": ["10", 0], "negative": ["10", 1],
+            "latent_image": ["10", 2], "denoise": 1.0}},
+        "12": {"class_type": "VAEDecode",
+               "inputs": {"samples": ["11", 0], "vae": ["3", 0]}},
+        "13": {"class_type": "SaveImage", "inputs": {
+            "images": ["12", 0], "filename_prefix": "mask_edit"}},
+    }
+    if cfg["tiled_vae"]:
+        workflow["12"] = {"class_type": "VAEDecodeTiled", "inputs": {
+            "samples": ["11", 0], "vae": ["3", 0], "tile_size": 512,
+            "overlap": 64, "temporal_size": 64, "temporal_overlap": 8}}
+    return workflow
+
+
+def upscale_model_def(key=None):
+    key = str(key or "realesrgan").strip().lower()
+    if key not in UPSCALE_MODELS:
+        raise ValueError(f"Unknown upscale model: {key!r}")
+    return dict(UPSCALE_MODELS[key], key=key)
+
+
+def is_ultrawide_upscale_frame(size):
+    """A smaller 32:9 desktop frame the native 4x pass can cover.
+
+    PanGen's own 3754x1056 Extend result is the normal case.  The 1%
+    aspect tolerance also accepts the nearby generation grids
+    (3760x1056, 2496x704), while 21:9 and 16:9 stay out.  A frame so
+    small that 7680x2160 would be over 4x is out too: the model makes
+    4x, and this app never stretches past it."""
+    try:
+        width, height = int(size[0]), int(size[1])
+    except (TypeError, ValueError, IndexError):
+        return False
+    target_w, target_h = UPSCALE_ULTRAWIDE_TARGET
+    return (0 < width < target_w and 0 < height < target_h
+            and target_w <= width * 4 and target_h <= height * 4
+            and abs((width / height) / (32 / 9) - 1)
+            <= UPSCALE_ULTRAWIDE_TOLERANCE)
+
+
+def default_upscale_scale(size=None, is_batch=False):
+    """The composer's default, mirrored in windows/NativeLogic.cs.
+
+    One 32:9 frame defaults to panhead2016's exact 7680x2160 monitor file.
+    Everything else -- iPhone, iPad, portrait, and every batch, mixed
+    or not -- defaults to 2x, so a queue never gets 7680 forced onto
+    it because one photo happened to be ultrawide."""
+    return (UPSCALE_ULTRAWIDE_SCALE
+            if not is_batch and is_ultrawide_upscale_frame(size) else "2")
+
+
+def upscale_plan(size, scale="2", target_width=None):
+    """Native 4x and exact final sizes.  2x, the full 4x, exact
+    7680x2160 for a smaller 32:9 frame, or a custom width with the
+    aspect preserved; anything over 4x is refused, never quietly
+    stretched past what the model made, and huge outputs are refused
+    with the numbers.  Every target starts from the same native 4x
+    model pass; under-4x targets are sized down from it."""
+    width, height = int(size[0]), int(size[1])
+    if min(width, height) <= 0:
+        raise ValueError("Image dimensions must be positive")
+    wanted = str(scale or "2").strip().lower().rstrip("x")
+    if wanted in ("2", "4"):
+        factor = int(wanted)
+        final = (width * factor, height * factor)
+        label = f"{factor}x"
+    elif wanted == UPSCALE_ULTRAWIDE_SCALE:
+        if not is_ultrawide_upscale_frame((width, height)):
+            raise ValueError(
+                f"7680x2160 ultrawide is for a smaller 32:9 frame the "
+                f"4x model can cover; this image is {width}x{height}. "
+                f"Pick 2x, the full 4x, or a custom width instead.")
+        # Exact by construction, never rounded from the aspect:
+        # 3754x1056 lands on 7680x2160, not 7508x2112 or 7680x2161.
+        final = UPSCALE_ULTRAWIDE_TARGET
+        label = "7680x2160 ultrawide (exact)"
+    elif wanted == "custom":
+        try:
+            target = int(target_width)
+        except (TypeError, ValueError):
+            raise ValueError("Enter a custom target width in pixels "
+                             "first.") from None
+        if target <= width:
+            raise ValueError(
+                f"A custom upscale width must be larger than the image "
+                f"({width}px wide); {target}px is not an upscale.")
+        if target > width * 4:
+            raise ValueError(
+                f"{target}px is more than 4x this {width}px image "
+                f"({width * 4}px). The model makes 4x and this app will "
+                "not stretch past it. Pick 4x or a width up to "
+                f"{width * 4}px, or upscale the result again.")
+        final = (target, max(1, round(height * target / width)))
+        label = f"custom {target}px wide"
+    else:
+        raise ValueError(
+            f"This backend does not know the upscale size {scale!r} "
+            f"the window sent (it knows 2x, 4x, "
+            f"{UPSCALE_ULTRAWIDE_SCALE} and custom). If PanGen was "
+            f"just updated, close it and open it again so the backend "
+            f"restarts too.")
+    native = (width * 4, height * 4)
+    if final[0] * final[1] > UPSCALE_MAX_FINAL_PIXELS:
+        raise ValueError(
+            f"That final file would be {final[0]}x{final[1]} "
+            f"({final[0] * final[1] / 1e6:.0f} MP), over the "
+            f"{UPSCALE_MAX_FINAL_PIXELS // 1_000_000} MP cap. Pick a "
+            "smaller target or a smaller image.")
+    if native[0] * native[1] > UPSCALE_MAX_NATIVE_PIXELS:
+        raise ValueError(
+            f"The model's native 4x pass would be {native[0]}x"
+            f"{native[1]} ({native[0] * native[1] / 1e6:.0f} MP), over "
+            f"the {UPSCALE_MAX_NATIVE_PIXELS // 1_000_000} MP safety "
+            "cap even though the final file is smaller. Use a smaller "
+            "image.")
+    return {"native": native, "final": final, "label": label,
+            "factor": round(final[0] / width, 4)}
+
+
+def build_upscale_workflow(image_name, model_file, final_size=None,
+                           native_size=None):
+    """ComfyUI core only: UpscaleModelLoader + ImageUpscaleWithModel
+    (which tiles internally), plus an area ImageScale to the exact
+    target when the target is under the native 4x."""
+    workflow = {
+        "1": {"class_type": "LoadImage", "inputs": {"image": image_name}},
+        "2": {"class_type": "UpscaleModelLoader",
+              "inputs": {"model_name": model_file}},
+        "3": {"class_type": "ImageUpscaleWithModel", "inputs": {
+            "upscale_model": ["2", 0], "image": ["1", 0]}},
+    }
+    last = "3"
+    if final_size and tuple(final_size) != tuple(native_size or ()):
+        workflow["4"] = {"class_type": "ImageScale", "inputs": {
+            "image": ["3", 0], "upscale_method": "area",
+            "width": int(final_size[0]), "height": int(final_size[1]),
+            "crop": "disabled"}}
+        last = "4"
+    workflow[str(int(last) + 1)] = {"class_type": "SaveImage", "inputs": {
+        "images": [last, 0], "filename_prefix": "ai_upscale"}}
+    return workflow
+
+
+def _require_pack_file(pack_key, filename, cfg=None):
+    """(comfy, status); status is None when the ComfyUI folder is
+    unknown, so a guess never locks the user out of a ComfyUI tool."""
+    comfy = _comfy_dir(cfg=cfg)
+    if not comfy or not comfy.is_dir():
+        return comfy, None
+    spec = next(s for s in MODEL_PACKS[pack_key]["files"]
+                if s["name"] == filename)
+    return comfy, _file_status(comfy, spec)
+
+
+def require_upscale_model(key=None, cfg=None):
+    model = upscale_model_def(key)
+    _, status = _require_pack_file("ai_upscale", model["file"], cfg)
+    if status is not None and not status["installed"]:
+        raise ValueError(
+            f'"{UPSCALE_INSTALLER_TOGGLE}" is not installed '
+            f"({model['file']} is {status['state']} in ComfyUI "
+            f"models/upscale_models), so AI upscale cannot run. "
+            f'Download "{UPSCALE_INSTALLER_TOGGLE}" in Models, or run '
+            f"PanGen-Setup-1.4.exe again and turn on "
+            f'"{UPSCALE_INSTALLER_TOGGLE}".')
+    return model
+
+
+def require_background_model(cfg=None):
+    """The BiRefNet file on disk.  Unlike a ComfyUI tool this runs in
+    this process, so an unknown ComfyUI folder is a real refusal."""
+    comfy, status = _require_pack_file(
+        "ai_background_removal", BACKGROUND_MODEL_FILE, cfg)
+    if status is None:
+        raise ValueError(
+            "install.json does not point at a ComfyUI folder this app "
+            f'can see, so the "{BACKGROUND_INSTALLER_TOGGLE}" model '
+            "cannot be found. Run PanGen-Setup-1.4.exe first.")
+    if not status["installed"]:
+        raise ValueError(
+            f'"{BACKGROUND_INSTALLER_TOGGLE}" is not installed '
+            f"({BACKGROUND_MODEL_FILE} is {status['state']} in ComfyUI "
+            f"models/{BACKGROUND_MODEL_FOLDER}), so the AI cutout "
+            f'cannot run. Download "{BACKGROUND_INSTALLER_TOGGLE}" in '
+            "Models (about 224 MB, plus the CPU onnxruntime package), "
+            "or run PanGen-Setup-1.4.exe again and turn on "
+            f'"{BACKGROUND_INSTALLER_TOGGLE}". The solid-background '
+            "flood fill works without it.")
+    return Path(status["path"])
+
+
+def _installed_background_model(cfg=None):
+    """The installed BiRefNet file, or None -- never a refusal.
+
+    Just the logo checks this before Klein runs: a missing or partial
+    pack is a disclosed key-cleanup / flood-fill fallback in the route
+    note and the result, not a failure discovered after a GPU pass.
+    The same catalog status Models uses decides, so a still-downloading
+    file is not a model here either.
+    """
+    _comfy, status = _require_pack_file(
+        "ai_background_removal", BACKGROUND_MODEL_FILE, cfg)
+    if status is None or not status["installed"]:
+        return None
+    return Path(status["path"])
+
+
+def _numpy():
+    try:
+        import numpy
+    except ImportError as exc:
+        raise RuntimeError(
+            "numpy is not in this app's Python, so the AI cutout cannot "
+            "run. It normally ships with ComfyUI's Python; reinstalling "
+            f'"{BACKGROUND_INSTALLER_TOGGLE}" in Models pip-installs '
+            "onnxruntime, which brings numpy with it.") from exc
+    return numpy
+
+
+def birefnet_preprocess(image):
+    """The author's recipe: squish to 1024x1024 bilinear (aspect not
+    kept, on purpose), /255, ImageNet mean/std, NCHW float32."""
+    np = _numpy()
+    rgb, _ = flatten_on_white(image)
+    squished = rgb.resize((1024, 1024), Image.BILINEAR)
+    array = np.asarray(squished).astype(np.float32) / 255.0
+    mean = np.array([0.485, 0.456, 0.406], dtype=np.float32)
+    std = np.array([0.229, 0.224, 0.225], dtype=np.float32)
+    array = (array - mean) / std
+    return np.ascontiguousarray(array.transpose(2, 0, 1)[None],
+                                dtype=np.float32)
+
+
+def birefnet_matte(output, size):
+    """Model output to an L matte at the original size.  Logits or an
+    already-sigmoid matte are told apart by range."""
+    np = _numpy()
+    array = np.asarray(output, dtype=np.float32).squeeze()
+    if array.ndim != 2:
+        raise RuntimeError(f"BiRefNet returned shape {array.shape}, not "
+                           "a single matte.")
+    if float(array.min()) < 0.0 or float(array.max()) > 1.0:
+        array = 1.0 / (1.0 + np.exp(-np.clip(array, -30.0, 30.0)))
+    matte = Image.fromarray(
+        np.round(np.clip(array, 0.0, 1.0) * 255).astype(np.uint8), "L")
+    return matte if matte.size == tuple(size) else matte.resize(
+        tuple(size), Image.BILINEAR)
+
+
+_BIREFNET_SESSIONS = {}
+_BIREFNET_LOCK = threading.Lock()
+
+
+def _birefnet_session(path):
+    """Cached CPU ONNX session, so a 50-photo batch loads 224 MB once."""
+    path = Path(path)
+    key = (str(path), path.stat().st_mtime, path.stat().st_size)
+    with _BIREFNET_LOCK:
+        if key in _BIREFNET_SESSIONS:
+            return _BIREFNET_SESSIONS[key]
+        try:
+            import importlib
+            importlib.invalidate_caches()  # a just-pip-installed package
+            import onnxruntime
+        except ImportError as exc:
+            raise RuntimeError(
+                "onnxruntime (CPU) is not in this app's Python, so the "
+                f'AI cutout cannot run. Download "{BACKGROUND_INSTALLER_TOGGLE}" '
+                "in Models and it pip-installs onnxruntime for you, or "
+                f"run: {sys.executable} -s -m pip install onnxruntime"
+            ) from exc
+        session = onnxruntime.InferenceSession(
+            str(path), providers=["CPUExecutionProvider"])
+        _BIREFNET_SESSIONS.clear()
+        _BIREFNET_SESSIONS[key] = session
+        return session
+
+
+def remove_background_ai(image, session=None, model_path=None):
+    """Original RGB untouched, alpha = matte x any alpha already there."""
+    if session is None:
+        session = _birefnet_session(model_path or require_background_model())
+    try:
+        input_name = session.get_inputs()[0].name
+    except Exception:
+        input_name = "input"
+    outputs = session.run(None, {input_name: birefnet_preprocess(image)})
+    matte = birefnet_matte(outputs[0] if isinstance(outputs, (list, tuple))
+                           else outputs, image.size)
+    result = image.convert("RGBA")
+    result.putalpha(ImageChops.multiply(result.getchannel("A"), matte))
+    return result
+
+
+def wallpaper_steps(supplied=None, engine="flux"):
+    """Blank steps means auto: Qwen 25, FLUX Fill 28.  Klein is fixed at 4
+    in its own workers and never reaches this."""
+    if supplied is None or (isinstance(supplied, str)
+                            and not supplied.strip()):
+        return 25 if engine == "qwen" else 28
+    if isinstance(supplied, bool):
+        raise ValueError("Steps must be a whole number, or blank for auto.")
+    try:
+        if isinstance(supplied, float) and not supplied.is_integer():
+            raise ValueError
+        steps = int(str(supplied).strip(), 10) if isinstance(supplied, str) else int(supplied)
+    except (TypeError, ValueError, OverflowError):
+        raise ValueError("Steps must be a whole number, or blank for auto.") from None
+    return max(10, min(60, steps))
+
+
+def _job_worker(job_id, payload):
+    try:
+        source, flattened = flatten_on_white(_payload_image(payload, "Extend"))
+        preset_key = payload.get("preset", "iphone")
+        if preset_key not in PRESETS:
+            raise ValueError("Unknown preset or resolution mode")
+        model = resolve_wallpaper_model(payload.get("model") or None)
+        if not installed_modes()["wallpaper"] and model.get("installed") is not True:
+            raise ValueError(
+                f'"{model["installer_toggle"]}" is not installed, so '
+                f'Make wallpaper cannot run. Download '
+                f'"{model["installer_toggle"]}" in Models, or run '
+                f'PanGen-Setup-1.4.exe again and turn it on there.')
+        mode_key = resolve_mode_key(
+            preset_key, payload.get("resolution") or payload.get("mode"),
+            engine=model.get("engine", "flux"))
+        attempts = max(1, min(6, int(payload.get("attempts", 1))))
+        steps = wallpaper_steps(payload.get("steps"), model.get("engine"))
+        guidance = max(1.0, min(60.0, float(payload.get("guidance") or 30)))
+        seed = _parse_seed(payload.get("seed"))
+        raw_prompt = payload.get("prompt") or ""
+        if not isinstance(raw_prompt, str):
+            raise ValueError("Prompt must be text.")
+        prompt = wallpaper_prompt(raw_prompt)
+        auto_fallback = bool(payload.get("auto_fallback", True))
+        ultrawide_7680 = bool(payload.get("ultrawide_7680", False))
+        if model.get("engine") == "qwen":
+            # The route decides the words; OOM Safe below reuses this
+            # exact prompt and model, never a different route.
+            prompt = qwen_prompt_for_variant(raw_prompt, _qwen_variant(model))
+        cancel_event = CANCEL_EVENTS.get(job_id)
+        tracker = ProgressTracker(job_id, attempts)
+        out_dir = require_output_folder()  # one snapshot for the whole job
+        results = []
+        actual_mode = mode_key
+        def _generate(mode, this_seed):
+            if model.get("engine") == "qwen":
+                return generate_qwen_one(
+                    source, preset_key, mode, prompt, this_seed, steps,
+                    ultrawide_7680, tracker.update, model=model,
+                    cancel_event=cancel_event)
+            return generate_one(
+                source, preset_key, mode, prompt, this_seed, steps,
+                guidance, ultrawide_7680, tracker.update, model=model,
+                cancel_event=cancel_event)
+        for attempt in range(attempts):
+            this_seed = _seed_offset(seed, attempt)
+            if cancel_event is not None and cancel_event.is_set():
+                raise GenerationCancelled("Cancelled.")
+            tracker.update(
+                f"Candidate {attempt + 1} of {attempts}, seed {this_seed}, "
+                f"{model['label']}...",
+                {"candidate": attempt + 1, "phase": "starting"})
+            try:
+                image, info = _generate(actual_mode, this_seed)
+            except GenerationCancelled:
+                raise
+            except Exception as exc:
+                if (is_oom(exc) and model.get("engine") == "qwen"
+                        and _qwen_variant(model) == "v1"):
+                    # Standard already IS the ~1 MP Safe canvas for v1;
+                    # an identical retry would only OOM again slowly.
+                    raise ComfyError(
+                        "The Qwen v1 test ran out of VRAM on its roughly "
+                        "1 MP safe canvas (Standard and Safe are the same "
+                        "canvas there), so PanGen did not retry the "
+                        "identical pass. Close other GPU programs, or "
+                        "use a Qwen v2 route in Safe mode.") from exc
+                if auto_fallback and actual_mode != "safe" and is_oom(exc):
+                    actual_mode = "safe"
+                    tracker.restart_candidate()
+                    tracker.update(
+                        f"{model['label']} ran out of VRAM. Retrying once "
+                        "in Safe mode on the same route; the result will "
+                        "be labelled with the resolution actually generated.",
+                        {"model_key": model.get("key"),
+                         "qwen_variant": model.get("qwen_variant")})
+                    image, info = _generate(actual_mode, this_seed)
+                    info["oom_fallback_from"] = mode_key
+                else:
+                    raise
+            _check_cancelled(cancel_event)
+            token = (model.get("filename_token") or
+                     WALLPAPER_MODEL_DEFS.get(model.get("key"), {}).get(
+                         "filename_token"))
+            parts = ([preset_key, token, actual_mode]
+                     if model.get("engine") == "qwen" and token
+                     else [preset_key, actual_mode])
+            name = make_output_name(parts, this_seed,
+                                    payload.get("source_name", ""),
+                                    output_dir=out_dir, data_dir=APP_DATA_DIR)
+            path = out_dir / name
+            save_output_png(image, path)
+            info.update({"file": name, "kind": "extend", "output": preset_key,
+                         "seed": this_seed, "steps": steps,
+                         "guidance": guidance, "prompt": prompt,
+                         "prompt_sent": prompt,
+                         "prompt_route": info.get(
+                             "prompt_route", model.get("prompt_route")),
+                         "model_label": info.get("model_label", model.get("label")),
+                         "passes": info.get("passes", info.get("outpaint_passes")),
+                         "input_transparency_flattened_on_white": flattened,
+                         "source_name": payload.get("source_name") or None})
+            _write_sidecar(out_dir / (name + ".json"), info)
+            _record_history_quietly(info, payload)
+            results.append(info)
+            _set_job(job_id, results=results)
+        tracker.finish("Done. The real photo was composited back over its exact rectangle.")
+        _set_job(job_id, status="done")
+    except GenerationCancelled:
+        _set_job(job_id, status="cancelled",
+                 message="Cancelled. ComfyUI was told to interrupt; finished candidates, if any, are kept below.")
+    except Exception as exc:  # shown in the local UI, not swallowed
+        _set_job(job_id, status="error", message=str(exc))
+
+
+def _klein_worker(job_id,payload,kind):
+    try:
+        require_klein()
+        attempts=max(1,min(8,int(payload.get("attempts",4 if kind=="logo" else 1))))
+        # Klein is distilled: Create is fixed at 4 steps.  The legacy
+        # Logo/General endpoints keep their old 1-8 override.
+        steps=4 if kind=="create" else max(1,min(8,int(payload.get("steps") or 4)))
+        seed=_parse_seed(payload.get("seed"))
+        resolution=(payload.get("resolution") or "standard").lower()
+        plan=None; final_size=None
+        if kind=="logo":
+            shape=payload.get("shape","wide"); sizes=LOGO_SIZES[ACTIVE_PROFILE]
+            if shape not in sizes: raise ValueError("Unknown logo shape")
+            prompt=logo_prompt(payload.get("text",""),payload.get("theme",""),
+                payload.get("style","retro_pinball"),payload.get("colours",""),payload.get("background","white"))
+            standard,safe=sizes[shape]
+            size,mode=(safe,"safe") if resolution=="safe" else (standard,"standard")
+        elif payload.get("output"):
+            prompt=general_prompt(payload.get("prompt",""),payload.get("style","none"))
+            plan=create_size_plan(payload["output"],resolution=resolution)
+            shape=plan["output"]; size=plan["native"]; safe=plan["safe_native"]
+            standard=size; mode=plan["mode"]
+            final_size=plan["final"] if plan["kind"]=="fixed" else None
+        else:
+            shape=payload.get("shape","square"); sizes=GENERAL_SIZES[ACTIVE_PROFILE]
+            if shape not in sizes: raise ValueError("Unknown aspect preset")
+            prompt=general_prompt(payload.get("prompt",""),payload.get("style","none"))
+            standard,safe=sizes[shape]
+            size,mode=(safe,"safe") if resolution=="safe" else (standard,"standard")
+        cancel_event=CANCEL_EVENTS.get(job_id); tracker=ProgressTracker(job_id,attempts)
+        out_dir=require_output_folder(); results=[]
+        for attempt in range(attempts):
+            this_seed=seed+attempt; fallback=False
+            if cancel_event is not None and cancel_event.is_set(): raise GenerationCancelled("Cancelled.")
+            state={"candidate":attempt+1,"passes_total":1,"pass_current":1,"step":0,
+                   "steps":steps,"phase":"generating","step_progress":False}
+            label=(f"{kind.title()} candidate {attempt+1} of {attempts}, seed {this_seed}, "
+                   f"native {size[0]}x{size[1]}"
+                   +(f", final file {final_size[0]}x{final_size[1]}" if final_size else "")+". ")
+            tracker.update(label+"Starting...",dict(state))
+            def _step(value,maximum,state=state,label=label):
+                state.update(step=value,steps=maximum,step_progress=True)
+                tracker.update(label+f"Step {value} of {maximum}.",dict(state))
+            def _run():
+                return run_comfy(build_klein_workflow(prompt,this_seed,steps,size,prefix=kind),
+                    lambda m:tracker.update(label+m,dict(state)),
+                    on_step=_step,cancel_event=cancel_event,on_feed=feed_callback(state))
+            try:
+                image=_run()
+            except GenerationCancelled:
+                raise
+            except Exception as exc:
+                if not (is_oom(exc) and size!=safe): raise
+                size,mode,fallback=safe,"safe",True
+                tracker.restart_candidate(); state.update(step=0,step_progress=False,passes_total=1,pass_current=1)
+                tracker.update(f"Ran out of VRAM. Retrying in Safe {size[0]}x{size[1]}...",dict(state))
+                image=_run()
+            tracker.update(label+"Finished.",dict(state,step=state["steps"],pass_completed=1))
+            native_size=image.size
+            if final_size and image.size!=final_size:
+                image=image.resize(final_size,Image.LANCZOS)
+            name=make_output_name([kind,shape,mode],this_seed,payload.get("source_name",""),output_dir=out_dir,data_dir=APP_DATA_DIR)
+            save_output_png(image, out_dir/name)
+            info={"file":name,"kind":kind,"shape":shape,"output":shape,"mode":mode,"seed":this_seed,"steps":steps,
+                  "cfg":1.0,"prompt":prompt,"hardware_profile":ACTIVE_PROFILE,
+                  "model_file":KLEIN_FILES["unet"],"model":"FLUX.2 Klein 4B distilled FP8 (Apache 2.0)",
+                  "native_generation_resolution":list(native_size),"final_file_resolution":list(image.size),
+                  "vector_output":False,"source_name":payload.get("source_name") or None}
+            if plan and plan["kind"]=="fixed":
+                info["final_sizing"]="Lanczos resize from the disclosed native generation; not native generation at the final size and not an AI upscale"
+            if fallback: info["oom_fallback_from"]=list(standard)
+            if kind=="logo":
+                info["exact_text_requested"]=payload.get("text","")
+                info["text_caveat"]="AI text can misspell; check spelling. Raster PNG, not vector."
+            if payload.get("transparent"):
+                tname=name[:-4]+"-transparent.png"
+                cutout,key=make_transparent_background(image)
+                save_output_png(cutout, out_dir/tname)
+                info["transparent_file"]=tname
+                info["transparency"]=((f"{key['label']} cleanup: Klein painted a {key['kind']} screen instead of transparency, so it was keyed out with its outline; the original PNG is kept")
+                    if key else "best-effort flood fill from a plain solid background only; Klein output itself is opaque and the original PNG is kept")
+            _write_sidecar(out_dir/(name+".json"),info)
+            _record_history_quietly(info,payload)
+            results.append(info); _set_job(job_id,results=results)
+        tracker.finish("Done. Check logo spelling letter by letter." if kind=="logo" else "Done.")
+        _set_job(job_id,status="done")
+    except GenerationCancelled:
+        _set_job(job_id,status="cancelled",message="Cancelled. ComfyUI was told to interrupt; finished candidates, if any, are kept below.")
+    except Exception as exc:
+        _set_job(job_id,status="error",message=str(exc))
+
+
+
+def _edit_worker(job_id, payload):
+    try:
+        require_klein()
+        prompt = (payload.get("prompt") or "").strip()
+        if not prompt:
+            raise ValueError("Describe the edit first.")
+        opened = _payload_image(payload, "Edit")
+        original_size = opened.size
+        source, flattened = flatten_on_white(opened)
+        resolution = (payload.get("resolution") or "standard").lower()
+        megapixels = 0.6 if resolution == "safe" else 1.0
+        estimate = validate_edit_size(original_size, megapixels)
+        attempts = max(1, min(6, int(payload.get("attempts", 1))))
+        seed = _parse_seed(payload.get("seed"))
+        cancel_event = CANCEL_EVENTS.get(job_id)
+        tracker = ProgressTracker(job_id, attempts)
+        out_dir = require_output_folder()  # one snapshot for the whole job
+        name_in = upload_image(source, f"klein_edit_{uuid.uuid4().hex[:12]}.png")
+        results = []
+        for attempt in range(attempts):
+            this_seed = _seed_offset(seed, attempt)
+            fallback = False
+            if cancel_event is not None and cancel_event.is_set():
+                raise GenerationCancelled("Cancelled.")
+            state = {"candidate": attempt + 1, "passes_total": 1,
+                     "pass_current": 1, "step": 0, "steps": 4,
+                     "phase": "generating", "step_progress": False}
+            label = (f"Edit candidate {attempt + 1} of {attempts}, seed "
+                     f"{this_seed}, Klein reference edit at {megapixels:g} MP "
+                     f"(native about {estimate[0]}x{estimate[1]}), final "
+                     f"file {original_size[0]}x{original_size[1]} exact. "
+                     + ("Transparent input was flattened onto white. "
+                        if flattened else ""))
+            tracker.update(label + "Starting...", dict(state))
+            def _step(value, maximum, state=state, label=label):
+                state.update(step=value, steps=maximum, step_progress=True)
+                tracker.update(label + f"Step {value} of {maximum}.", dict(state))
+            def _run():
+                return run_comfy(
+                    build_klein_edit_workflow(name_in, prompt, this_seed,
+                                              megapixels=megapixels),
+                    lambda m: tracker.update(label + m, dict(state)),
+                    on_step=_step, cancel_event=cancel_event,
+                    on_feed=feed_callback(state))
+            try:
+                image = _run()
+            except GenerationCancelled:
+                raise
+            except Exception as exc:
+                if not (is_oom(exc) and megapixels > 0.6):
+                    raise
+                megapixels, fallback = 0.6, True
+                estimate = edit_native_estimate(original_size, megapixels)
+                tracker.restart_candidate()
+                state.update(step=0, step_progress=False, passes_total=1,
+                             pass_current=1)
+                tracker.update(
+                    "Ran out of VRAM. Retrying once at 0.6 MP; the result "
+                    "will be labelled with the size actually generated.",
+                    dict(state))
+                image = _run()
+            tracker.update(label + "Finished.",
+                           dict(state, step=state["steps"], pass_completed=1))
+            native_size = image.size  # actual, never the estimate
+            if image.size != original_size:
+                image = image.resize(original_size, Image.LANCZOS)
+            mode = "safe" if megapixels <= 0.6 else "standard"
+            name = make_output_name(["edit", mode], this_seed,
+                                    payload.get("source_name", ""),
+                                    output_dir=out_dir, data_dir=APP_DATA_DIR)
+            save_output_png(image, out_dir / name)
+            info = {
+                "file": name, "kind": "edit", "output": "original",
+                "mode": mode, "seed": this_seed, "steps": 4, "cfg": 1.0,
+                "prompt": prompt, "hardware_profile": ACTIVE_PROFILE,
+                "model_file": KLEIN_FILES["unet"],
+                "model": "FLUX.2 Klein 4B distilled FP8 (Apache 2.0)",
+                "method": "official ComfyUI Klein ReferenceLatent image edit; "
+                          "the whole frame is regenerated from the reference",
+                "megapixels": megapixels,
+                "native_generation_resolution": list(native_size),
+                "final_file_resolution": list(image.size),
+                "original_size": list(original_size),
+                "final_sizing": "Lanczos back to the exact original size; "
+                                "native generation was about "
+                                f"{megapixels:g} MP",
+                "input_transparency_flattened_on_white": flattened,
+                "caveat": "Exact text, spelling, colours, and untouched "
+                          "details can drift because the whole frame is "
+                          "regenerated. Output is opaque. Proofread logos "
+                          "letter by letter.",
+                "vector_output": False,
+                "source_name": payload.get("source_name") or None,
+            }
+            if fallback:
+                info["oom_fallback_from"] = "1.0 MP"
+            if payload.get("transparent"):
+                tname = name[:-4] + "-transparent.png"
+                cutout, key = make_transparent_background(image)
+                save_output_png(cutout, out_dir / tname)
+                info["transparent_file"] = tname
+                info["transparency"] = (
+                    f"{key['label']} cleanup: Klein painted a "
+                    f"{key['kind']} screen instead of transparency, so "
+                    "it was keyed out with its outline; the original PNG "
+                    "is kept" if key else
+                    "best-effort flood fill from a plain solid background "
+                    "only; Klein output itself is opaque and the original "
+                    "PNG is kept")
+            _write_sidecar(out_dir / (name + ".json"), info)
+            _record_history_quietly(info, payload)
+            results.append(info)
+            _set_job(job_id, results=results)
+        tracker.finish("Done. Klein regenerated the whole frame, so check "
+                       "text, colours, and details you wanted kept.")
+        _set_job(job_id, status="done")
+    except GenerationCancelled:
+        _set_job(job_id, status="cancelled",
+                 message="Cancelled. ComfyUI was told to interrupt; finished candidates, if any, are kept below.")
+    except Exception as exc:
+        _set_job(job_id, status="error", message=str(exc))
+
+
+def _mask_worker(job_id, payload):
+    try:
+        prompt = (payload.get("prompt") or "").strip()
+        if not prompt:
+            raise ValueError("Describe what should be in the painted "
+                             "area first.")
+        if not payload.get("mask_base64"):
+            raise ValueError("Paint the area to change first.")
+        opened = _payload_image(payload, "Paint area")
+        original_size = opened.size
+        source, flattened = flatten_on_white(opened)
+        # The composite keeps the real original, alpha included; only
+        # the model's copy is flattened onto white.
+        original = opened.convert("RGBA") if flattened else source
+        mask = _payload_image(payload, "painted mask", field="mask_base64")
+        model = resolve_mask_model(payload.get("model") or None)
+        resolution = (payload.get("resolution") or "standard").lower()
+        mode = "safe" if resolution == "safe" else "standard"
+        generation = mask_generation_size(original_size, resolution=mode)
+        feather = payload.get("mask_feather")
+        feather = MASK_DEFAULT_FEATHER if feather in (None, "") else \
+            max(0.0, min(16.0, float(feather)))
+        feathered = prepare_mask(mask, original_size, generation, feather)
+        attempts = max(1, min(6, int(payload.get("attempts", 1))))
+        steps = wallpaper_steps(payload.get("steps"), "flux")
+        guidance = max(1.0, min(60.0, float(payload.get("guidance") or 30)))
+        seed = _parse_seed(payload.get("seed"))
+        cancel_event = CANCEL_EVENTS.get(job_id)
+        tracker = ProgressTracker(job_id, attempts)
+        out_dir = require_output_folder()  # one snapshot for the whole job
+        token = uuid.uuid4().hex[:12]
+        name_in = upload_image(source.resize(generation, Image.LANCZOS),
+                               f"mask_edit_{token}.png")
+        mask_in = upload_image(feathered.convert("RGB"),
+                               f"mask_edit_mask_{token}.png")
+        results = []
+        for attempt in range(attempts):
+            this_seed = _seed_offset(seed, attempt)
+            if cancel_event is not None and cancel_event.is_set():
+                raise GenerationCancelled("Cancelled.")
+            state = {"candidate": attempt + 1, "passes_total": 1,
+                     "pass_current": 1, "step": 0, "steps": steps,
+                     "phase": "generating", "step_progress": False}
+            label = (f"Masked edit candidate {attempt + 1} of {attempts}, "
+                     f"seed {this_seed}, {model['label']}, native "
+                     f"{generation[0]}x{generation[1]}, final file "
+                     f"{original_size[0]}x{original_size[1]} exact. ")
+            tracker.update(label + "Starting...", dict(state))
+            def _step(value, maximum, state=state, label=label):
+                state.update(step=value, steps=maximum, step_progress=True)
+                tracker.update(label + f"Step {value} of {maximum}.",
+                               dict(state))
+            generated = run_comfy(
+                build_mask_workflow(name_in, mask_in, prompt, this_seed,
+                                    steps, guidance, model=model),
+                lambda m: tracker.update(label + m, dict(state)),
+                on_step=_step, cancel_event=cancel_event,
+                on_feed=feed_callback(state))
+            tracker.update(label + "Finished.",
+                           dict(state, step=state["steps"], pass_completed=1))
+            image = composite_masked_edit(original, generated, feathered)
+            name = make_output_name(["mask-edit", mode], this_seed,
+                                    payload.get("source_name", ""),
+                                    output_dir=out_dir, data_dir=APP_DATA_DIR)
+            save_output_png(image, out_dir / name)
+            info = {
+                "file": name, "kind": "mask_edit", "output": "original",
+                "mode": mode, "seed": this_seed, "steps": steps,
+                "cfg": 1.0, "guidance": guidance, "prompt": prompt,
+                "hardware_profile": ACTIVE_PROFILE,
+                "model_file": model["file"], "model": model["label"],
+                "model_key": model["key"],
+                "method": "FLUX.1 Fill LoadImageMask inpainting, "
+                          "noise_mask=True, DifferentialDiffusion; the "
+                          "same feathered mask composites the original "
+                          "back, pixel-exact outside the transition",
+                "mask_grow_generation_px": MASK_GROW_PX,
+                "mask_feather_generation_px": feather,
+                "native_generation_resolution": list(generated.size),
+                "planned_generation_resolution": list(generation),
+                "final_file_resolution": list(image.size),
+                "original_size": list(original_size),
+                "model_input_transparency_flattened_on_white": flattened,
+                "original_alpha_preserved_outside_mask": flattened,
+                "caveat": "Only the painted area, grown and feathered, "
+                          "is generated, at the disclosed native size and "
+                          "sized back. FLUX Fill wants a description of "
+                          "what should be in the area, not an instruction; "
+                          "text and faces inside the mask can still come "
+                          "out wrong. Judge the seam at zoom.",
+                "vector_output": False,
+                "source_name": payload.get("source_name") or None,
+            }
+            _write_sidecar(out_dir / (name + ".json"), info)
+            _record_history_quietly(info, payload)
+            results.append(info)
+            _set_job(job_id, results=results)
+        tracker.finish("Done. Outside the feathered mask this is your "
+                       "original, pixel-exact; judge the seam at zoom.")
+        _set_job(job_id, status="done")
+    except GenerationCancelled:
+        _set_job(job_id, status="cancelled",
+                 message="Cancelled. ComfyUI was told to interrupt; finished candidates, if any, are kept below.")
+    except Exception as exc:
+        _set_job(job_id, status="error", message=str(exc))
+
+
+def _tool_tracker(job_id, phase, message):
+    """One indeterminate pass: phase and elapsed are real, a percent
+    would not be."""
+    tracker = ProgressTracker(job_id, 1)
+    state = {"candidate": 1, "passes_total": 1, "pass_current": 1,
+             "step": 0, "phase": phase, "step_progress": False,
+             "indeterminate": True}
+    tracker.update(message, dict(state))
+    return tracker, state
+
+
+def _upscale_rgb(rgba, reach=48):
+    """The RGB an upscale model may see: visible colours exact, the
+    transparent surround filled with the nearest visible colour.
+
+    The model and the area ImageScale after it are 3-channel and the
+    alpha is reattached afterwards, so whatever sits under alpha=0
+    bleeds into the semi-transparent edge -- garbage bars would tint
+    it magenta, plain black or white would halo it.  Extending the
+    letter's own colours outward (48px, far past the model's local
+    edge and the downscale kernel) leaves the edge the letter's
+    colour; farther out is black, and the saved PNG zeroes alpha=0
+    anyway.  Breadth-first from the boundary only, so a mostly
+    transparent logo costs its edge band, not its whole area."""
+    width = rgba.width
+    alpha = rgba.getchannel("A")
+    known = bytearray(alpha.tobytes().translate(
+        bytes(0 if v == 0 else 1 for v in range(256))))
+    data = bytearray(_zero_transparent_rgb(rgba).convert("RGB").tobytes())
+    # Boundary = visible minus its erosion, found in C, not per pixel.
+    solid = alpha.point(lambda v: 255 if v else 0)
+    boundary = ImageChops.subtract(solid, solid.filter(ImageFilter.MinFilter(3)))
+    queue = deque(m.start() for m in re.finditer(rb"\xff", boundary.tobytes()))
+    for _ in range(reach):
+        if not queue:
+            break
+        for _ in range(len(queue)):
+            i = queue.popleft()
+            x = i % width
+            for j in ((i - 1 if x else -1), (i + 1 if x < width - 1 else -1),
+                      i - width, i + width):
+                if 0 <= j < len(known) and not known[j]:
+                    known[j] = 1
+                    data[3 * j:3 * j + 3] = data[3 * i:3 * i + 3]
+                    queue.append(j)
+    return Image.frombytes("RGB", rgba.size, bytes(data))
+
+
+def _upscale_worker(job_id, payload):
+    try:
+        opened = _payload_image(payload, "Upscale")
+        model = require_upscale_model(payload.get("upscale_model"))
+        plan = upscale_plan(opened.size, payload.get("upscale_scale", "2"),
+                            payload.get("upscale_width"))
+        rgba = _transparent_rgba(opened)
+        alpha = rgba.getchannel("A") if rgba is not None else None
+        # Never the bare RGB under the alpha: see _upscale_rgb.
+        rgb = _upscale_rgb(rgba) if rgba is not None else opened.convert("RGB")
+        cancel_event = CANCEL_EVENTS.get(job_id)
+        label = (f"AI upscale {plan['label']} with {model['label']}, "
+                 f"native {plan['native'][0]}x{plan['native'][1]}, final "
+                 f"{plan['final'][0]}x{plan['final'][1]}. ")
+        tracker, state = _tool_tracker(
+            job_id, "uploading", label + "Uploading to ComfyUI...")
+        out_dir = require_output_folder()  # one snapshot for the whole job
+        name_in = upload_image(rgb, f"ai_upscale_{uuid.uuid4().hex[:12]}.png")
+        state["phase"] = "upscaling on the GPU (no sampler steps to count)"
+        tracker.update(label + "Upscaling on your GPU...", dict(state))
+        image = run_comfy(
+            build_upscale_workflow(name_in, model["file"], plan["final"],
+                                   plan["native"]),
+            lambda m: tracker.update(label + m, dict(state)),
+            cancel_event=cancel_event)
+        returned = image.size
+        if image.size != plan["final"]:
+            image = image.resize(plan["final"], Image.LANCZOS)
+        if alpha is not None:
+            image = image.convert("RGBA")
+            image.putalpha(alpha.resize(plan["final"], Image.LANCZOS))
+        _check_cancelled(cancel_event)
+        state["phase"] = "saving"
+        tracker.update(label + "Saving...", dict(state))
+        name = make_output_name(
+            ["upscale", model["key"],
+             f"{plan['final'][0]}x{plan['final'][1]}"], None,
+            payload.get("source_name", ""), output_dir=out_dir,
+            data_dir=APP_DATA_DIR)
+        save_output_png(image, out_dir / name)
+        info = {
+            "file": name, "kind": "upscale", "output": "upscale",
+            "mode": plan["label"], "seed": None, "prompt": "",
+            "hardware_profile": ACTIVE_PROFILE,
+            "model_file": model["file"], "model": model["label"],
+            "model_key": None, "upscale_model": model["key"],
+            "licence": model["licence"],
+            "method": "ComfyUI core UpscaleModelLoader + "
+                      "ImageUpscaleWithModel (tiles internally)"
+                      + ("" if plan["final"] == plan["native"] else
+                         ", then area ImageScale to the exact target"),
+            "native_generation_resolution": list(plan["native"]),
+            "comfyui_returned_resolution": list(returned),
+            "final_file_resolution": list(image.size),
+            "original_size": list(opened.size),
+            "upscale_factor": plan["factor"],
+            "alpha_preserved": alpha is not None,
+            "caveat": "A real 4x model pass, never stretched past 4x. "
+                      "It invents plausible detail, not true detail, and "
+                      "can look waxy or crunchy on faces and text. "
+                      "Transparency is Lanczos-sized and reattached, so "
+                      "cutout edges can halo slightly.",
+            "vector_output": False,
+            "source_name": payload.get("source_name") or None,
+        }
+        _write_sidecar(out_dir / (name + ".json"), info)
+        _record_history_quietly(info, dict(payload, prompt=""))
+        _set_job(job_id, results=[info])
+        tracker.finish("Done. Invented detail, not true detail — judge "
+                       "faces and text at zoom.")
+        _set_job(job_id, status="done")
+    except GenerationCancelled:
+        _set_job(job_id, status="cancelled",
+                 message="Cancelled. ComfyUI was told to interrupt.")
+    except Exception as exc:
+        _set_job(job_id, status="error", message=str(exc))
+
+
+def _cut_out_background(opened, method, cancel_event=None, notify=None,
+                        model_path=None):
+    """The one Remove background cutout, shared by that tool and stage
+    2 of Just the logo, so the two can never drift apart.
+
+    A confident key screen outranks everything: the AI matte keeps the
+    screen's outline around and between letters and the flood fill
+    never reaches a counter, so both would hand back the fringe the
+    cleanup exists to remove.  ``method`` is the tool's own "ai" /
+    "solid", or "auto" for Just the logo: BiRefNet when the preflight
+    found it installed, otherwise the solid flood fill, truthfully
+    labelled a fallback.  An installed BiRefNet that errors in "auto"
+    (a missing onnxruntime, say) also falls back to the flood fill --
+    Klein was told to paint one flat colour, the opaque intermediate
+    is kept either way, and the error is recorded in the result --
+    while the explicit AI tool still surfaces its error plainly.
+    ``notify(phase, message)`` is the caller's progress.
+    """
+    notify = notify or (lambda phase, message: None)
+    _check_cancelled(cancel_event)
+    key = detect_key_screen(opened)
+    _check_cancelled(cancel_event)
+    if key:
+        notify(f"cleaning up the {key['kind']} screen",
+               f"{key['kind'].title()}-screen cleanup: the screen, "
+               "its glow and the outline it leaves between and around "
+               "the letters are being taken out...")
+        image = remove_key_screen(opened, key)
+        _check_cancelled(cancel_event)
+        return {
+            "image": image, "key": key,
+            "method_used": f"{key['label']}-cleanup",
+            "native": opened.size,
+            "model_label": f"{key['kind'].title()}-screen cleanup (automatic)",
+            "model_file": None, "birefnet_error": None,
+            "detail": (f"confident {key['label']} spotted on the border "
+                       f"(median {tuple(key['colour'])}): sure screen "
+                       "anywhere in the frame, the tinted glow and soft "
+                       "edges unmixed from the nearest letter and local "
+                       "screen colours, leftover screen colour clamped "
+                       "out, letter interiors untouched"),
+            "caveat": (f"Artwork the same colour as the {key['kind']} "
+                       "screen, or lettering that colour with no outline "
+                       "between it and the screen, goes with the screen "
+                       "-- no keyer can tell them apart. Everything "
+                       "else keeps its own colours.")}
+
+    def flood(fallback=None, birefnet_error=None):
+        notify("flood-filling from the border",
+               ("BiRefNet could not run, so the solid-background flood "
+                "fill is removing the flat background instead..."
+                if birefnet_error else
+                "Solid-background flood fill: only background connected "
+                "to an edge is removed..."))
+        image = _flood_fill_transparent(opened, cancel_event=cancel_event)
+        _check_cancelled(cancel_event)
+        return {
+            "image": image, "key": None,
+            "method_used": ("solid-flood-fill-fallback" if fallback
+                            else "solid-flood-fill"),
+            "native": opened.size,
+            "model_label": ("Solid-background flood fill (fallback)"
+                            if fallback else "Solid-background flood fill"),
+            "model_file": None, "birefnet_error": birefnet_error,
+            "detail": ("border-voted solid-background flood fill, "
+                       "tolerance 32; enclosed areas stay"
+                       + (f"; fallback because {fallback}" if fallback
+                          else "")),
+            "caveat": ("Best on one flat colour. A busy or gradient "
+                       "background, or a subject touching an edge in a "
+                       "similar colour, will leak or eat edges.")}
+
+    def ai(path):
+        notify("loading BiRefNet (cached after the first photo)",
+               "Loading BiRefNet on CPU...")
+        session = _birefnet_session(path)
+        _check_cancelled(cancel_event)
+        notify("running BiRefNet on CPU (no steps to count)",
+               "Running BiRefNet on CPU, 1024x1024 matte, "
+               "original colours kept...")
+        image = remove_background_ai(opened, session=session)
+        # One ONNX call cannot be interrupted mid-inference; the
+        # cancel lands here, before anything is saved.
+        _check_cancelled(cancel_event)
+        return {
+            "image": image, "key": None, "method_used": "birefnet",
+            "native": (1024, 1024),
+            "model_label": "BiRefNet-general-lite (MIT, CPU ONNX)",
+            "model_file": BACKGROUND_MODEL_FILE, "birefnet_error": None,
+            "detail": ("1024x1024 squished matte, ImageNet normalisation, "
+                       "matte sized back and multiplied into any existing "
+                       "alpha; visible colours untouched, fully "
+                       "transparent pixels zeroed"),
+            "caveat": ("The matte is made at 1024x1024, so hair and fine "
+                       "edges on a large photo are softer than the photo. "
+                       "For a logo on one flat colour the flood fill is "
+                       "usually cleaner.")}
+
+    if method == "solid":
+        return flood()
+    if method == "ai":
+        return ai(model_path or require_background_model())
+    if method != "auto":
+        raise ValueError(f"Unknown background method: {method!r}")
+    if not model_path:
+        return flood(fallback="BiRefNet is not installed and Klein did "
+                              "not paint a confident key screen")
+    try:
+        return ai(model_path)
+    except GenerationCancelled:
+        raise
+    except Exception as exc:
+        _check_cancelled(cancel_event)
+        return flood(fallback="the installed BiRefNet could not run",
+                     birefnet_error=str(exc))
+
+
+def _background_worker(job_id, payload):
+    try:
+        opened = _payload_image(payload, "Remove background")
+        method = str(payload.get("background_method") or "ai").lower()
+        if method not in ("ai", "solid"):
+            raise ValueError(f"Unknown background method: {method!r}")
+        cancel_event = CANCEL_EVENTS.get(job_id)
+        out_dir = require_output_folder()  # one snapshot for the whole job
+        tracker = state = None
+
+        def notify(phase, message):
+            nonlocal tracker, state
+            if tracker is None:
+                tracker, state = _tool_tracker(job_id, phase, message)
+            else:
+                state["phase"] = phase
+                tracker.update(message, dict(state))
+
+        cut = _cut_out_background(opened, method, cancel_event, notify)
+        image, key = cut["image"], cut["key"]
+        native, detail = cut["native"], cut["detail"]
+        model_label, model_file = cut["model_label"], cut["model_file"]
+        _check_cancelled(cancel_event)
+        state["phase"] = "saving"
+        tracker.update("Saving the transparent PNG...", dict(state))
+        name = make_output_name(
+            ["background", key["label"] if key else method], None,
+            payload.get("source_name", ""), output_dir=out_dir,
+            data_dir=APP_DATA_DIR)
+        save_output_png(image, out_dir / name)
+        info = {
+            "file": name, "kind": "background", "output": "background",
+            "mode": key["label"] if key else method, "seed": None,
+            "prompt": "",
+            "hardware_profile": ACTIVE_PROFILE,
+            "model_file": model_file, "model": model_label,
+            "model_key": None, "background_method": method,
+            "background_cleanup": key["label"] if key else None,
+            "method": detail,
+            "native_generation_resolution": list(native),
+            "final_file_resolution": list(image.size),
+            "original_size": list(opened.size),
+            "caveat": cut["caveat"],
+            "vector_output": False,
+            "source_name": payload.get("source_name") or None,
+        }
+        _write_sidecar(out_dir / (name + ".json"), info)
+        _record_history_quietly(info, dict(payload, prompt=""))
+        _set_job(job_id, results=[info])
+        tracker.finish(
+            f"Done. {key['kind'].title()}-screen cleanup: transparent "
+            "PNG at the original size, outline taken out between and "
+            "around the letters; check the edges at zoom." if key else
+            "Done. Transparent PNG at the original size; check the "
+            "edges at zoom.")
+        _set_job(job_id, status="done")
+    except GenerationCancelled:
+        _set_job(job_id, status="cancelled",
+                 message="Cancelled. Nothing was saved for this photo.")
+    except Exception as exc:
+        _set_job(job_id, status="error", message=str(exc))
+
+
+def _logo_worker(job_id, payload):
+    """Just the logo: Klein isolation, then background removal, one job.
+
+    Everything that can refuse does so before Klein runs -- Klein
+    installed, the image, its size, seed, trim choice and the output
+    folder snapshot -- and BiRefNet is checked then too, so a missing
+    pack is a disclosed key-cleanup / flood fallback, never a late
+    failure.  The key colour is chosen from the source itself (a
+    green logo never gets a green screen), the opaque Klein picture is
+    saved untrimmed as the fallback before stage 2, and a cancelled or
+    failed candidate never claims a final.
+    """
+    try:
+        require_klein()
+        extra = payload.get("prompt")
+        if extra is None:
+            extra = ""
+        if not isinstance(extra, str):
+            raise ValueError("The extra instructions must be text.")
+        if not extra.strip():
+            extra = ""  # optional: blank is the normal one-press run
+        trim = _trim_logo_option(payload.get("trim_logo"))
+        opened = _payload_image(payload, "Just the logo")
+        original_size = opened.size
+        source, flattened = flatten_on_white(opened)
+        resolution = (payload.get("resolution") or "standard").lower()
+        megapixels = 0.6 if resolution == "safe" else 1.0
+        estimate = validate_edit_size(original_size, megapixels)
+        attempts = max(1, min(6, int(payload.get("attempts", 1))))
+        seed = _parse_seed(payload.get("seed"))
+        background_model = _installed_background_model()
+        cancel_event = CANCEL_EVENTS.get(job_id)
+        _check_cancelled(cancel_event)
+        tracker = ProgressTracker(job_id, attempts)
+        out_dir = require_output_folder()  # one snapshot for the whole job
+        key_colour = choose_logo_key_colour(opened)
+        prompt_sent = logo_extraction_prompt(key_colour["kind"], extra)
+        name_in = upload_image(
+            source, f"just_the_logo_{uuid.uuid4().hex[:12]}.png")
+        results = []
+        for attempt in range(attempts):
+            this_seed = _seed_offset(seed, attempt)
+            fallback = False
+            _check_cancelled(cancel_event)
+            state = {"candidate": attempt + 1, "passes_total": 2,
+                     "pass_current": 1, "stage_current": 1,
+                     "stage_total": 2, "step": 0, "steps": 4,
+                     "phase": "generating", "step_progress": False}
+
+            def stage1_label():
+                return (f"Just the logo candidate {attempt + 1} of "
+                        f"{attempts}, seed {this_seed}. 1 of 2 — Klein "
+                        f"isolating the logo on a {key_colour['label']} "
+                        f"screen at {megapixels:g} MP (native about "
+                        f"{estimate[0]}x{estimate[1]}), then sized back "
+                        f"to {original_size[0]}x{original_size[1]} exact. "
+                        + ("Transparent input was flattened onto white. "
+                           if flattened else ""))
+
+            label = stage1_label()
+            tracker.update(label + "Starting...", dict(state))
+
+            def _step(value, maximum, state=state):
+                state.update(step=value, steps=maximum, step_progress=True)
+                tracker.update(label + f"Step {value} of {maximum}.",
+                               dict(state))
+
+            def _run():
+                return run_comfy(
+                    build_klein_edit_workflow(name_in, prompt_sent,
+                                              this_seed,
+                                              megapixels=megapixels),
+                    lambda m: tracker.update(label + m, dict(state)),
+                    on_step=_step, cancel_event=cancel_event,
+                    on_feed=feed_callback(state))
+
+            try:
+                image = _run()
+            except GenerationCancelled:
+                raise
+            except Exception as exc:
+                if not (is_oom(exc) and megapixels > 0.6):
+                    raise
+                megapixels, fallback = 0.6, True
+                estimate = edit_native_estimate(original_size, megapixels)
+                label = stage1_label()
+                tracker.restart_candidate()
+                state.update(step=0, step_progress=False, passes_total=2,
+                             pass_current=1, stage_current=1, stage_total=2)
+                tracker.update(
+                    "Ran out of VRAM. Retrying once at 0.6 MP; the result "
+                    "will be labelled with the size actually generated.",
+                    dict(state))
+                image = _run()
+            # Cancel between the stages lands here, before anything is
+            # saved for this candidate.
+            _check_cancelled(cancel_event)
+            tracker.update(label + "Klein finished.",
+                           dict(state, step=state["steps"], pass_completed=1))
+            native_size = image.size  # actual, never the estimate
+            image = flatten_on_white(image)[0]  # Klein output is opaque
+            if image.size != original_size:
+                image = image.resize(original_size, Image.LANCZOS)
+            mode = "safe" if megapixels <= 0.6 else "standard"
+            name = make_output_name(["just-the-logo", mode], this_seed,
+                                    payload.get("source_name", ""),
+                                    output_dir=out_dir, data_dir=APP_DATA_DIR)
+            intermediate = name[:-4] + "-intermediate.png"
+            save_output_png(image, out_dir / intermediate)
+            state.update(pass_current=2, stage_current=2, step=0,
+                         step_progress=False, phase="removing background")
+            stage2 = (f"Just the logo candidate {attempt + 1} of "
+                      f"{attempts}, seed {this_seed}. 2 of 2 — removing "
+                      "background. ")
+            tracker.update(stage2 + "Checking what Klein painted...",
+                           dict(state))
+
+            def notify(phase, message, state=state, stage2=stage2):
+                state["phase"] = phase
+                tracker.update(stage2 + message, dict(state))
+
+            cut = _cut_out_background(image, "auto", cancel_event, notify,
+                                      model_path=background_model)
+            _check_cancelled(cancel_event)
+            cutout = cut["image"].convert("RGBA")
+            pre_trim_size = cutout.size
+            try:
+                if trim:
+                    final, trimmed = trim_transparent_margins(cutout)
+                else:
+                    _visible_alpha_box(cutout)
+                    final, trimmed = cutout, False
+            except ValueError as exc:
+                raise ValueError(f"{exc} The intermediate is "
+                                 f"{intermediate}.") from None
+            _check_cancelled(cancel_event)
+            save_output_png(final, out_dir / name)
+            info = {
+                "file": name, "intermediate_file": intermediate,
+                "kind": "logo", "output": "logo", "mode": mode,
+                "seed": this_seed, "steps": 4, "cfg": 1.0, "passes": 2,
+                "prompt": extra, "prompt_sent": prompt_sent,
+                "trim_logo": trim, "trimmed": trimmed,
+                "trim_padding_px": LOGO_TRIM_PADDING if trim else None,
+                "pre_trim_size": list(pre_trim_size),
+                "hardware_profile": ACTIVE_PROFILE,
+                "model_file": KLEIN_FILES["unet"],
+                "model": ("FLUX.2 Klein 4B distilled FP8 (Apache 2.0) + "
+                          + cut["model_label"]),
+                "model_key": None,
+                "method": ("1 of 2 official ComfyUI Klein ReferenceLatent "
+                           "image edit on a plain key colour, sized back "
+                           "to the exact original and kept opaque as the "
+                           "intermediate; 2 of 2 " + cut["detail"]),
+                "stage1_model": "FLUX.2 Klein 4B distilled FP8 (Apache 2.0)",
+                "stage1_model_file": KLEIN_FILES["unet"],
+                "stage1_prompt_sent": prompt_sent,
+                "stage1_key_colour": key_colour["kind"],
+                "stage1_key_colour_hex": key_colour["hex"],
+                "stage1_key_colour_rgb": list(key_colour["colour"]),
+                "stage1_key_colour_saturated_fractions":
+                    key_colour["saturated_fractions"],
+                "stage1_native_resolution": list(native_size),
+                "stage1_megapixels": megapixels,
+                "stage1_oom_fallback": fallback,
+                "stage2_method": cut["method_used"],
+                "stage2_model": cut["model_label"],
+                "stage2_model_file": cut["model_file"],
+                "stage2_detail": cut["detail"],
+                "stage2_native_resolution": list(cut["native"]),
+                "stage2_key_screen": (cut["key"]["kind"]
+                                      if cut["key"] else None),
+                "stage2_birefnet_installed": background_model is not None,
+                "stage2_birefnet_error": cut["birefnet_error"],
+                "megapixels": megapixels,
+                "native_generation_resolution": list(native_size),
+                "final_file_resolution": list(final.size),
+                "original_size": list(original_size),
+                "final_sizing": ("Klein sized Lanczos back to the exact "
+                                 "original before the background came out"
+                                 + (f", then fully transparent margins "
+                                    f"trimmed with {LOGO_TRIM_PADDING}px "
+                                    "of padding" if trim else
+                                    "; original canvas kept")),
+                "input_transparency_flattened_on_white": flattened,
+                "caveat": ("Klein regenerates the whole frame, so this "
+                           "logo is not pixel-exact: proofread the "
+                           "spelling letter by letter and check the "
+                           "colours, outline and edges at zoom. "
+                           + cut["caveat"] + " The opaque Klein "
+                           "intermediate is kept as a fallback."),
+                "vector_output": False,
+                "source_name": payload.get("source_name") or None,
+            }
+            if fallback:
+                info["oom_fallback_from"] = "1.0 MP"
+            _write_sidecar(out_dir / (name + ".json"), info)
+            history_payload = dict(payload, prompt=extra, action="logo",
+                                   trim_logo=trim)
+            if isinstance(payload.get("settings"), dict):
+                history_payload["settings"] = dict(
+                    payload["settings"], action="logo", trim_logo=trim)
+            _record_history_quietly(info, history_payload)
+            results.append(info)
+            _set_job(job_id, results=results)
+            tracker.update(
+                stage2 + f"Finished: transparent PNG "
+                f"{final.width}x{final.height}.",
+                dict(state, pass_completed=2))
+        sizes = ", ".join(f"{r['final_file_resolution'][0]}x"
+                          f"{r['final_file_resolution'][1]}" for r in results)
+        tracker.finish(
+            f"Done. Transparent logo PNG {sizes}, opaque Klein "
+            "intermediate kept beside it. Klein regenerated the whole "
+            "frame, so proofread the spelling and colours."
+            + (" BiRefNet could not run, so the solid flood fill "
+               "fallback was used; the sidecar has the error."
+               if any(r["stage2_birefnet_error"] for r in results) else ""))
+        _set_job(job_id, status="done")
+    except GenerationCancelled:
+        _set_job(job_id, status="cancelled",
+                 message="Cancelled. No final logo was saved for the "
+                         "cancelled candidate (its opaque Klein "
+                         "intermediate is in the output folder if Klein "
+                         "had finished); finished candidates, if any, "
+                         "are kept below.")
+    except Exception as exc:
+        _set_job(job_id, status="error", message=str(exc))
+
+
+def _unified_worker(job_id, payload):
+    """Route once, server-side, then run the specialised worker."""
+    try:
+        route = decide_route(bool(payload.get("image_base64")),
+                             payload.get("action", "auto"),
+                             payload.get("output", "auto"),
+                             payload.get("prompt", ""),
+                             payload.get("input_size"),
+                             has_mask=bool(payload.get("mask_base64")),
+                             is_batch=bool(payload.get("batch")),
+                             options=payload)
+    except Exception as exc:
+        _set_job(job_id, status="error", message=str(exc))
+        return
+    _set_job(job_id, route=route, message=route["note"])
+    if route["route"] == "extend":
+        _job_worker(job_id, dict(payload, preset=route["preset"]))
+    elif route["route"] == "edit":
+        _edit_worker(job_id, payload)
+    elif route["route"] == "mask_edit":
+        _mask_worker(job_id, payload)
+    elif route["route"] == "upscale":
+        _upscale_worker(job_id, payload)
+    elif route["route"] == "background":
+        _background_worker(job_id, payload)
+    elif route["route"] == "logo":
+        _logo_worker(job_id, payload)
+    else:
+        _klein_worker(job_id, dict(payload, output=route["output"]), "create")
+
+
+def _ui_preset_info():
+    info = {}
+    for key, preset in PRESETS.items():
+        flux = {}
+        for resolution in ("standard", "safe"):
+            mode_key = resolve_mode_key(key, resolution)
+            mode = preset["modes"][mode_key]
+            flux[resolution] = {"key": mode_key, "label": mode["label"],
+                                "generation": list(mode["generation"])}
+        info[key] = {
+            "label": preset["label"], "final": list(preset["final"]),
+            "anchor": preset["anchor"], "flux": flux,
+            "qwen": ({"standard": list(QWEN_SIZES[key]["full"]),
+                      "safe": list(QWEN_SIZES[key]["safe"])}
+                     if ACTIVE_PROFILE == "16gb" else None),
+            # V1 trained at <= about 1 MP: Standard is not a bigger
+            # canvas in disguise, it is the Safe canvas, said in data.
+            "qwen_v1": ({"standard": list(QWEN_SIZES[key]["safe"]),
+                         "safe": list(QWEN_SIZES[key]["safe"])}
+                        if ACTIVE_PROFILE == "16gb" else None),
+        }
+    return info
+
+
+def _ui_create_plans():
+    plans = {}
+    for output in FIXED_OUTPUTS + SHAPE_OUTPUTS:
+        plans[output] = {}
+        for resolution in ("standard", "safe"):
+            plan = create_size_plan(output, resolution=resolution)
+            plans[output][resolution] = {
+                "kind": plan["kind"], "native": list(plan["native"]),
+                "final": list(plan["final"])}
+    return plans
+
+def _active_jobs():
+    """Work a close would stop: running generation jobs (a batch item
+    in flight is one of these -- the window sends one job per photo)
+    plus running model downloads.  The only registries there are."""
+    with JOBS_LOCK:
+        generation = sum(1 for j in JOBS.values()
+                         if j.get("status") == "running")
+    with MODEL_DOWNLOAD_LOCK:
+        downloads = sum(1 for j in MODEL_DOWNLOADS.values()
+                        if j.get("status") == "running")
+    return generation + downloads
+
+
+def _active_generation_jobs():
+    with JOBS_LOCK:
+        return sum(1 for j in JOBS.values() if j.get("status") == "running")
+
+
+def _backend_identity():
+    """What the launcher compares against the file on disk, and what a
+    close needs to know before it stops anything."""
+    current = _config_fingerprint()
+    return {"version": VERSION, "app_version": VERSION,
+            "backend_build": BACKEND_BUILD, "active_jobs": _active_jobs(),
+            "profile": ACTIVE_PROFILE,
+            "config_fingerprint": CONFIG_FINGERPRINT,
+            "startup_config_fingerprint": CONFIG_FINGERPRINT,
+            "current_config_fingerprint": current,
+            "config_changed": current != CONFIG_FINGERPRINT,
+            "install_root": str(ROOT_DIR),
+            "pid": os.getpid()}
+
+
+def _ui_info():
+    """Everything the native window needs at startup, as JSON.
+
+    Exactly the values the old page used to be injected with -- profile and
+    its note, install warnings, the wallpaper model chooser and its
+    default, preset sizes and create plans -- from the same functions, so
+    the native app and the backend can never disagree about sizes or
+    models.  ``warnings`` is an alias of ``install_warnings``.
+    """
+    if ACTIVE_PROFILE == "12gb":
+        note = ("12GB profile: Klein's text encoder runs on CPU, edits "
+                "generate at about 1 MP (Safe 0.6 MP), and Create "
+                "generates bigger than 8GB (1248 square, 1632x912 "
+                "landscape) with tiled VAE and no --lowvram. "
+                "Extend is FLUX.1 Fill Q3_K_S (Q6_K at 9.86 GB would "
+                "spill on 12GB; Qwen stays 16GB-only) with CPU text "
+                "encoders and tiled VAE: iPhone 896x1952, iPad "
+                "1152x1536, ultrawide 2496x704, Mac 1632x1056, 16:9 "
+                "frames 1760x992, all native. This is NOT full-res "
+                "generation; the real photo is still composited back "
+                "at final size. Untested on a real 3060 12GB yet.")
+    elif ACTIVE_PROFILE == "8gb":
+        note = ("8GB profile: Klein's text encoder runs on CPU and edits "
+                "generate at about 1 MP (Safe 0.6 MP), so expect slower "
+                "runs and keep system RAM free. Extend is FLUX.1 Fill "
+                "Q3_K_S with CPU text encoders and tiled VAE: iPhone "
+                "768x1664, iPad 960x1280, ultrawide 2048x576, Mac "
+                "1360x880, 16:9 frames 1456x816, all native. This is "
+                "NOT full-res generation; the real photo is still "
+                "composited back at final size.")
+    else:
+        note = ("16GB+ profile: Qwen v2 Training prompt generates the "
+                "whole scene at about 1.75 MP a stage (Safe about 1 MP), "
+                "staging automatically when a frame is too extreme for "
+                "one pass; Original prompt is the manual v7 fallback, "
+                "and the v1 big-zoom-out test is one softer "
+                "about-1 MP pass. FLUX Fill "
+                "Standard is full/working resolution built strip by "
+                "strip — iPhone 1328x2864, iPad 1328x1760, ultrawide "
+                "3760x1056, Mac 3024x1968, 3840x2160, 2560x1440, "
+                "1920x1088 — and can be very slow. Direct 7680x2160 "
+                "generation is never claimed.")
+    warnings = []
+    try:
+        require_klein()
+    except ValueError as exc:
+        warnings.append(str(exc))
+    models = wallpaper_models()
+    if models and all(m["installed"] is False for m in models):
+        warnings.append(
+            'Extend has no wallpaper model. Run '
+            'PanGen-Setup-1.4.exe again and turn on '
+            + ('"Qwen 2.1 Outpaint" or "FLUX.1 Fill Q6_K".'
+               if ACTIVE_PROFILE == "16gb" else '"FLUX.1 Fill Q3_K_S".'))
+    return {"ok": True, "app": "PanGen", "profile": ACTIVE_PROFILE,
+            **_backend_identity(), "profile_note": note,
+            "install_warnings": warnings, "warnings": warnings,
+            "installed_modes": installed_modes(),
+            "wallpaper_models": models,
+            "default_wallpaper_model": default_wallpaper_model_key(),
+            "preset_info": _ui_preset_info(),
+            "create_plans": _ui_create_plans()}
+
+
+def _exit_backend_soon(delay=0.1, exit_process=os._exit):
+    """Exit after the shutdown response has left; factored out so a
+    test can prove the route without exiting the test process."""
+    timer = threading.Timer(delay, exit_process, args=(0,))
+    timer.daemon = True
+    timer.start()
+    return timer
+
+
+class Handler(BaseHTTPRequestHandler):
+    def log_message(self, *args):
+        pass
+
+    def _foreign_request(self):
+        """A browser page or rebound hostname is not the native app.
+
+        The native client sends no Origin and talks to loopback.  A
+        foreign Origin, an opaque ``null`` origin, or a non-loopback
+        Host is refused before any route can read outputs, start work
+        or shut the backend down.
+        """
+        loopback = {"127.0.0.1", "localhost", "::1"}
+        origin = self.headers.get("Origin")
+        if origin:
+            try:
+                host = urllib.parse.urlparse(origin).hostname
+            except ValueError:
+                return True
+            if host not in loopback:
+                return True
+        host_header = self.headers.get("Host")
+        if host_header:
+            try:
+                host = urllib.parse.urlparse("//" + host_header).hostname
+            except ValueError:
+                return True
+            if host not in loopback:
+                return True
+        return False
+
+    def _refuse_foreign(self):
+        if not self._foreign_request():
+            return False
+        self._send(403, {"ok": False,
+                         "error": "This local backend only answers the "
+                                  "native PanGen app."})
+        return True
+
+    def _send(self, code, body, content_type="application/json"):
+        if isinstance(body, (dict, list)):
+            body = json.dumps(body).encode()
+        elif isinstance(body, str):
+            body = body.encode()
+        self.send_response(code)
+        self.send_header("Content-Type", content_type)
+        self.send_header("Content-Length", str(len(body)))
+        self.end_headers()
+        self.wfile.write(body)
+
+    def _send_file(self, path, download_name):
+        self.send_response(200)
+        self.send_header("Content-Type", "application/zip")
+        self.send_header("Content-Length", str(Path(path).stat().st_size))
+        self.send_header("Content-Disposition",
+                         f'attachment; filename="{download_name}"')
+        self.end_headers()
+        with open(path, "rb") as handle:
+            while True:
+                chunk = handle.read(1024 * 1024)
+                if not chunk:
+                    break
+                self.wfile.write(chunk)
+
+    def do_GET(self):
+        if self._refuse_foreign():
+            return
+        parsed = urllib.parse.urlparse(self.path)
+        self.path = parsed.path
+        query = urllib.parse.parse_qs(parsed.query)
+        if self.path == "/":
+            # No webpage here, ever: this port is the native app's backend.
+            self._send(200, {"ok": True, "app": "PanGen", "version": VERSION,
+                             "app_version": VERSION,
+                             "backend": True, "profile": ACTIVE_PROFILE,
+                             "message": "This is the local backend for the "
+                                        "native PanGen app. "
+                                        "Open PanGen.exe."})
+        elif self.path == "/ui-info":
+            self._send(200, _ui_info())
+        elif self.path.startswith("/job/"):
+            job_id = self.path.split("/", 2)[2]
+            with JOBS_LOCK:
+                job = dict(JOBS.get(job_id, {"status": "error", "message": "Unknown job"}))
+            if job.get("status") == "running" and job.get("progress"):
+                job["progress"] = dict(job["progress"])
+                job["progress"]["elapsed_seconds"] = round(
+                    time.time() - job["progress"]["started_at"])
+            self._send(200, job)
+        elif self.path.startswith("/output/"):
+            # The strict output rule, not basename-and-hope: one safe
+            # PNG directly in output/, no hidden file, sidecar,
+            # traversal or symlink.
+            files = safe_output_files(
+                [urllib.parse.unquote(self.path[8:])])
+            if files:
+                self._send(200, files[0].read_bytes(), "image/png")
+            else:
+                self._send(404, {"error": "not found"})
+        elif self.path == "/output-folder":
+            self._send(200, dict(output_folder_state(), ok=True))
+        elif self.path == "/history":
+            self._send(200, {"ok": True, "history": load_history(),
+                             "limit": HISTORY_LIMIT})
+        elif self.path == "/presets":
+            self._send(200, {"ok": True, "presets": load_presets()})
+        elif self.path == "/models":
+            self._send(200, dict(model_packs_status(), ok=True))
+        elif re.fullmatch(r"/models/download/[A-Za-z0-9]+", self.path):
+            job = _model_job_snapshot(self.path.rsplit("/", 1)[1])
+            self._send(200 if job else 404,
+                       {"ok": bool(job), "job": job} if job else
+                       {"ok": False, "error": "Unknown model download."})
+        elif self.path.startswith("/thumb/"):
+            name = urllib.parse.unquote(self.path[7:])
+            try:
+                size = int((query.get("size") or [THUMBNAIL_MAX])[0])
+                thumb = output_thumbnail(name, size=size)
+            except ValueError as exc:
+                self._send(400, {"ok": False, "error": str(exc)})
+                return
+            except Exception:
+                thumb = None
+            if thumb:
+                self._send(200, thumb.read_bytes(),
+                           "image/png" if thumb.suffix == ".png"
+                           else "image/jpeg")
+            else:
+                self._send(404, {"error": "not found"})
+        elif self.path == "/health":
+            self._send(200, {"ok": True, "app": "PanGen", "comfyui": COMFY_URL, "profile": ACTIVE_PROFILE,
+                             **_backend_identity(),
+                             "installed_modes": installed_modes(),
+                             "wallpaper_models": wallpaper_models(),
+                             "default_wallpaper_model": default_wallpaper_model_key(),
+                             "logo_general_model": KLEIN_FILES["unet"],
+                             "klein_model": KLEIN_FILES["unet"]})
+        else:
+            self._send(404, {"error": "not found"})
+
+    def do_DELETE(self):
+        if self._refuse_foreign():
+            return
+        self.path = urllib.parse.urlparse(self.path).path
+        history = re.fullmatch(r"/history(?:/([A-Za-z0-9]+))?", self.path)
+        preset = re.fullmatch(r"/presets/([A-Za-z0-9]+)", self.path)
+        if history:
+            # Records only; deleting a file is POST /delete-result.
+            self._send(200, {"ok": True,
+                             "removed": delete_history(history.group(1))})
+        elif preset:
+            self._send(200, {"ok": True,
+                             "removed": delete_preset(preset.group(1))})
+        else:
+            self._send(404, {"error": "not found"})
+
+    def do_POST(self):
+        if self._refuse_foreign():
+            return
+        self.path = urllib.parse.urlparse(self.path).path
+        cancel = re.fullmatch(r"/job/([A-Za-z0-9]+)/cancel", self.path)
+        if cancel:
+            job_id = cancel.group(1)
+            event = CANCEL_EVENTS.get(job_id)
+            with JOBS_LOCK:
+                running = JOBS.get(job_id, {}).get("status") == "running"
+            if event is None or not running:
+                self._send(200, {"ok": False, "message": "That job is not running."})
+                return
+            event.set()
+            # No blind /interrupt here: it could stop somebody else's
+            # running prompt while PanGen's was only queued.  The job
+            # loop sees the event within its poll, refreshes the queue
+            # state, then deletes a pending prompt or interrupts only
+            # its own running one (_stop_comfy_prompt).
+            _set_job(job_id, message="Cancelling...")
+            self._send(200, {"ok": True, "interrupted": False})
+            return
+        model_cancel = re.fullmatch(
+            r"/models/download/([A-Za-z0-9]+)/cancel", self.path)
+        if self.path not in ("/route", "/unified", "/edit", "/generate",
+                             "/logo", "/general", "/batch-zip",
+                             "/open-output", "/history", "/presets",
+                             "/set-wallpaper", "/models/download",
+                             "/models/remove", "/decode-webp",
+                             "/delete-result", "/output-folder",
+                             "/shutdown-backend") and not model_cancel:
+            self._send(404, {"error": "not found"})
+            return
+        try:
+            length = int(self.headers.get("Content-Length", "0"))
+            if length < 0:
+                raise ValueError
+        except ValueError:
+            self._send(400, {"ok": False, "error": "That request had an invalid size."})
+            return
+        try:
+            raw = self.rfile.read(length).decode("utf-8") if length else ""
+        except UnicodeDecodeError:
+            self._send(400, {"ok": False, "error": "That request was not valid text."})
+            return
+        if self.path == "/batch-zip" and "application/x-www-form-urlencoded" in (
+                self.headers.get("Content-Type") or ""):
+            # A plain form post is still accepted alongside JSON, so a
+            # client can stream a 50-image zip to disk.
+            form = urllib.parse.parse_qs(raw)
+            try:
+                payload = {"files": json.loads((form.get("files") or ["[]"])[0])}
+            except Exception:
+                self._send(400, {"ok": False, "error": "That batch file list was not valid JSON."})
+                return
+        else:
+            try:
+                payload = json.loads(raw) if raw else {}
+            except Exception:
+                self._send(400, {"ok": False, "error": "That request was not valid JSON."})
+                return
+        if not isinstance(payload, dict):
+            self._send(400, {"ok": False, "error": "That request must be a JSON object."})
+            return
+        if self.path == "/shutdown-backend":
+            # Closing the window stops the backend (panhead2016, 2026-12-14),
+            # and an update replaces a stale one the same way.  Answer
+            # first, then leave from another thread: os._exit, because a
+            # clean server shutdown can wait on idle keep-alive
+            # connections and worker threads, and everything on disk is
+            # already written atomically (history, presets, outputs,
+            # partial downloads).  Loopback only, like the whole server.
+            # The window asks first when active_jobs says work is running.
+            self._send(200, {"ok": True, **_backend_identity(),
+                             "message": "Backend stopping."})
+            self.wfile.flush()
+            _exit_backend_soon()
+            return
+        if model_cancel:
+            event = MODEL_CANCEL_EVENTS.get(model_cancel.group(1))
+            if event is None:
+                self._send(404, {"ok": False, "error": "Unknown model download."})
+                return
+            event.set()
+            self._send(200, {"ok": True,
+                             "message": "Cancelling; partial files are kept."})
+            return
+        if self.path in ("/history", "/presets", "/set-wallpaper",
+                         "/models/download", "/models/remove"):
+            try:
+                if self.path == "/history":
+                    # Workers record history themselves; this is the
+                    # fallback for a finished output named by the client.
+                    files = safe_output_files([payload.get("file", "")])
+                    if not files:
+                        raise ValueError("That file is not an output PNG.")
+                    info = {k: payload.get(k) for k in
+                            ("kind", "output", "model", "model_key", "seed",
+                             "mode", "source_name",
+                             "native_generation_resolution",
+                             "final_file_resolution", "transparent_file",
+                             "intermediate_file", "trim_logo", "trimmed",
+                             "trim_padding_px", "pre_trim_size",
+                             "original_size", "stage1_model",
+                             "stage1_model_file", "stage1_prompt_sent",
+                             "stage1_key_colour", "stage1_key_colour_hex",
+                             "stage1_key_colour_rgb",
+                             "stage1_key_colour_saturated_fractions",
+                             "stage1_native_resolution", "stage1_megapixels",
+                             "stage1_oom_fallback", "stage2_method",
+                             "stage2_model", "stage2_model_file",
+                             "stage2_detail", "stage2_native_resolution",
+                             "stage2_key_screen",
+                             "stage2_birefnet_installed",
+                             "stage2_birefnet_error", "caveat",
+                             "prompt", "prompt_sent", "prompt_route",
+                             "model_label", "model_files", "qwen_variant",
+                             "passes", "outpaint_passes", "app_version",
+                             "version")}
+                    info["file"] = files[0].name
+                    info["output_dir"] = str(files[0].parent)
+                    if not _safe_output_name(info.get("transparent_file")):
+                        info["transparent_file"] = None
+                    if not _safe_output_name(info.get("intermediate_file")):
+                        info["intermediate_file"] = None
+                    self._send(200, {"ok": True,
+                                     "entry": record_history(info, payload)})
+                elif self.path == "/presets":
+                    self._send(200, {"ok": True, "preset": save_preset(
+                        payload.get("name"), payload.get("prompt", ""),
+                        payload.get("settings"))})
+                elif self.path == "/set-wallpaper":
+                    files = safe_output_files([payload.get("file", "")])
+                    if not files:
+                        raise ValueError("That file is not an output PNG.")
+                    ok, message = set_windows_wallpaper(files[0])
+                    self._send(200, {"ok": ok, "message": message})
+                elif self.path == "/models/download":
+                    job_id = start_model_download(
+                        payload.get("pack"),
+                        licence_accepted=payload.get("licence_accepted") is True)
+                    self._send(200, {"ok": True,
+                                     "job": _model_job_snapshot(job_id)})
+                else:  # /models/remove; confirm must be exactly true
+                    self._send(200, dict(remove_model_pack(
+                        payload.get("pack"),
+                        confirm=payload.get("confirm") is True), ok=True))
+            except ValueError as exc:
+                self._send(400, {"ok": False, "error": str(exc)})
+            return
+        if self.path == "/delete-result":
+            # The Delete button: history row and actual output file.
+            # A refused name is 400; a locked file is 409 with the
+            # history row still there to try again from.
+            if not isinstance(payload, dict):
+                self._send(400, {"ok": False,
+                                 "error": "That is not an output PNG "
+                                          "this app can delete."})
+                return
+            try:
+                self._send(200, delete_result(payload.get("file"),
+                                              payload.get("id")))
+            except ValueError as exc:
+                self._send(400, {"ok": False, "error": str(exc)})
+            except OSError as exc:
+                self._send(409, {"ok": False, "error": str(exc)})
+            return
+        if self.path == "/decode-webp":
+            try:
+                self._send(200, decode_webp_for_display(payload))
+            except ValueError as exc:
+                self._send(400, {"ok": False, "error": str(exc)})
+            return
+        if self.path == "/output-folder":
+            if _active_generation_jobs():
+                self._send(409, {"ok": False, "error":
+                                 "A generation is running, so the output "
+                                 "folder was not changed. Let it finish or "
+                                 "cancel it first."})
+                return
+            try:
+                state = set_output_folder(payload.get("path"),
+                                          reset=payload.get("reset") is True)
+            except ValueError as exc:
+                self._send(400, {"ok": False, "error": str(exc)})
+                return
+            self._send(200, dict(state, ok=True))
+            return
+        if self.path == "/open-output":
+            state = output_folder_state()
+            self._send(200, {"ok": False, "path": state["path"],
+                             "available": state["available"],
+                             "error": state["error"],
+                             "message": f"Outputs are in {state['path']}"})
+            return
+        if self.path == "/batch-zip":
+            files = payload.get("files") or []
+            if not isinstance(files, list):
+                self._send(400, {"ok": False, "error": "Batch files must be a list."})
+                return
+            if not safe_output_files(files):
+                self._send(404, {"error": "No batch files to download."})
+                return
+            handle, temp_name = tempfile.mkstemp(
+                prefix="pangen-batch-", suffix=".zip")
+            os.close(handle)
+            try:
+                write_batch_zip(files, temp_name)
+                self._send_file(temp_name, "pangen-batch.zip")
+            finally:
+                Path(temp_name).unlink(missing_ok=True)
+            return
+        if self.path == "/route":
+            try:
+                route = decide_route(bool(payload.get("has_image")),
+                                     payload.get("action", "auto"),
+                                     payload.get("output", "auto"),
+                                     payload.get("prompt", ""),
+                                     payload.get("input_size"),
+                                     has_mask=bool(payload.get("has_mask")),
+                                     is_batch=bool(payload.get("batch")),
+                                     options=payload)
+                self._send(200, dict(route, ok=True))
+            except Exception as exc:
+                self._send(200, {"ok": False, "error": str(exc)})
+            return
+        _prune_jobs()
+        job_id = uuid.uuid4().hex
+        CANCEL_EVENTS[job_id] = threading.Event()
+        with JOBS_LOCK:
+            JOBS[job_id] = {"status": "running", "message": "Starting...", "results": []}
+        if self.path == "/unified":
+            threading.Thread(target=_unified_worker, args=(job_id, payload), daemon=True).start()
+        elif self.path == "/edit":
+            threading.Thread(target=_edit_worker, args=(job_id, payload), daemon=True).start()
+        elif self.path == "/generate":
+            threading.Thread(target=_job_worker, args=(job_id, payload), daemon=True).start()
+        else:  # legacy /logo and /general, kept working
+            threading.Thread(target=_klein_worker, args=(job_id, payload, self.path[1:]), daemon=True).start()
+        self._send(200, {"job_id": job_id})
+
+
+def main():
+    # Backend only: never opens a browser or any other window, whatever
+    # the environment says.  (WALLPAPER_APP_NO_BROWSER may still be set by
+    # older scripts; it is simply irrelevant now.)  The native program
+    # starts this, waits for /health, and shows its own window.
+    OUTPUT_DIR.mkdir(parents=True, exist_ok=True)
+    server = ThreadingHTTPServer((HOST, PORT), Handler)
+    print(f"PanGen {VERSION} backend: http://{HOST}:{PORT}/")
+    print(f"ComfyUI: {COMFY_URL}")
+    server.serve_forever()
+
+
+if __name__ == "__main__":
+    main()

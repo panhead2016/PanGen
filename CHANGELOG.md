@@ -1,0 +1,461 @@
+# PanGen changelog
+
+A panhead2016 production from Panhead Industries. All rights reserved, and several lefts too. No pans were harmed, although several GPUs were asked to think very hard.
+
+## How the versions work
+
+- **0.1–0.24** are retroactive numbers for the development builds made before PanGen had proper version numbers.
+- Each separately packaged and delivered rebuild gets its own 0.x number, including builds that turned out broken and separately delivered hotfixes. Plans, research, and unbuilt ideas do not get version numbers.
+- **1.0** was the first numbered release.
+- **1.1, 1.2, 1.3, 1.4…** are smaller releases and bugfixes.
+- **2.0** will be the next major release.
+- These notes end at **PanGen 1.4**.
+
+Model weights have always downloaded separately rather than being bundled with the program. Outputs are PNG.
+
+---
+
+## 0.1 — The first local wallpaper generator
+**December 14, 2026**
+
+### Added
+- The first local ComfyUI wallpaper setup, using FLUX.1 Fill GGUF.
+- Whole-photo extension without cropping the source: generate outside the photo, then composite the original back.
+- iPhone and iPad frames centred and bottom-anchored; ultrawide working resolution of 3754×1056.
+- Full-resolution attempts for iPhone/iPad where possible, with Safe fallbacks for VRAM trouble.
+- PNG output with a JSON sidecar recording the run.
+- Installer and separately downloaded models, including the FLUX.1 Fill licence step.
+
+### Known issues
+- Eleven unit tests passed, but this build had not yet been GPU-verified when delivered.
+- Ultrawide was not generated natively at 7680×2160; the optional 7680 sizing was Lanczos only.
+- The first real one-pass portrait-to-ultrawide dock test repeated/cloned the subject into the generated sides.
+
+## 0.2 — 8 GB profile
+**December 14, 2026**
+
+### Added
+- An 8 GB VRAM profile beside the 16 GB path, using smaller native generation sizes and Safe fallbacks.
+- The same never-crop, generate-outside, original-composited-back method on both profiles.
+
+### Known issues
+- Thirteen unit tests passed; real 8 GB generation, speed, memory peaks, and seam quality were still unverified.
+- 32 GB of system RAM was strongly recommended for the 8 GB route.
+
+## 0.3 — Wallpaper, Logo, and General
+**December 14, 2026**
+
+### Added
+- FLUX.2 Klein 4B for Logo and General prompt-to-image modes.
+- Installer choices for Everything, Logo + General only, or Wallpaper only.
+- A lighter install route that skips FLUX Fill and its Hugging Face licence step when wallpaper extension is not needed.
+- Installer follow-up work to download up to four selected model files in parallel, resume partials, and skip files only at exact server-reported size.
+
+### Known issues
+- General was prompt-to-image only, with no image-to-image editing yet.
+- Generated logos were raster PNGs, and their spelling needed checking letter by letter.
+
+## 0.4 — Q8 strip-by-strip quality attempt
+**December 14, 2026**
+
+### Changed
+- The 16 GB wallpaper route moved to FLUX.1 Fill Q8_0, CPU text encoders, one side at a time, at most 192 px of new background per pass, limited context, 28 steps, and guidance 30.
+- Background-only prompts replaced Gemini-style instructions for FLUX Fill.
+- The 8 GB profile stayed on Q3_K_S.
+
+### Known issues
+- On the real 16 GB PC, the dock retest was only at step 8 of 28 on pass 1 of 16 after about 300 seconds, consistent with likely VRAM spill, although VRAM was not independently measured.
+
+## 0.5 — Model picker and Qwen arrives
+**December 14, 2026**
+
+### Added
+- A model picker: Qwen-Image 2.1 with the ausboss Outpaint LoRA v2, plus FLUX Fill Q6_K, Q8_0, and Q3_K_S on 16 GB.
+- Qwen whole-scene outpainting on a flat grey pad, with the original photo composited back; ultrawide native generation 2496×704 to a 3754×1056 file.
+- A separate Qwen model download behind its non-commercial licence gate.
+- Real progress bar, Cancel, and a prettier dark UI. Wallpaper candidates defaulted to one.
+
+### Real GPU evidence
+- FLUX strips on the dock photo produced visible vertical bands and repeated dock sections.
+- Qwen on the same photo produced one coherent dock, lake, and trees, with no bands or clones.
+
+## 0.6 — Qwen becomes the 16 GB default
+**December 14, 2026**
+
+### Changed
+- Qwen moved first in the 16 GB chooser and became the default whenever its files were installed.
+- FLUX Q6_K became the automatic fallback. The 8 GB profile still defaulted to Q3_K_S.
+
+### Notes
+- Thirty-seven unit tests passed. This was the point where the local generator stopped feeling like a science experiment and started beating the cloud route on the dock test.
+
+## 0.7 — The full Windows program, browser edition
+**December 14, 2026**
+
+### Added
+- A GUI Setup program and one-screen image studio with Auto, Edit, Create, and Extend routing.
+- Batch/folder generation with resume, brush/paint-area masked edits, before/after slider with zoom, AI upscale including Remacri, transparent background removal, History, saved prompts/presets, an in-app model manager, Set as wallpaper, Open output folder, and batch-done notifications.
+- Original, iPhone, iPad, Ultrawide, Mac 3024×1964, 3840×2160, 2560×1440, and 1920×1080 sizes, with native versus final resolution labelled.
+- Model toggles in Setup, licence gates, reuse of an existing install and exact model files, and no deletion of existing models or output by default.
+
+### Fixed
+- Qwen progress jumping from 0% to 100%: the websocket connect timeout had stayed on the socket during model loading, so later sampler steps never arrived. Real sampler progress and measured ETA replaced the fake-looking bar.
+
+### Known issues
+- The window was a Microsoft Edge `--app` window. It worked as a program shell, but it was not the standalone app panhead2016 wanted.
+- Unsigned, so SmartScreen could warn. Paid code signing was judged not worth it.
+- Batch running needed the window open, and an in-progress photo could duplicate once after an interruption.
+
+## 0.8 — Native Windows app
+**December 14, 2026**
+
+### Changed
+- Rebuilt as a native .NET 8 WinForms program with its own window and controls.
+- No Edge, WebView2, Electron, CEF, default-browser fallback, or visible webpage. The old HTML route was deleted.
+- ComfyUI kept a minimised console for logs; the local backend ran invisibly.
+- Batch resume became disk-based in the install folder.
+
+### Notes
+- Eighty-seven Python tests were independently rerun, with 113 C# checks reported.
+- Outputs stayed PNG only, especially for transparency. No PNG/JPG/WebP output selector was added.
+
+### Known issues
+- WebP sources could generate but did not yet preview natively.
+- Paint/mask and before/after were dialogs, and the batch window still had to stay open while running.
+
+## 0.9 — WebP previews
+**December 14, 2026**
+
+### Fixed
+- Dropped-in WebP sources now show the actual picture in the drop area, batch thumbnails, paint/mask, and before/after.
+- The invisible backend decodes WebP to PNG for display, preserving alpha and EXIF orientation. Generation still uses the original full-resolution WebP; animated WebP uses the first frame.
+- Corrupt or oversized WebP files get plain errors instead of mysterious blanks.
+
+### Notes
+- Ninety-two Python tests were independently verified.
+
+## 0.10 — The broken DPI build
+**December 14, 2026**
+
+### Attempted
+- A systemic DPI/autoscale and measured-text rebuild after the real Windows Setup screenshot showed clipped, jumbled text.
+
+### Known issue — do not install this one
+- It made Setup worse: a clipped title sliver, blank options area, and footer buttons only. It was delivered, opened, and immediately superseded. Panhead Industries regrets the invisible options.
+
+## 0.11 — Manual layout and a proper 12 GB profile
+**December 14, 2026**
+
+### Fixed
+- Layout redone manual-only: PerMonitorV2, `AutoScaleMode.None`, hand layout on show/resize/DPI change, and no intermediate clipping column in Setup.
+- Setup was Wine-rendered cleanly at 96, 144, and 192 DPI, and the real Windows UI was then confirmed working.
+
+### Added
+- A proper 12 GB profile instead of treating a 12 GB card like 8 GB: Klein edit/create, upscale, and background-removal defaults; Qwen still 16 GB-only; FLUX Fill Q3_K_S optional; larger sizes than 8 GB and no `--lowvram`.
+
+### Notes
+- Ninety-six Python tests were independently verified. Actual 12 GB generation was not yet proven at delivery.
+
+## 0.12 — Segmented downloader
+**December 14, 2026**
+
+### Added
+- Large model downloads split into 64 MiB segments across 12 connections total, shared by Setup and the in-app Models manager.
+- Crash-safe resume, preservation of existing contiguous partials, exact range validation, safe single-stream fallback, and live speed/ETA.
+
+### Real-world evidence
+- A deliberate full redownload had been crawling at about 20 Mbps on a gigabit line. The segmented build was confirmed much faster.
+
+## 0.13 — PanGen gets its name
+**December 14, 2026**
+
+### Changed
+- Local Generator became **PanGen**, including Setup, shortcuts, and installer naming, while keeping the same folder, models, output, and app data reusable.
+- Exact drop wording: **“Drop an image or a whole folder here.”**
+
+### Fixed
+- Broken main-window layout caused by docked flow rows overriding hand-placed bounds. One manual layout system replaced Flow/Table layout.
+- Setup “Finishing up” could no longer overwrite a finished, failed, or cancelled terminal state; Launch became the obvious next step.
+- Same-folder migration preserved ComfyUI, models and partials, output, History, presets, and batch state.
+
+### Notes
+- The actual main window was rendered and inspected at multiple DPI settings and sizes before delivery. One hundred twenty-two Python tests were independently rerun.
+
+## 0.14 — Auto routing, no flashing, exact 7680
+**December 14, 2026**
+
+### Fixed
+- Auto no longer misrouted the general “background continuing” wallpaper prompt into a whole-image Edit.
+- Progress polls stopped re-laying out and repainting the whole results side once per second, addressing the flashing/erasing and ghost outlines in code.
+- The Model picker moved onto the main screen instead of hiding under Advanced.
+
+### Changed
+- One smaller 32:9 frame, such as PanGen's 3754×1056 ultrawide, now defaults in Upscale to **exact 7680×2160**, using the native 4x model pass sized to the monitor.
+- Full 4x remains available. iPhone/iPad stay 2x, and batches still default to 2x rather than forcing 7680 onto a mixed queue.
+
+### Notes
+- One hundred twenty-four Python tests were independently verified.
+
+## 0.15 — Task-first redesign
+**December 14, 2026**
+
+### Changed
+- Four clear tasks: **Make wallpaper**, **Edit image**, **Create image**, and **Upscale**.
+- Only the chosen job's controls appear. Wallpaper gets iPhone/iPad/Ultrawide/Mac buttons, More sizes, a visible Model picker, and the background prompt prefilled only when empty.
+- Edit contains Whole image, Paint an area, and Remove background. Create starts from a prompt. Upscale shows only target and model.
+- Auto and technical controls moved under Details & advanced; Generate stays visible.
+- Dark charcoal-navy rounded design system with restrained violet.
+
+### Notes
+- No features were removed to make it simpler. One hundred twenty-four Python tests were rerun and the screens rendered and inspected.
+
+## 0.16 — Typing, scrolling, green glow, and Delete
+**December 14, 2026**
+
+### Fixed
+- Typing in the prompt no longer jumped focus to Advanced on every letter.
+- The right results/History side gained working scrollbar and mouse-wheel scrolling.
+- Confident green, blue, or magenta key screens are detected and keyed properly, including tight gaps and counters between logo letters, with edge despill instead of a glowing outline.
+- Prompt and UI polish from the 12 GB PC test.
+
+### Added
+- **Delete** on result cards and in History: after confirmation it removes the actual output PNG, sidecar, thumbnail/companion where safe, and the History entry.
+
+### Notes
+- One hundred thirty-seven Python tests were independently rerun. The 12 GB PC retest broadly worked great, with one new bug found next.
+
+## 0.17 — Transparent previews, close means close, seam attempt one
+**December 14, 2026**
+
+### Fixed
+- Transparent logo previews no longer showed multicoloured glitch bars. The old JPEG thumbnail had dropped alpha and exposed hidden RGB; real transparency now gets alpha PNG thumbnails, a versioned cache, and checkerboards across result cards, History, drop area, queue, before/after, and paint canvas.
+- Backend build-hash handshake: updates restart a proven stale PanGen backend instead of leaving an old one to reject new settings.
+- Closing PanGen stops its own backend and ComfyUI. Idle close has no prompt; running work gets one prompt defaulting to No. Stop PanGen.bat became rescue-only.
+- Missing-wallpaper-model guidance stopped nagging outside the wallpaper task.
+- First seam fix: tone-match only the generated side while keeping the photo rectangle byte-identical.
+
+### Known issue
+- The real Ella red-lace ultrawide still showed a thin dark seam line beside her hand. The generated room itself already looked better than the cloud version; the rectangle was the problem.
+
+### Notes
+- One hundred sixty-three Python tests were independently rerun.
+
+## 0.18 — Seam v2: exact edges
+**December 14, 2026**
+
+### Fixed
+- Final photo placement aligned edge-for-edge to the generation rectangle for Qwen and FLUX, closing a likely roughly 2 px exposed sliver from separate native/final rounding.
+- The first few generated pixels beside the photo were repaired on the generated side only.
+
+### Known issue
+- The real retest still showed the whole straight rectangle. Tones were close, but the real photo was sharper and grainier than Qwen's redraw, so a zero-pixel hard paste remained visible.
+
+### Notes
+- One hundred sixty-nine Python tests were independently rerun.
+
+## 0.19 — Seam v3, briefly defeated by Pillow
+**December 15, 2026**
+
+### Changed
+- Proper seam composite based on the proven December 9 method: exact aligned placement, local blurred gain map, boundary correction, measured unsharp/grain only when the redraw is softer, an 82 px feather at 3754×1056, subject protection, and refusal to use the blend if the redraw does not correspond.
+
+### Known issue — broken on first real run
+- It crashed with `module 'PIL.ImageMath' has no attribute 'eval'` because the test VM had an older Pillow than Setup installs. The seam itself had not yet had its real GPU chance.
+
+## 0.20 — Pillow hotfix
+**December 15, 2026**
+
+### Fixed
+- Removed `ImageMath` entirely and audited PanGen for other removed or deprecated Pillow APIs.
+- One hundred seventy-five Python tests passed under current Pillow 13.0.0.
+
+### Real GPU evidence
+- “Close.” The bedding seam was essentially gone.
+- Remaining flaw: fingertips cut off by the source photo ended flat at the edge.
+
+## 0.21 — Edge completion across the board
+**December 15, 2026**
+*Development name: v4*
+
+### Changed
+- General edge-completion instruction for anything cut off by any edge — no photo-, person-, colour-, filename-, or crop-specific hacks.
+- Boundary repair preserves the model's painted continuation instead of flat-filling over it.
+- Protected subjects get a narrow smooth transition instead of a one-pixel razor edge.
+- Same path for single photos and batches, all presets, with no extra generation pass.
+
+### Real GPU evidence
+- No seam lines and the hand completed.
+- Qwen invented merged legs and a red shoe-like blob instead of proper feet where the lower body had been cut off.
+
+### Notes
+- One hundred eighty-one Python tests passed under Pillow 13.
+
+## 0.22 — Anatomy words and Explorer comes to the front
+**December 15, 2026**
+*Development name: v5*
+
+### Changed
+- One concise general anatomy instruction: same pose and clothing, correct proportions, separate limbs, natural joints and length, complete hands and feet, and clothing/skin/footwear kept distinct.
+
+### Fixed
+- Open output folder had been launched by the invisible backend, which had no Windows foreground rights. Native PanGen now opens the folder itself, finds the exact Explorer window/tab, restores it if minimised, and brings it forward.
+
+### Real GPU evidence
+- Room, seam, and hand good; legs far too long, beige bow/garter artifacts, and feet out of frame. Prompt words were reaching their limit.
+
+## 0.23 — Stop contradicting Qwen
+**December 15, 2026**
+*Development name: v6*
+
+### Changed
+- Checked the ausboss recipe directly: PanGen's sampler settings already matched, but the prefilled “empty background” prompt contradicted the appended “complete anything cut off” instruction.
+- New prefill begins “the same scene and background continuing naturally…” The exact old default maps to the new one; edited or user-written prompts are never rewritten.
+- Shorter edge instruction: extra frame is more surroundings, never a reason to stretch a subject; no invented accessories.
+
+### Known issue
+- Ella's portrait-to-ultrawide keeps only about 23% of the canvas, while ausboss v2 training kept 45–93%. The real v6 result still stretched dress and legs toward the edge. No more prompt tweaks alone.
+
+## 0.24 — Staged extreme outpainting and Rerun that reruns
+**December 15, 2026**
+*Development name: v7*
+
+### Added
+- Automatic staged Qwen v2 outpainting for extreme extensions. Geometry alone chooses the fewest stages that keep at least 45% known image per stage and extend no side by more than 1.0×.
+- Nested stages in final-native coordinates, bottom anchor fixed, same prompt and sampler each stage, stage-specific seeds and progress.
+- Each stage restores previous known content and the original photo through the clean seam composite. Normal extensions remain one pass.
+- The Ella ultrawide takes two stages at about 47.5% known each instead of asking Qwen to invent roughly 77% of the frame at once.
+
+### Fixed
+- History Rerun had only restored settings, without the photo or any generation, and its next step was easy to miss. It now closes History, restores task/size/prompt/model/settings/seed, shows a prominent banner, immediately asks for the original photo when needed, and then Generate works. Bad History data produces a plain error and changes nothing.
+
+### Real GPU evidence
+- No visible seam, hand and fingertips right, and a much more coherent room and bed.
+- Not fully solved: the red gown became one long tapering mass exiting the bottom/off the bed, and Qwen invented a black rectangular mat on the bedding.
+
+### Notes
+- One hundred ninety-two Python tests were independently rerun under Pillow 13; 293 C# checks were reported.
+
+---
+
+## 1.0 — The first numbered release
+**December 15, 2026**
+
+The overnight “make everything as perfect as possible” release. The diagnosis mattered as much as the code: 0.24's stage math was not wrong. Stage 1 had already invented the merged tapering gown and most of the black mat, then stage 2 faithfully preserved them. PanGen's long generic/anatomy prompt was also materially outside ausboss's documented training captions.
+
+### Qwen wallpaper routes
+- **Qwen v2 · Current** kept the exact 0.24/v7 route as the default, verified unchanged in tested inputs.
+- **Qwen v2 · Training-prompt test** used identical stages, seeds, sizes, workflow, and seam, changing only the words: trigger alone for a blank or untouched default, or custom words verbatim after `Scene:`, with no long edge/anatomy lecture.
+- **Qwen v1 · Big zoom-out test** added the older, broader-layout ausboss v1 LoRA as one explicit roughly 1 MP pass — ultrawide 1920×544 — with softer native detail disclosed and the original composited back through the existing seam.
+- No test route was silently substituted. Progress, filenames, sidecars, and History record the actual route, files, prompt, passes, and native size.
+- Qwen remains 16 GB-only; 12 GB and 8 GB profiles were unchanged. The five-file Qwen pack is about 17.6 GB, separately downloaded under the Qwen Research License. Weights are never bundled.
+
+### Added and improved
+- Version 1.0 across the app, Setup, uninstaller, Help/About, executable metadata 1.0.0.0, backend health/logs, new History/sidecars, README, and changelog. The backend build-hash handshake still distinguishes stale code.
+- Silly About tab under Help & limits: Panhead Industries, all rights reserved and several lefts too, no pans harmed, version/build, output/logs/changelog, and accurate third-party licences kept separate from the jokes.
+- Model picker before the prompt, cleaner neutral states, drag feedback, shortcuts, and Help & limits.
+- Remembers last task/settings, per-task prompts, and window; seed clears on startup.
+- Batch pause after the current photo, truthful counts, Clear confirmation, latest 60 result cards, and safer resume/cancel.
+- History up to 5,000 entries with search/filter, dimension search, Show in folder, full prompts, and corrupt-file backup.
+- Aspect-aware result cards and one-click **Upscale to 7680x2160** for eligible ultrawides.
+- Models reattach downloads, show disk-free status, and use honest installed/partial wording.
+
+### Reliability and safety
+- Partial, under-minimum, still-downloading, and missing-shared-file models are no longer treated as installed, including Klein. Removal is refused during active work.
+- ComfyUI cancel/timeout deletes pending prompts or interrupts running ones; completed-no-image fails immediately; progress is sampler-node aware; memory-error detection no longer matches words like room, zoom, or bloom.
+- Atomic PNG and sidecar writes; old History entries still load and are not rewritten.
+- Strict output PNG serving, foreign Origin/non-loopback Host refusal, alpha-preserving thumbnails, and health version/profile/config fingerprints.
+- Border-voted solid flood fill, extreme mask guards, background cancel checks, real seed 0 and seed range checks, plain corrupt-image/ComfyUI errors, and correct 16-bit grayscale scaling.
+- Fixes for double-Generate, running-state mutations, Setup close/mutex/profile restore, uninstaller behaviour, backend folder identity, OOM detection/Rerun mode, WebP/transparency paths, and more.
+- PNG-only output, no crop/fill substitute, the existing seam, one-pass normal frames, batch/single use, all presets, and exact 7680 placement preserved.
+
+### QA and honest limits
+- Two hundred twelve Python tests under Pillow 13.0.0, five skipped, independently reran; 309 C# checks reported; main, dropdown, About, and other screens rendered and inspected.
+- At delivery, Training-prompt and v1 quality were not GPU-proven, so Current stayed default. Paint/mask and compare were not newly reached in final mock QA.
+- No automatic caption or hard quality gate was shipped: unproven integration and false rejections across reclining, occluded, or edge-exiting subjects would be worse than honest route choices.
+
+### What the real GPU then proved
+- Training-prompt Ella red-lace ultrawide: no visible seam or black mat, natural hand, coherent room; the gown exits the bottom as a long train rather than showing separate legs/feet. Different seed from 0.24, so promising rather than a controlled proof.
+- Three more hard ultrawides landed: a tight blue-backdrop close-up, a doorway with a convincing reflection in the door glass, and a long patterned hallway whose perspective held together. Only noted nit: a faint horizontal smear in the blue backdrop.
+- Four strong hard tests are strong evidence, not a guarantee across 2,000+ photos.
+
+## 1.1 — Training prompt takes the wheel
+**December 15, 2026**
+
+### Changed
+- **Qwen v2 · Training prompt** is now first in the 16 GB Model dropdown and the 16 GB Make wallpaper default, including Auto wallpaper extension when its files are installed and the backend default if a request omits the model.
+- Its prompt construction, staged geometry, sampler/workflow, seam composite, seeds, sizes, filename token, and custom-prompt behaviour are unchanged from the 1.0 test that landed on the real-GPU hard tests.
+- **Qwen v2 · Original prompt** keeps the exact 0.24/1.0 Current route as a manual fallback.
+- **Qwen v1 · Big zoom-out test** remains explicit and still GPU-untested.
+- Internal route IDs stayed stable, so History Rerun restores the exact route recorded for old Current and Training-prompt test results. Old History versions and labels are not rewritten.
+- A normal 1.0 install remembered on Current moves once to Training prompt. Other usable remembered models stay put, missing or partial models use the truthful fallback, and later explicit choices are never overridden again.
+- Qwen remains 16 GB-only; 12 GB and 8 GB profiles are unchanged. The Qwen pack is still about 17.6 GB and weights are never bundled.
+- About was rewritten around panhead2016 and Panhead Industries, with the accurate third-party licences kept separate from the jokes.
+- A separate **Patch notes** tab beside Help & limits and About shows this complete history, from 0.1 through 1.1, generated from the same changelog text so the app and document cannot drift.
+- Version 1.1 everywhere current work is recorded, including Windows metadata 1.1.0.0; the backend build-hash handshake remains.
+
+### QA and honest limits
+- Two hundred sixteen Python tests under Pillow 13.0.0, five skipped, independently reran; 312 C# checks reported; final main window, Model dropdown, and About rendered and inspected.
+- Route-quality evidence is the four real 1.0 hard tests. The 1.1 upgrade itself — default migration, Auto, fallback, old History Rerun, and About on real Windows — still deserves a quick check before a huge batch.
+- Seed variance and occasional artifacts remain possible. PanGen is very good; it is not magic, and the skillet has been formally advised not to claim otherwise.
+
+## 1.2 — Choose your output folder
+**December 15, 2026**
+
+### Added
+- A permanent **Output folder** strip at the top of the results side of the main window, showing where new images go (full path on hover), with **Change…** using the native folder picker, **Open**, and **Reset to default**.
+- The default is still the output folder inside the install. A chosen folder is remembered per install in app-data, across restarts and same-folder updates, on the 16 GB, 12 GB, and 8 GB profiles alike.
+- Every task follows it: wallpaper, edit, create, painted area, upscale (including one-click 7680×2160), background removal, batches, transparent companions, and JSON sidecars. Filenames still never overwrite anything, including names History knows from another folder.
+
+### Changed
+- Changing the folder never moves, copies, or deletes old images. New History entries record the folder each result was actually made in; older entries keep resolving to the legacy output folder, and their recorded versions are not rewritten.
+- History thumbnails, Rerun, Delete, Show in folder, result cards, before/after, set as wallpaper, use as next input, Open output folder, and batch ZIP all use each result's recorded folder. Delete still removes only the exact recorded PNG, sidecar, and companion.
+- A missing, disconnected, or unwritable chosen folder is reported plainly at startup and at generation time. PanGen does not quietly write somewhere else; change the folder or reset to the default.
+- The folder cannot change while a generation is running, so a job never splits across folders. The uninstaller never deletes a custom output folder.
+- Version 1.2 everywhere current work is recorded, including Windows metadata 1.2.0.0; the backend build-hash handshake remains.
+
+### QA and honest limits
+- Automated tests cover the default, persistence, change/reset, missing and unwritable folders, spaces and Unicode, collisions, old and new History, safe Delete, batch ZIP, and version/patch notes; the final window and dialogs were rendered and inspected.
+- This build has not yet had its real Windows/GPU check. Try one image in a new folder and one old History result before a huge batch.
+
+## 1.3 — Just the logo
+**December 15, 2026**
+
+The two-step logo job becomes one press. What used to mean asking Klein to isolate a logo, saving that, then running background removal on it by hand is now a mode of its own — built so the whole job is: drop the screenshot, press Generate, get the transparent logo.
+
+### Added
+- **Just the logo**, second in Edit image's new 2x2 mode grid (Whole image, Just the logo, Paint an area, Remove background), labelled "Transparent PNG, one go".
+- **Extra instructions (optional):** leave the box blank and the built-in extraction prompt does the work, or type anything specific and it is added verbatim. Each Edit mode remembers its own words, so switching modes never loses them.
+- Stage 1, FLUX.2 Klein isolates only the complete main logo — wordmark, integral artwork and outline — centred and uncropped on one plain flat key colour, with the screenshot's interface, scores, other text, other logos, objects and people gone. The key colour is chosen from the image itself, not blindly green: PanGen measures how much saturated green, blue and magenta the source already contains, using the same thresholds the key-screen cleanup uses, and asks for whichever is least present, so a green logo never gets a green screen. Klein generates at about 1 MP (Safe 0.6 MP, 4 steps) and is sized back to the exact original size.
+- Stage 2, the same shared cutout as Remove background takes that background out: a confident green, blue or magenta key screen is cleaned up properly first, counters, glow and outline included; otherwise BiRefNet runs on CPU if it is installed; if BiRefNet is missing, or installed but errors, the solid-background flood fill runs instead and is labelled a fallback in the result and sidecar. The route note says which before Generate is pressed, and everything that can refuse does so before Klein runs, so a missing pack is never a late failure.
+- **Trim empty transparent margins**, on by default: fully transparent margins come off with 8px of transparent padding kept around every visible pixel, clamped to the canvas. Untick it to keep the original canvas. The tick is remembered, and saved prompts carry it.
+- The opaque, untrimmed Klein picture is kept beside every result as a fallback (**Klein intermediate (opaque)** on the card), including when stage 2 finds no logo to save. The transparent result shows on a checkerboard.
+- Everything else works as usual: candidates, seed and resolution, real two-stage progress, cancel (no final claimed for a cancelled candidate), an out-of-VRAM retry once at 0.6 MP with the real size labelled, a whole folder one image at a time with one failure never stopping the queue, History with its own **Just the logo** filter, Rerun (one candidate at that result's recorded seed, like every rerun), Delete removing the final PNG, sidecar, history row and intermediate together, batch ZIP, and the output folder chosen in 1.2. Old text-to-image logo entries keep their own identity in History.
+- Version 1.3 everywhere current work is recorded, including Windows metadata 1.3.0.0; the backend build-hash handshake remains.
+
+### Changed
+- Auto is not hijacked: Just the logo is an explicit mode only, so an ordinary edit that mentions a logo stays an ordinary edit, and no prompt wording can wander into it.
+- Remove background and stage 2 of Just the logo now share one cutout, so the two can never drift apart.
+
+### QA and honest limits
+- Klein redraws the whole frame rather than cutting your pixels out, so this is not pixel-exact: exact text, spelling, colours and fine detail can drift. Proofread the result letter by letter at zoom — the app says so on the mode itself, in Help, and on every result. Raster PNG, never vector.
+- Two hundred thirty-seven Python tests under Pillow 13.0.0 and 339 C# checks passed, covering key-colour choice, the optional prompt, explicit-only routing, key cleanup with counters, BiRefNet and both flood fallbacks, trim keeping every visible pixel, cancel between stages, attempts and seeds, the out-of-VRAM retry, validation before Klein, batch failure isolation, custom folder, History, ZIP and Delete, intermediate naming, presets and settings, and the window's payloads, modes, cards and filters. Edit image, Just the logo, a transparent result, About and these patch notes were rendered and inspected.
+- No real GPU proof yet: Just the logo has not run on a real Windows PC or a 12 GB 3060, so Klein's isolation quality, speed and memory on that card are unverified. Try one logo and proofread it before a huge batch.
+
+## 1.4 — The bar stops when the job does
+**December 15, 2026**
+
+### Fixed
+- When a generation failed, its progress bar kept going. The cause was plain once found: the backend marked the job failed but left its last running progress snapshot untouched, and the window rendered that snapshot unchanged. A job with no sampler steps to count — upscale, background removal, Just the logo's cutout stage, or anything that failed before its first plan — kept its moving stripe forever, and a sampler bar kept promising an ETA for work that had already ended.
+- Terminal is now terminal everywhere. The moment a job fails, is cancelled, or finishes, the bar stops where it stands: no stripe, no creeping percent, no ETA, no "waiting for sampler steps", and elapsed frozen at the moment it ended. A failure says **Failed** as the headline, in red, with the actual error message right under it.
+- Endings with no backend snapshot stop too: a job the backend refused or never started, and a backend that stops answering (shown as **Stopped**, with the job left exactly as recorded). Generation also got the same progress gate Setup has had since 0.13, so no late poll can resurrect a finished job's bar, and the backend ignores late updates to a terminal job.
+- Batches keep their manners: one photo failing shows its failure honestly and the queue carries on; when the batch ends, everything stops. Model downloads stripe only while actually running, and their elapsed time stops when they do.
+- Generate and the controls return to idle after a failure, so fixing the problem and pressing Generate again needs no restart. Real sampler steps and ETA while a job is actually running are unchanged, and a progress tick still never relayouts the results.
+- Version 1.4 everywhere current work is recorded, including Windows metadata 1.4.0.0; the backend build-hash handshake remains.
+
+### QA and honest limits
+- Reproduced first: the new terminal-progress check failed against the 1.3 code exactly as reported, then passed. Automated tests cover failed, cancelled, stopped and done snapshots (indeterminate and sampler), backend freezing and late-update refusal, download elapsed, and the window's gate; the failed state was rendered and inspected.
+- No real Windows/GPU proof yet: the exact failure that prompted this has not been rerun on a real PC, so one deliberate failure there is the real check.
+
+---
+
+© Panhead Industries. All rights reserved, and several lefts too. No pans were harmed. Third-party models and software remain their owners', under their own licences.
