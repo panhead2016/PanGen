@@ -1,4 +1,4 @@
-# PanGen 1.6
+# PanGen 1.6.1
 
 One local workspace to **edit, create, extend, paint an area, AI-upscale,
 remove a background, and batch-generate** images on your own PC through
@@ -16,7 +16,7 @@ labelled in the app instead of hidden.
 
 ## The program
 
-Run **`PanGen-Setup-1.6.exe`** to install or add models, then start
+Run **`PanGen-Setup-1.6.1.exe`** to install or add models, then start
 **`PanGen.exe`**. It is **its own native Windows app** — a real
 program window, with no browser, no web page, and no browser engine
 inside it. Behind the scenes it starts ComfyUI (minimised, so its log is
@@ -37,12 +37,12 @@ folder on C: is remembered, no browsing — then the AppData defaults.
 The folder note names the installed version when Setup recorded one,
 refuses to downgrade a newer install or overwrite an AMD beta folder,
 and a folder you pick by hand always wins. An AMD 1.6-beta.1 pre-release
-exists; stable 1.6 is Qwen Edit, the next AMD beta will be 1.7-beta, and
+exists; stable 1.6 was Qwen Edit, 1.6.1 fixes the upscale, the next AMD beta will be 1.7-beta, and
 stable Setup and update mode both refuse an AMD beta folder (amd-* profile
 or a beta version registered for that exact folder).
 
 PanGen was called Local Generator before 2026-12-14. Point
-**PanGen-Setup-1.6.exe** at the same folder (an old AppData install is also
+**PanGen-Setup-1.6.1.exe** at the same folder (an old AppData install is also
 detected and reused in place): `install.json`, ComfyUI, models,
 downloads, output and `app-data/` (history, saved prompts, batch queue)
 all stay where they are and finished models are skipped at exact size.
@@ -493,25 +493,28 @@ cancel, history, sidecar, and the compare slider all work. Text and faces
 inside the mask can still come out wrong, and a huge mask with little
 context is the hard case.
 
-**Upscale.** ComfyUI core `UpscaleModelLoader` + `ImageUpscaleWithModel`
-(tiles internally), plus an area `ImageScale` to the exact target under 4x.
-Every target starts from the same native 4x model pass. **One smaller 32:9
-frame defaults automatically to 7680x2160 ultrawide (exact)** — PanGen's own
-3754x1056 Extend result included, whether it arrives through Use as next
-input or as a dropped file — and the route note names that final file before
-Generate. **2x, the full native 4x, and a custom width** stay in the same
-dropdown, and a manual pick is respected for that input. iPhone, iPad and
-portrait frames still default to 2x. A batch also defaults to 2x, never
-7680 forced onto a mixed queue; picking 7680x2160 for a queue finishes each
-smaller 32:9 photo exactly and fails a non-32:9 photo alone. Over 4x is
-refused, never stretched; a final file over **64 MP** or a native 4x pass over **160 MP** is refused
-with the numbers, and in a batch one oversized photo fails alone. Models:
-**RealESRGAN x4plus** by default, **4x foolhardy Remacri** as an explicit
-non-commercial choice. No prompt, deterministic, so candidates and seed do
-not apply and no seed is invented for the filename. Transparency is
-Lanczos-sized and reattached, so cutout edges can halo slightly. It invents
-plausible detail, not true detail, and can look waxy or crunchy on faces
-and text.
+**Upscale.** ComfyUI core `UpscaleModelLoader` + `ImageUpscaleWithModel`,
+plus an area `ImageScale` to the exact target under 4x. **Since 1.6.1, a
+wallpaper PanGen made keeps full-resolution data** in local
+`app-data/result-data` (native frame, any previous stage, and a copy of your
+original photo; never leaving this PC), and upscaling that exact file renders
+each layer from its real source — the subject is never stretched from the
+shrunken copy in the finished file. A layer needing over 4x gets disclosed
+cascaded model passes; very large passes are tiled; the final cap is **64 MP**
+and large targets need substantial RAM. Renamed/copied/moved exact files still
+match by ID, size and pixel hash; copies whose pixels changed (edits, resizes, JPEGs, most screenshots/clipboard),
+pre-1.6.1 and foreign pictures use the finished pixels only, and the route
+note says which. **One smaller 32:9 frame defaults to 7680x2160 exact**; 2x,
+full 4x and custom width stay, batches default to 2x and each photo is checked
+alone. **RealESRGAN x4plus** by default, **4x foolhardy Remacri** explicit and
+non-commercial. Beyond the seam feather the original is pixel-exact direct
+rendering; the feather is a blend and detail beyond the original is invented.
+Transparency is Lanczos-sized and reattached, so semi-transparent edges can
+halo slightly. Models shows the wallpaper-data total (several MB per Qwen
+wallpaper, FLUX can be more; 2,000 can be many GB, potentially tens) and can
+clear it. The output folder holds PNGs only; JSON sidecars live in app-data
+(a batch ZIP includes them inside the ZIP), and PanGen's own old sidecars are
+moved once with verified copies — foreign JSON is never touched.
 
 **Remove background.** Two methods. **AI cutout:** BiRefNet-general-lite
 ONNX on CPU in the app itself (no ComfyUI node, no VRAM), the author's
@@ -548,8 +551,10 @@ thumbnails are 160px or 900px in `app-data/thumbs/` (PNG when transparency
 must be preserved, JPEG when opaque), never 5,000 full PNG decodes.
 **Rerun / tweak** fills the prompt and settings back in (that result's
 seed, one candidate), **Use as input** loads the result itself, and
-**Wallpaper** sets it. Your original photo is deliberately **not** copied
-into history, so tweaking an Edit/Extend means adding the photo again.
+**Wallpaper** sets it. Since 1.6.1 a wallpaper original **is** copied into
+local app-data (never leaving this PC) so its upscale and Rerun can use the
+real photo; other tools copy no original, so tweaking those means adding the
+photo again. Clearing History is not a disk clear-out.
 **Delete**, on a result card or in History, asks once and then removes the
 history entry and the actual output PNG (with its sidecar, thumbnail and
 transparent companion or Just the logo stage-1 intermediate); **Remove record only** and **Clear history list**
@@ -559,7 +564,7 @@ Removing a record or clearing the list never deletes an output PNG. A
 missing JSON file reads as empty; a corrupt one is first preserved beside
 it as a content-hashed `.corrupt-*.bak` backup that later writes do not
 overwrite. Output PNGs, sidecars and JSON writes are atomic, and new
-sidecars/History entries carry PanGen 1.6; old entries keep their recorded version.
+sidecars/History entries carry PanGen 1.6.1; old entries keep their recorded version.
 
 **Saved prompts** (`app-data/presets.json`) keep a name, the prompt, and
 the full current settings. Saving the same name replaces it; Apply and
@@ -644,7 +649,7 @@ canvases are guarded, solid-background flood fill votes on the whole border
 instead of trusting a subject in one corner, and background cancellation is
 checked before saving. The loopback backend rejects foreign browser origins
 and non-loopback hosts, serves only strict non-hidden output PNGs (no
-traversal or symlinks), and `/health` reports version 1.6, build hash,
+traversal or symlinks), and `/health` reports version 1.6.1, build hash,
 profile and startup/current config fingerprints.
 
 ## Licences
@@ -665,7 +670,7 @@ profile and startup/current config fingerprints.
   candidates to 1, and close and reopen PanGen after an OOM. On 8 GB, watch system
   RAM too; heavy disk swapping means close everything else.
 - **A model is missing:** open **Models** in the app and download the pack
-  there, or run `PanGen-Setup-1.6.exe` again and turn on the exact
+  there, or run `PanGen-Setup-1.6.1.exe` again and turn on the exact
   toggle the error names. Either way partials resume and finished files
   are skipped at exact size. If a newly downloaded model does not appear
   in the chooser, close and reopen PanGen; a newly installed

@@ -17,7 +17,7 @@ public sealed class UninstallerForm : Form
     private readonly string _root = Paths.ExeDir;
     private readonly CheckBox _everything = Theme.Check(
         "Also delete ComfyUI, models, downloads, this install's output and app-data\r\n" +
-        "(history, prompts, queue and generated pictures — cannot be undone)");
+        "(history, prompts, queue, wallpaper upscale data and copied originals, and generated pictures — cannot be undone)");
     private bool _removing;
 
     public UninstallerForm()
@@ -88,7 +88,7 @@ public sealed class UninstallerForm : Form
         if (_everything.Checked &&
             MessageBox.Show(this,
                 "Really delete ComfyUI, the models, downloads, the output folder inside this install and " +
-                "app-data (history, saved prompts and the batch queue) as well?\n\n" +
+                "app-data (history, saved prompts, the batch queue, wallpaper upscale data and copied originals) as well?\n\n" +
                 "A custom output folder elsewhere is not touched. This cannot be undone.",
                 Text, MessageBoxButtons.YesNo, MessageBoxIcon.Warning,
                 MessageBoxDefaultButton.Button2) != DialogResult.Yes)

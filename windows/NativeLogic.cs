@@ -261,6 +261,34 @@ public static class NativeUpscale
 
     public static string DefaultScale((int W, int H)? size, int batchCount) =>
         batchCount == 0 && IsUltrawideFrame(size) ? Ultrawide7680 : "2";
+
+    /// 1.6.1 structured route plan -- never parsed back out of note text.
+    public static (int W, int H)? PlanFinal(JsonObject? route) =>
+        NativeJson.Size(NativeJson.Obj(route, "upscale_plan")?["final_size"]);
+    public static string? PlanMethod(JsonObject? route) =>
+        NativeJson.Str(NativeJson.Obj(route, "upscale_plan"), "method")
+        ?? NativeJson.Str(NativeJson.Obj(route, "upscale_identification"), "method");
+    public static string MethodLabel(JsonObject? route, bool batch) => batch
+        ? "each photo checked"
+        : PlanMethod(route) == "wallpaper_state"
+            ? "full-resolution wallpaper data" : "finished pixels only";
+    public static bool IsResultId(string? value) =>
+        value is { Length: 32 }
+        && value.All(c => c is >= '0' and <= '9' or >= 'a' and <= 'f');
+    public static string HistoryStateLabel(JsonObject entry) =>
+        NativeJson.Str(entry, "generation_id") is not { Length: > 0 }
+            ? "Plain upscale only (no full-resolution wallpaper data for this result)"
+            : NativeJson.Bool(entry, "wallpaper_state_available") == false
+                ? "Plain upscale only (the full-resolution wallpaper data was cleared or is missing)"
+                : "Full-resolution upscale data stored (native frame + your original, local app-data)";
+    public static string StorageLabel(JsonObject? data) => data == null ? ""
+        : $"Wallpaper upscale data: {NativeText.Bytes(NativeJson.Long(data, "total_bytes"))} "
+          + $"({NativeJson.Long(data, "generations") ?? 0} wallpapers, "
+          + $"{NativeJson.Long(data, "originals") ?? 0} copied originals, "
+          + $"{NativeJson.Long(data, "sidecars") ?? 0} sidecars). "
+          + "Several MB per Qwen wallpaper, FLUX can be more; 2,000 can be many GB, potentially tens. It never leaves this PC.";
+    public const string ClearConfirmation =
+        "Clear wallpaper upscale data? Your PNGs, History and sidecars stay. The stored native frames and copied originals are deleted, future upscales use the finished pixels only, and this cannot be undone.";
 }
 
 /// When the upscale default may speak, and when it must shut up.  A
@@ -466,6 +494,7 @@ public static class NativeTasks
         NativeCatalog.Outputs.Select(o => o.Key).ToArray();
 
     private static string Key(string? value) => (value ?? "").Trim().ToLowerInvariant();
+
 
     private static string Task(string? task)
     {
@@ -1244,7 +1273,8 @@ public static class NativePayload
 
     /// POST /route body, exactly as the page sent it.
     public static JsonObject RouteBody(NativeSettings s, string prompt, bool hasImage,
-        bool hasMask, bool batch, (int W, int H)? inputSize)
+        bool hasMask, bool batch, (int W, int H)? inputSize,
+        string? sourceResultId = null)
     {
         var body = new JsonObject
         {
@@ -1262,6 +1292,7 @@ public static class NativePayload
         };
         Merge(body, ToolParams(s));
         body["input_size"] = inputSize is { } d ? new JsonArray(d.W, d.H) : null;
+        if (sourceResultId != null) body["source_result_id"] = sourceResultId;
         return body;
     }
 
@@ -1311,7 +1342,7 @@ public static class NativePayload
     public static JsonObject JobBody(NativeSettings s, string prompt, string action,
         bool batch, string output, string? imageBase64, string? maskBase64,
         string? sourceName, (int W, int H)? inputSize, long? seedOverride = null,
-        bool seedOverridden = false)
+        bool seedOverridden = false, string? sourceResultId = null)
     {
         var body = CommonBody(s, prompt, action);
         if (seedOverridden) body["seed"] = seedOverride;
@@ -1322,6 +1353,7 @@ public static class NativePayload
         if (!batch) body["mask_base64"] = maskBase64;
         body["source_name"] = sourceName;
         body["input_size"] = inputSize is { } d ? new JsonArray(d.W, d.H) : null;
+        if (sourceResultId != null) body["source_result_id"] = sourceResultId;
         return body;
     }
 
@@ -1663,6 +1695,13 @@ public static class NativeText
                   + " intermediate kept" : null,
             NativeJson.Bool(x, "input_transparency_flattened_on_white") == true ? "Transparency flattened on white" : null,
             x["oom_fallback_from"] != null ? "OOM Safe fallback" : null,
+            NativeJson.Str(x, "upscale_method") == "wallpaper_state"
+                ? "full-resolution wallpaper layers"
+                : NativeJson.Str(x, "kind") == "upscale" ? "finished pixels only"
+                : NativeJson.Str(x, "wallpaper_state") == "stored"
+                    ? "full-resolution upscale data stored"
+                : NativeJson.Str(x, "wallpaper_state") == "missing"
+                    ? "upscale data could not be stored" : null,
         };
         return string.Join("  ·  ", bits.Where(b => !string.IsNullOrWhiteSpace(b)));
     }
@@ -1899,10 +1938,13 @@ public static class NativeExplorerFolder
 }
 
 /// One history result, ready to put back on the main screen as a
-/// single rerun.  The original photo is deliberately not in here:
-/// history never copied it, only its name.
+/// single rerun.  Since 1.6.1 a wallpaper's stored original (or an
+/// upscale's parent) is named by result ID here and fetched from
+/// local app-data; other tools still copy no original.
 public sealed record NativeHistoryRerun(
-    NativeSettings Settings, string Prompt, string? SourceName, string? File)
+    NativeSettings Settings, string Prompt, string? SourceName, string? File,
+    string? ResultId = null, string? GenerationId = null,
+    string? ParentResultId = null)
 {
     public string Route => Settings.Action;
     public bool NeedsImage => Route != "create";
@@ -1942,6 +1984,18 @@ public sealed record NativeHistoryRerunResult(NativeHistoryRerun? Rerun, string?
 public static class NativeRerun
 {
     private static string Key(string? value) => (value ?? "").Trim().ToLowerInvariant();
+
+    /// 1.6.1: the input this rerun is KNOWN to belong to, if any.
+    /// A known parent/original replaces whatever is loaded -- running
+    /// it on a different already-loaded image would be a different
+    /// job wearing the rerun's settings.  Edit/logo and old entries
+    /// have no stored input and keep the current/picker semantics.
+    public static string? StoredInput(NativeHistoryRerun rerun) =>
+        rerun.Route == "upscale" && NativeUpscale.IsResultId(rerun.ParentResultId)
+            ? "parent"
+            : rerun.Route == "extend" && NativeUpscale.IsResultId(rerun.GenerationId)
+                && NativeUpscale.IsResultId(rerun.ResultId)
+                ? "original" : null;
 
     private static NativeHistoryRerunResult Fail(string reason) =>
         new(null, "This history entry cannot be rerun: " + reason
@@ -2110,7 +2164,10 @@ public static class NativeRerun
         return new NativeHistoryRerunResult(new NativeHistoryRerun(
             s, prompt,
             NativeJson.Str(entry, "source_name") is { Length: > 0 } source ? source : null,
-            NativeJson.Str(entry, "file") is { Length: > 0 } file ? file : null), null);
+            NativeJson.Str(entry, "file") is { Length: > 0 } file ? file : null,
+            NativeJson.Str(entry, "result_id") ?? NativeJson.Str(entry, "id"),
+            NativeJson.Str(entry, "generation_id"),
+            NativeJson.Str(entry, "parent_result_id")), null);
     }
 
     /// The rerun in one line for the banner, seed included, because

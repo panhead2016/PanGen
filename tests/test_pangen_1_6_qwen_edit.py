@@ -42,7 +42,7 @@ def _install(root, *names, partial=()):
 
 class CatalogTests(unittest.TestCase):
     def test_version_and_12gb_pack_exact(self):
-        self.assertEqual(w.VERSION, "1.6")
+        self.assertEqual(w.VERSION, "1.6.1")
         pack = w.MODEL_PACKS["qwen_edit"]
         self.assertEqual(pack["label"], "Qwen 2.1 Edit (12GB)")
         self.assertEqual(pack["profiles"], ["12gb"])
@@ -387,8 +387,7 @@ class WorkerTests(unittest.TestCase):
         self.assertEqual((info["edit_model_key"], info["model_key"]),
                          ("qwen_edit", None))
         self.assertIn("edit itself is opaque", info["transparency"])
-        sidecar = json.loads((w.OUTPUT_DIR /
-                              (info["file"] + ".json")).read_text())
+        sidecar = json.loads(w._sidecar_file(info["result_id"]).read_text())
         self.assertEqual(sidecar["edit_plan"]["resolution"],
                          info["edit_plan"]["resolution"])
         history = json.loads((w.APP_DATA_DIR / "history.json").read_text())[0]

@@ -51,7 +51,7 @@ from datetime import datetime
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
-from PIL import Image, ImageChops, ImageFilter, ImageOps
+from PIL import Image, ImageChops, ImageFilter, ImageOps, PngImagePlugin
 
 APP_DIR = Path(__file__).resolve().parent
 ROOT_DIR = APP_DIR.parent
@@ -61,9 +61,9 @@ COMFY_URL = os.environ.get("COMFYUI_URL", "http://127.0.0.1:8188").rstrip("/")
 HOST = "127.0.0.1"
 PORT = int(os.environ.get("WALLPAPER_APP_PORT", "8765"))
 # The one backend version.  The native program carries the same release
-# as Windows metadata 1.6.0.0; BACKEND_BUILD below still distinguishes
+# as Windows metadata 1.6.1.0; BACKEND_BUILD below still distinguishes
 # stale code within a version, because a version string alone cannot.
-VERSION = "1.6"
+VERSION = "1.6.1"
 
 # This file's hash, taken once at import.  The launcher hashes the
 # installed app/wallpaper_app.py on disk and compares, so a backend left
@@ -747,7 +747,7 @@ def resolve_wallpaper_model(requested=None, profile=None, cfg=None):
         raise ValueError(
             f'"{option["label"]}" is not installed{detail}. '
             f'Download or resume "{option["installer_toggle"]}" in Models, or '
-            f"run PanGen-Setup-1.6.exe again and turn it on there. "
+            f"run PanGen-Setup-1.6.1.exe again and turn it on there. "
             f"Installed wallpaper models: {installed}.")
     return option
 
@@ -876,7 +876,7 @@ def require_klein(cfg=None):
             f"picked for Klein, and Create, cannot run.{detail} "
             "Qwen Edit is unaffected when its own pack is installed. "
             "Download or resume Klein in Models, "
-            f"or run PanGen-Setup-1.6.exe again and turn on "
+            f"or run PanGen-Setup-1.6.1.exe again and turn on "
             f'"{KLEIN_INSTALLER_TOGGLE}".')
     return True
 
@@ -1188,7 +1188,7 @@ def resolve_edit_model(requested=None, kind="edit", profile=None, cfg=None):
         raise ValueError(
             f'"Qwen" is not installed{detail}. Download or resume '
             f'"{option["pack_label"]}" in Models, or run '
-            f"PanGen-Setup-1.6.exe again and turn it on there. "
+            f"PanGen-Setup-1.6.1.exe again and turn it on there. "
             "PanGen will not quietly use Klein instead.")
     return option
 
@@ -1388,29 +1388,73 @@ def decide_route(has_image, action="auto", output="auto", prompt="",
             model = upscale_model_def(options.get("upscale_model"))
             detail = ""
             scale = options.get("upscale_scale", "2")
-            if input_size and len(input_size) == 2:
-                # Validated here too, so a >4x or huge target is refused
-                # in the route note, not after pressing Generate.  A
-                # batch has no one input size; each photo is validated
-                # in the worker and a bad one fails alone.
-                plan = upscale_plan(tuple(int(v) for v in input_size),
-                                    scale, options.get("upscale_width"))
-                detail = (f" Target {plan['label']}. Native "
-                          f"{plan['native'][0]}x{plan['native'][1]}"
-                          f" (4x model), final file {plan['final'][0]}x"
-                          f"{plan['final'][1]}.")
-            elif is_batch and str(scale).strip().lower() == UPSCALE_ULTRAWIDE_SCALE:
-                detail = (" Each smaller 32:9 photo finishes exactly "
-                          "7680x2160; a photo that is not a smaller 32:9 "
-                          "frame fails alone, never stretched to fit.")
+            plan = None
+            identification = None
+            if input_size and len(input_size) == 2 and not is_batch:
+                size = tuple(int(v) for v in input_size)
+                # The window may name the result it identified; the
+                # worker always reverifies the exact pixel hash, so a
+                # client ID alone never authorizes state.
+                source_id = _valid_result_id(options.get("source_result_id"))
+                row = (_load_result_index()["results"].get(source_id)
+                       if source_id else None)
+                manifest = None
+                if row and row.get("generation_id") and row.get("size") == list(size):
+                    manifest, _problem = _load_generation(row["generation_id"])
+                plan = upscale_plan(size, scale, options.get("upscale_width"),
+                                    state=manifest is not None)
+                if manifest is not None:
+                    coord = manifest["coordinate_size"]
+                    orig = manifest["original"]["oriented_size"]
+                    passes = len(_layer_pass_targets(tuple(coord), plan["final"]))
+                    identification = {"method": "wallpaper_state",
+                                      "result_id": source_id,
+                                      "generation_id": row["generation_id"],
+                                      "coordinate_size": coord,
+                                      "original_size": orig,
+                                      "frame_model_passes": passes}
+                    detail = (f" Full-resolution wallpaper data found: "
+                              f"native frame {coord[0]}x{coord[1]} and your "
+                              f"original {orig[0]}x{orig[1]} photo, each "
+                              f"rendered from its real source"
+                              + (f" ({passes} cascaded model passes on the "
+                                 f"frame, because the target is over 4x the "
+                                 f"native frame)" if passes > 1 else "")
+                              + f". Target {plan['label']}, final file "
+                                f"{plan['final'][0]}x{plan['final'][1]}. "
+                                f"Large targets need substantial RAM.")
+                else:
+                    identification = {"method": "plain",
+                                      "reason": options.get("upscale_reason")}
+                    detail = (f" No full-resolution wallpaper data matches "
+                              f"this exact file, so this uses the finished "
+                              f"pixels only. Target {plan['label']}. Native "
+                              f"{plan['native'][0]}x{plan['native'][1]} (4x "
+                              f"model), final file {plan['final'][0]}x"
+                              f"{plan['final'][1]}.")
+            elif is_batch:
+                detail = (" Each photo is checked on its own: wallpapers "
+                          "with full-resolution data use it, the rest use "
+                          "their finished pixels, and one failure fails "
+                          "alone.")
+                if str(scale).strip().lower() == UPSCALE_ULTRAWIDE_SCALE:
+                    detail += (" Each smaller 32:9 photo finishes exactly "
+                               "7680x2160; a photo that is not a smaller "
+                               "32:9 frame fails alone, never stretched "
+                               "to fit.")
+            structured = None
+            if plan is not None:
+                structured = {k: (list(v) if isinstance(v, tuple) else v)
+                              for k, v in plan.items()}
             return {"route": "upscale", "output": "upscale",
                     "preset": None, "image_ignored": False,
+                    "upscale_plan": structured,
+                    "upscale_identification": identification,
                     "note": (f"AI upscale with {model['label']} — a real "
-                             "4x model pass in ComfyUI, sized down to the "
-                             "target when the target is under 4x. No "
-                             "prompt needed, and it is deterministic, so "
-                             "candidates and seed do not apply." + detail
-                             + ignored)}
+                             f"4x model pass in ComfyUI, sized down to the "
+                             f"target when the target is under 4x. No "
+                             f"prompt needed; candidates and seed do not "
+                             f"apply." + detail + ignored)}
         if action == "logo":
             # Explicit only: Auto never lands here, so ordinary edits
             # that mention a logo stay ordinary edits.  No prompt is
@@ -1778,12 +1822,15 @@ def _zero_transparent_rgb(image):
     return cleaned
 
 
-def save_output_png(image, path):
+def save_output_png(image, path, result_id=None):
     """The one way an output PNG is written: atomic, and no hidden RGB
     under alpha=0.
 
     A crash or full disk during the encode leaves the previous file
     (or no file) rather than a truncated PNG with the final name.
+    1.6.1: a main result may carry one small PNG text chunk,
+    PanGen-Result-ID.  It changes no pixel and is never proof on its
+    own -- identification still requires the known size and pixel hash.
     """
     path = Path(path)
     path.parent.mkdir(parents=True, exist_ok=True)
@@ -1791,8 +1838,12 @@ def save_output_png(image, path):
                                     suffix=".tmp")
     os.close(handle)
     try:
+        pnginfo = None
+        if isinstance(result_id, str) and re.fullmatch(r"[0-9a-f]{32}", result_id):
+            pnginfo = PngImagePlugin.PngInfo()
+            pnginfo.add_text("PanGen-Result-ID", result_id)
         _zero_transparent_rgb(_scale_16bit_grayscale(image)).save(
-            temp, format="PNG")
+            temp, format="PNG", pnginfo=pnginfo)
         with open(temp, "r+b") as stream:
             os.fsync(stream.fileno())
         os.replace(temp, path)
@@ -3297,7 +3348,8 @@ def _seam_mask(frame, photo, placement, edges, feather, scale):
 
 
 def composite_photo_back(frame, photo, placement, interior_redrawn=False,
-                         repair_px=None):
+                         repair_px=None, seam_scale=None,
+                         redraw_allowed=True, cancel_event=None):
     """Generated frame plus the whole real photo, with no rectangle.
 
     Returns (image, treatment) for the sidecar, so a result says what
@@ -3315,7 +3367,10 @@ def composite_photo_back(frame, photo, placement, interior_redrawn=False,
     frame = flatten_on_white(frame)[0].copy()
     photo = flatten_on_white(photo)[0]
     edges = _generated_edges(frame.size, placement)
-    scale = _seam_scale(frame.size)
+    # Generation keeps the capped historical scale byte-for-byte; a
+    # state upscale passes min(target)/1080 uncapped explicitly.
+    scale = _seam_scale(frame.size) if seam_scale is None else float(seam_scale)
+    _check_cancelled(cancel_event)
     if repair_px is None:
         repair_px = max(3, round(5 * scale))
     treatment = {
@@ -3334,7 +3389,13 @@ def composite_photo_back(frame, photo, placement, interior_redrawn=False,
         "texture_match": None,
     }
     coefficients = None
-    if edges and interior_redrawn:
+    if edges and interior_redrawn and not redraw_allowed:
+        treatment["tone_match"] = {
+            "applied": False,
+            "refused": "the generation-time redraw did not correspond "
+                       "to the photo; that refusal is sticky, so local "
+                       "gain, texture match and feather stay refused"}
+    elif edges and interior_redrawn:
         coefficients, measured = _seam_tone(frame, photo, placement,
                                             edges, scale)
         treatment["tone_match"] = dict(
@@ -3361,12 +3422,15 @@ def composite_photo_back(frame, photo, placement, interior_redrawn=False,
         frame, treatment["local_gain"] = _local_gain_map(
             frame, photo, placement, scale)
         for edge in edges:
+            _check_cancelled(cancel_event)
             _harmonise_edge(frame, photo, placement, edge, scale,
                             repair_px,
                             inside_depth=feather + round(60 * scale),
                             decay_px=SEAM_QWEN_CORRECTION_PX)
         for edge in edges:
+            _check_cancelled(cancel_event)
             _repair_boundary_across(frame, placement, edge, repair_px)
+        _check_cancelled(cancel_event)
         # Mask before texture work, so added grain cannot register as
         # subject mismatch; texture after, so the layer the feather
         # reveals already carries the photo's grain and contrast.
@@ -3392,8 +3456,10 @@ def composite_photo_back(frame, photo, placement, interior_redrawn=False,
                                 "edge_transition_px": transition})
         return frame, treatment
     for edge in edges:
+        _check_cancelled(cancel_event)
         _harmonise_edge(frame, photo, placement, edge, scale, repair_px)
     for edge in edges:
+        _check_cancelled(cancel_event)
         _repair_boundary_line(frame, photo, placement, edge, repair_px)
     frame.paste(photo, (placement.x, placement.y))
     return frame, treatment
@@ -3974,12 +4040,13 @@ def run_comfy(workflow, progress, timeout_seconds=COMFY_TIMEOUT_SECONDS,
     if cancel_event is not None and cancel_event.is_set():
         raise GenerationCancelled("Cancelled.")
     client_id = str(uuid.uuid4())
-    listener = None
-    if on_step is not None:
-        listener = ComfyProgressListener(
-            client_id, on_step, on_feed=on_feed,
-            sampler_nodes=_sampler_nodes(workflow))
-        listener.start()  # best-effort; False just means pass-level progress
+    # 1.6.1: always listen, even with no sampler steps to report
+    # (AI upscale).  Otherwise a constantly running upscale showed
+    # no websocket activity and could look inactive and be interrupted.
+    listener = ComfyProgressListener(
+        client_id, on_step or (lambda value, maximum: None),
+        on_feed=on_feed, sampler_nodes=_sampler_nodes(workflow))
+    listener.start()  # best-effort; False just means pass-level progress
     prompt_id = None
     try:
         queued = _request_json(
@@ -4093,7 +4160,7 @@ def is_oom(error: Exception) -> bool:
 
 def generate_one(source, preset_key, mode_key, prompt, seed, steps, guidance,
                  ultrawide_7680, progress, profile=None, model=None,
-                 cancel_event=None):
+                 cancel_event=None, state_out=None):
     profile = profile or ACTIVE_PROFILE
     preset = get_presets(profile)[preset_key]
     mode = preset["modes"][mode_key]
@@ -4151,6 +4218,7 @@ def generate_one(source, preset_key, mode_key, prompt, seed, steps, guidance,
         current, rect = grown, step.after
     if not passes:
         current = current.resize(mode["generation"], Image.LANCZOS)
+    pre_finish = current.copy()
     image, info = finish_result(current, source, preset_key, mode_key,
                                 ultrawide_7680, profile, model=model)
     info.update({"outpaint_method": "one side at a time, limited context, "
@@ -4159,6 +4227,32 @@ def generate_one(source, preset_key, mode_key, prompt, seed, steps, guidance,
                  "prompt_sent": prompt,
                  "max_expansion_per_pass_px": MAX_EXPANSION_PER_PASS,
                  "context_depth_px": CONTEXT_DEPTH})
+    if state_out is not None:
+        padded = mode["kind"] == "padded-full"
+        state_out.clear(); state_out.update({
+            "engine": "flux", "frame_image": pre_finish,
+            "known_image": None, "known_rect": None,
+            "coordinate_size": tuple(preset["final"] if padded
+                                     else mode["generation"]),
+            "frame_crop": ([0, 0, preset["final"][0], preset["final"][1]]
+                           if padded else None),
+            "comfyui_returned_size": list(pre_finish.size),
+            "frame_interior": "original pixels at generation size inside "
+                              "the rectangle; generated strips outside",
+            "native_original": gen_placement,
+            "generation_final_original": Placement(
+                **info["source_placement"]),
+            "qwen_stages": None,
+            "flux": {"mode_kind": mode["kind"],
+                     "generation_size": list(mode["generation"]),
+                     "crop": ([0, 0, preset["final"][0], preset["final"][1]]
+                              if padded else None),
+                     "passes": total,
+                     "context_depth_px": CONTEXT_DEPTH,
+                     "max_expansion_per_pass_px": MAX_EXPANSION_PER_PASS},
+            "seam_known": None, "seam_original": info.get("seam_treatment"),
+            "route_extra": {"guidance": guidance, "seed": seed,
+                            "steps": steps}})
     return image, info
 
 def build_qwen_workflow(image_name, prompt, seed, steps=25, variant="current"):
@@ -4432,7 +4526,7 @@ def _qwen_composite_stage(frame, known_image, known_placement, source,
 
 def generate_qwen_one(source, preset_key, mode_key, prompt, seed, steps,
                       ultrawide_7680, progress, model=None, cancel_event=None,
-                      stages=None):
+                      stages=None, state_out=None):
     if mode_key not in QWEN_SIZES[preset_key]:
         mode_key = "safe"
     source = flatten_on_white(source)[0]   # the worker already does; never alpha-drop
@@ -4472,6 +4566,7 @@ def generate_qwen_one(source, preset_key, mode_key, prompt, seed, steps,
          "steps": steps, "phase": "planned", "step_progress": False,
          "model_key": model_key, "qwen_variant": variant})
     known_image = source
+    captured = {}
     stage_info = []
     frame = seam = placement = output_size = None
     for stage in plan["stages"]:
@@ -4514,6 +4609,7 @@ def generate_qwen_one(source, preset_key, mode_key, prompt, seed, steps,
             lambda m, label=label, state=state: progress(label + m, dict(state)),
             on_step=_on_step, cancel_event=cancel_event,
             on_feed=feed_callback(state))
+        returned_size = generated.size
         if generated.size != canvas_size:
             generated = generated.resize(canvas_size, Image.LANCZOS)
         if index < count - 1:
@@ -4530,6 +4626,10 @@ def generate_qwen_one(source, preset_key, mode_key, prompt, seed, steps,
             preset = PRESETS_16GB[preset_key]
             output_size = ((7680, 2160) if preset_key == "ultrawide"
                            and ultrawide_7680 else preset["final"])
+            captured = {"frame_image": generated.copy(),
+                        "known_image": (known_image.copy() if index else None),
+                        "known_rect": (stage["known_rect"] if index else None),
+                        "comfyui_returned_size": list(returned_size)}
             frame = generated.resize(output_size, Image.LANCZOS)
             # The native canvas rectangle scaled edge-for-edge, NOT a
             # fresh final-size fit: independent rounding left about
@@ -4550,6 +4650,7 @@ def generate_qwen_one(source, preset_key, mode_key, prompt, seed, steps,
                 source, placement,
                 _boundary_repair_px(frame_size, output_size))
             seam = seams["original"]
+            captured["seams"] = seams
         # Compositing is real work a cancel can land in the middle
         # of, and a pass is only completed once its picture is
         # actually assembled -- never when the sampler merely stops.
@@ -4629,6 +4730,22 @@ def generate_qwen_one(source, preset_key, mode_key, prompt, seed, steps,
         "qwen_kept_fraction": round(plan["kept_fraction"], 6),
         "qwen_stages": stage_info,
     }
+    if state_out is not None and captured:
+        state_out.clear(); state_out.update({
+            "engine": "qwen", "frame_image": captured["frame_image"],
+            "known_image": captured["known_image"],
+            "known_rect": captured["known_rect"],
+            "coordinate_size": tuple(frame_size), "frame_crop": None,
+            "comfyui_returned_size": captured["comfyui_returned_size"],
+            "frame_interior": "model redraw of the whole canvas",
+            "native_original": native_placement,
+            "generation_final_original": placement,
+            "qwen_stages": stage_info, "flux": None,
+            "seam_known": (captured.get("seams") or {}).get("known"),
+            "seam_original": seam,
+            "route_extra": {"seed": seed, "steps": steps,
+                            "guidance": None,
+                            "canvas_mode": plan["canvas_mode"]}})
     return frame, info
 
 
@@ -5061,6 +5178,14 @@ def set_output_folder(raw=None, reset=False, data_dir=None, default_dir=None):
                 setting.unlink(missing_ok=True)
             else:
                 _write_json_atomic(setting, {"path": str(folder)})
+    try:
+        # A newly chosen recorded folder gets its one-time sidecar
+        # migration too; failures are logged there, never fatal here.
+        chosen = Path(output_folder_state(data_dir, default_dir)["path"])
+        migrate_sidecars(data_dir=data_dir, folders=[chosen],
+                         default_dir=default_dir)
+    except Exception:
+        pass
     return output_folder_state(data_dir, default_dir)
 
 
@@ -5146,10 +5271,13 @@ def write_batch_zip(names, destination, output_dir=None, data_dir=None,
                 if found:
                     archive.write(found, found.name)
                     included.append(found.name)
-            sidecar = path.with_name(path.name + ".json")
-            if sidecar.is_file() and not sidecar.is_symlink():
-                archive.write(sidecar, sidecar.name)
-                included.append(sidecar.name)
+            # 1.6.1: the sidecar lives in app-data; it is included
+            # inside the exported ZIP as <png-name>.json, never loose
+            # in the output folder.
+            sidecar = _sidecar_for_output(path, data_dir)
+            if sidecar is not None:
+                archive.write(sidecar, path.name + ".json")
+                included.append(path.name + ".json")
     return included
 
 
@@ -5272,8 +5400,652 @@ def _write_json_atomic(path, data):
         raise
 
 
-def _write_sidecar(path, info):
-    """Atomic result sidecar, with the release that made it."""
+# ---------------------------------------------------------------------------
+# 1.6.1 result data: sidecars out of the output folder, and the
+# full-resolution wallpaper state an honest upscale needs.
+#
+# app-data/result-data/{index.json, sidecars/<result-id>.json,
+#   generations/<generation-id>/{manifest.json,frame.png,known.png},
+#   originals/<sha256>.bin, migration.json}
+#
+# The output folder holds PNGs only.  A wallpaper generation also keeps,
+# locally in app-data and never leaving this PC: the raw final-stage
+# native frame before any Lanczos sizing, the immediate previous-stage
+# assembled "known" image at its own canvas size when staged, the exact
+# original file bytes (deduplicated by SHA-256), and native-coordinate
+# placements.  That is what lets a later upscale render each layer from
+# its real source instead of stretching the shrunken copy that was
+# composited into the finished file.  Disk, honestly: several MB per
+# Qwen wallpaper, FLUX can be more, and 2,000 wallpapers can be many GB,
+# potentially tens.  Models has the total and a clear-out.
+
+_RESULT_ID_RE = re.compile(r"[0-9a-f]{32}\Z")
+_RESULT_KINDS = ("extend", "edit", "create", "logo", "general",
+                 "mask_edit", "upscale", "background")
+
+
+def _valid_result_id(value):
+    return value if isinstance(value, str) and _RESULT_ID_RE.fullmatch(value) else None
+
+
+def _new_result_id():
+    return uuid.uuid4().hex
+
+
+def _pixel_sha256(image):
+    """SHA-256 of opaque RGB pixels with the size in the header."""
+    rgb = _zero_transparent_rgb(_scale_16bit_grayscale(image)).convert("RGB")
+    digest = hashlib.sha256()
+    digest.update(f"RGB\n{rgb.width}x{rgb.height}\n".encode())
+    digest.update(rgb.tobytes())
+    return digest.hexdigest()
+
+
+def _result_data_dir(data_dir=None):
+    return _data_path("result-data", data_dir)
+
+
+def _sidecar_file(result_id, data_dir=None):
+    result_id = _valid_result_id(result_id)
+    return (_result_data_dir(data_dir) / "sidecars" / f"{result_id}.json"
+            if result_id else None)
+
+
+def _generation_dir(generation_id, data_dir=None):
+    generation_id = _valid_result_id(generation_id)
+    return (_result_data_dir(data_dir) / "generations" / generation_id
+            if generation_id else None)
+
+
+def _write_bytes_atomic(path, raw):
+    path = Path(path)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    handle, temp = tempfile.mkstemp(dir=path.parent, prefix=path.name + ".",
+                                    suffix=".tmp")
+    try:
+        with os.fdopen(handle, "wb") as stream:
+            stream.write(raw); stream.flush(); os.fsync(stream.fileno())
+        os.replace(temp, path)
+    except BaseException:
+        Path(temp).unlink(missing_ok=True)
+        raise
+
+
+def _read_json_dict(path):
+    try:
+        data = json.loads(Path(path).read_bytes().decode("utf-8"))
+    except Exception:
+        return None
+    return data if isinstance(data, dict) else None
+
+
+def _index_row(info):
+    size = info.get("final_file_resolution")
+    return {"file": info.get("file"), "output_dir": info.get("output_dir"),
+            "kind": info.get("kind"),
+            "size": list(size) if isinstance(size, (list, tuple)) else None,
+            "output_pixel_sha256": info.get("output_pixel_sha256"),
+            "generation_id": info.get("generation_id"),
+            "parent_result_id": info.get("parent_result_id"),
+            "sidecar": f"{info.get('result_id')}.json"}
+
+
+def _load_result_index(data_dir=None):
+    """The derived index; corrupt or missing is backed up and rebuilt
+    from the sidecars on disk, never treated as "no results"."""
+    root = _result_data_dir(data_dir)
+    path = root / "index.json"
+    try:
+        raw = path.read_bytes()
+    except OSError:
+        raw = None
+    results, valid = {}, False
+    if raw is not None:
+        try:
+            data = json.loads(raw.decode("utf-8"))
+            if isinstance(data, dict) and isinstance(data.get("results"), dict):
+                results = {k: v for k, v in data["results"].items()
+                           if _valid_result_id(k) and isinstance(v, dict)}
+                valid = True
+        except Exception:
+            pass
+        if not valid:
+            _backup_corrupt_json(path, raw)
+    # Sidecars are the authority: also merge any a crash left written
+    # before its index row, so a merely stale valid index cannot make
+    # stored wallpaper data unfindable.  Only missing IDs are read.
+    changed = not valid
+    sidecars = root / "sidecars"
+    if sidecars.is_dir():
+        for item in sidecars.glob("*.json"):
+            result_id = _valid_result_id(item.stem)
+            if not result_id or result_id in results:
+                continue
+            info = _read_json_dict(item)
+            if info is not None:
+                info.setdefault("result_id", result_id)
+                results[result_id] = _index_row(info); changed = True
+    index = {"schema": 1, "results": results}
+    if changed and (raw is not None or results):
+        try:
+            _write_json_atomic(path, index)
+        except OSError:
+            pass
+    return index
+
+
+def _save_result_index(index, data_dir=None):
+    _write_json_atomic(_result_data_dir(data_dir) / "index.json", index)
+
+
+def _placement_from(data):
+    return Placement(int(data["x"]), int(data["y"]),
+                     int(data["width"]), int(data["height"]))
+
+
+def _redraw_allowed(treatment):
+    if not isinstance(treatment, dict) or not treatment.get("generated_edges"):
+        return True
+    tone = treatment.get("tone_match")
+    return bool(isinstance(tone, dict) and tone.get("applied"))
+
+
+def _store_wallpaper_state(state, info, original_bytes, result_id,
+                           data_dir=None, source_name=None, flattened=False):
+    """Write one immutable generation, verified, or raise with nothing
+    partial left behind.  Returns the manifest."""
+    if not state or not original_bytes:
+        raise ValueError("no wallpaper state was captured")
+    generation_id = result_id
+    root = _result_data_dir(data_dir)
+    final_dir = _generation_dir(generation_id, data_dir)
+    if final_dir.exists():
+        raise ValueError("that generation already exists")
+    original_sha = hashlib.sha256(original_bytes).hexdigest()
+    blob = root / "originals" / f"{original_sha}.bin"
+    oriented = _decode_image_bytes(original_bytes, "original")
+    staging = root / "generations" / f".staging-{generation_id}-{uuid.uuid4().hex[:8]}"
+    staging.mkdir(parents=True)
+    try:
+        def store_png(name, image):
+            image = flatten_on_white(image)[0]
+            path = staging / name
+            save_output_png(image, path)
+            raw = path.read_bytes()
+            check = _decode_image_bytes(raw, name)
+            if check.size != image.size:
+                raise ValueError(f"stored {name} did not verify")
+            return {"file": name, "size": list(image.size),
+                    "sha256": hashlib.sha256(raw).hexdigest(),
+                    "bytes": len(raw)}
+        frame = store_png("frame.png", state["frame_image"])
+        frame.update(crop=state.get("frame_crop"),
+                     comfyui_returned_size=state.get("comfyui_returned_size"),
+                     interior=state.get("frame_interior"))
+        known = None
+        if state.get("known_image") is not None and state.get("known_rect") is not None:
+            known = store_png("known.png", state["known_image"])
+            known = {"file": known["file"], "canvas_size": known["size"],
+                     "rect_in_coordinate": asdict(state["known_rect"]),
+                     "sha256": known["sha256"], "bytes": known["bytes"]}
+        route = {k: info.get(k) for k in
+                 ("preset", "mode", "canvas_mode", "model_key", "model_label",
+                  "model_files", "qwen_variant", "prompt_route", "seed",
+                  "steps", "guidance", "hardware_profile",
+                  "oom_fallback_from")}
+        route.update({k: v for k, v in (state.get("route_extra") or {}).items()
+                      if route.get(k) is None})
+        manifest = {
+            "schema": 1, "generation_id": generation_id,
+            "created_by": VERSION, "engine": state["engine"],
+            "route": route,
+            "coordinate_size": list(state["coordinate_size"]),
+            "generation_final_size": info.get("final_file_resolution"),
+            "frame": frame, "known": known,
+            "original": {"sha256": original_sha, "bytes": len(original_bytes),
+                         "source_name": source_name,
+                         "oriented_size": list(oriented.size),
+                         "flattened_on_white": bool(flattened)},
+            "placements": {
+                "native_original": asdict(state["native_original"]),
+                "generation_final_original":
+                    asdict(state["generation_final_original"])},
+            "qwen_stages": state.get("qwen_stages"),
+            "flux": state.get("flux"),
+            "seam": {"algorithm": "v4 measured seam (composite_photo_back)",
+                     "generation_known": state.get("seam_known"),
+                     "generation_original": state.get("seam_original"),
+                     "known_redraw_allowed": _redraw_allowed(state.get("seam_known")),
+                     "original_redraw_allowed":
+                         _redraw_allowed(state.get("seam_original"))},
+        }
+        _write_json_atomic(staging / "manifest.json", manifest)
+        if not blob.exists():
+            _write_bytes_atomic(blob, original_bytes)
+        if hashlib.sha256(blob.read_bytes()).hexdigest() != original_sha:
+            raise ValueError("the copied original did not verify")
+        os.replace(staging, final_dir)
+        return manifest
+    except BaseException:
+        shutil.rmtree(staging, ignore_errors=True)
+        raise
+
+
+def _valid_placement(data, bounds=None):
+    if not isinstance(data, dict):
+        return None
+    values = [data.get(k) for k in ("x", "y", "width", "height")]
+    if not all(isinstance(v, int) and not isinstance(v, bool) for v in values):
+        return None
+    at = Placement(*values)
+    if at.x < 0 or at.y < 0 or at.width <= 0 or at.height <= 0:
+        return None
+    if bounds and (at.right > bounds[0] or at.bottom > bounds[1]):
+        return None
+    return at
+
+
+def _load_generation(generation_id, data_dir=None):
+    """(manifest, None) verified, or (None, plain reason code).
+
+    Hashes alone are not enough: a damaged manifest missing geometry,
+    naming another generation, or carrying a non-hash original name
+    must fall back to plain, never crash identification or read a
+    path outside result-data.
+    """
+    folder = _generation_dir(generation_id, data_dir)
+    if folder is None or not folder.is_dir():
+        return None, "cleared_or_missing"
+    manifest = _read_json_dict(folder / "manifest.json")
+    if not manifest or manifest.get("schema") != 1:
+        return None, "corrupt"
+    try:
+        coordinate = manifest.get("coordinate_size")
+        frame, known = manifest.get("frame"), manifest.get("known")
+        original, placements = manifest.get("original"), manifest.get("placements")
+        seam = manifest.get("seam")
+        if (manifest.get("generation_id") != generation_id
+                or manifest.get("engine") not in ("qwen", "flux")
+                or not _positive_pair(coordinate)
+                or not isinstance(frame, dict) or frame.get("file") != "frame.png"
+                or not _positive_pair(frame.get("size"))
+                or not isinstance(original, dict)
+                or not re.fullmatch(r"[0-9a-f]{64}", str(original.get("sha256")))
+                or not _positive_pair(original.get("oriented_size"))
+                or not isinstance(placements, dict)
+                or _valid_placement(placements.get("native_original"),
+                                    coordinate) is None
+                or _valid_placement(
+                    placements.get("generation_final_original")) is None
+                or not isinstance(seam, dict)
+                or not all(isinstance(seam.get(k, True), bool) for k in
+                           ("known_redraw_allowed", "original_redraw_allowed"))):
+            return None, "corrupt"
+        crop = frame.get("crop")
+        if crop is None:
+            if list(frame["size"]) != list(coordinate):
+                return None, "corrupt"
+        elif (not isinstance(crop, (list, tuple)) or len(crop) != 4
+                or not all(isinstance(v, int) and not isinstance(v, bool)
+                           for v in crop)
+                or not (0 <= crop[0] < crop[2] <= frame["size"][0])
+                or not (0 <= crop[1] < crop[3] <= frame["size"][1])
+                or [crop[2] - crop[0], crop[3] - crop[1]] != list(coordinate)):
+            return None, "corrupt"
+        if known is not None and (
+                not isinstance(known, dict) or known.get("file") != "known.png"
+                or not _positive_pair(known.get("canvas_size"))
+                or _valid_placement(known.get("rect_in_coordinate"),
+                                    coordinate) is None):
+            return None, "corrupt"
+        parts = [(frame, frame["size"])] + (
+            [(known, known["canvas_size"])] if known else [])
+        for part, size in parts:
+            if not re.fullmatch(r"[0-9a-f]{64}", str(part.get("sha256"))):
+                return None, "corrupt"
+            raw = (folder / part["file"]).read_bytes()
+            if hashlib.sha256(raw).hexdigest() != part["sha256"]:
+                return None, "corrupt"
+            with Image.open(io.BytesIO(raw)) as opened:
+                if list(opened.size) != list(size):
+                    return None, "corrupt"
+        blob = (_result_data_dir(data_dir) / "originals" /
+                f"{original['sha256']}.bin")
+        if hashlib.sha256(blob.read_bytes()).hexdigest() != original["sha256"]:
+            return None, "corrupt"
+    except Exception:
+        return None, "corrupt"
+    return manifest, None
+
+_IDENTIFY_REASONS = {
+    "no_data": ("No full-resolution wallpaper data matches this exact file, "
+                "so Upscale will use the finished pixels only. Wallpapers "
+                "made before 1.6.1, and pictures from elsewhere, have no "
+                "such data."),
+    "edited": ("This file carries a PanGen result ID but its pixels no "
+               "longer match that result, so it was edited, resized or "
+               "re-saved lossily. Upscale will use the finished pixels only."),
+    "cleared_or_missing": ("The full-resolution wallpaper data for this "
+                           "result was cleared or is missing, so Upscale "
+                           "will use the finished pixels only."),
+    "corrupt": ("The full-resolution wallpaper data for this result is "
+                "damaged, so Upscale will use the finished pixels only."),
+    "ambiguous": ("More than one different wallpaper has these exact "
+                  "pixels and this copy has no result ID, so PanGen will "
+                  "not guess. Upscale will use the finished pixels only."),
+    "transparent": ("This picture has transparency, so it is not an opaque "
+                    "PanGen wallpaper. Upscale will use the finished "
+                    "pixels only."),
+}
+
+
+def _embedded_result_id(raw):
+    try:
+        with Image.open(io.BytesIO(raw)) as opened:
+            return _valid_result_id((opened.info or {}).get("PanGen-Result-ID"))
+    except Exception:
+        return None
+
+
+def identify_upscale_input(raw, image=None, explicit_id=None, data_dir=None):
+    """State or plain, by known ID + size + exact pixel hash.  An ID --
+    embedded or sent by the window -- is never proof on its own."""
+    image = image if image is not None else _decode_image_bytes(raw, "Upscale")
+    def plain(code):
+        return {"method": "plain", "reason": code,
+                "note": _IDENTIFY_REASONS[code], "result_id": None,
+                "generation_id": None, "manifest": None}
+    if _transparent_rgba(image) is not None:
+        return plain("transparent")
+    digest = _pixel_sha256(image)
+    with DATA_LOCK:
+        rows = _load_result_index(data_dir)["results"]
+    wanted = _valid_result_id(explicit_id) or _embedded_result_id(raw or b"")
+    candidates = []
+    if wanted and wanted in rows:
+        row = rows[wanted]
+        if row.get("size") != list(image.size) or \
+                row.get("output_pixel_sha256") != digest:
+            return plain("edited")
+        if not row.get("generation_id"):
+            return plain("no_data")
+        candidates = [(wanted, row)]
+    else:
+        if wanted and explicit_id:
+            pass            # unknown client ID authorizes nothing
+        candidates = [(k, v) for k, v in rows.items()
+                      if v.get("generation_id")
+                      and v.get("size") == list(image.size)
+                      and v.get("output_pixel_sha256") == digest]
+        if wanted and not candidates:
+            return plain("no_data")
+        generations = {v["generation_id"] for _k, v in candidates}
+        if len(generations) > 1:
+            return plain("ambiguous")
+    if not candidates:
+        return plain("no_data")
+    result_id, row = sorted(candidates)[0]
+    manifest, problem = _load_generation(row["generation_id"], data_dir)
+    if manifest is None:
+        return plain(problem)
+    coord = manifest["coordinate_size"]
+    original = manifest["original"]["oriented_size"]
+    return {"method": "wallpaper_state", "reason": None,
+            "result_id": result_id,
+            "generation_id": row["generation_id"], "manifest": manifest,
+            "note": (f"Full-resolution wallpaper data found: native frame "
+                     f"{coord[0]}x{coord[1]} and your original "
+                     f"{original[0]}x{original[1]} photo. Each layer is "
+                     f"rendered from its real source, so the subject is "
+                     f"never stretched from the shrunken copy in the "
+                     f"finished file.")}
+
+
+def _sidecar_for_output(path, data_dir=None):
+    path = Path(path)
+    with DATA_LOCK:
+        rows = _load_result_index(data_dir)["results"]
+    for result_id, row in rows.items():
+        if row.get("file") == path.name and row.get("output_dir") and \
+                _same_folder(row["output_dir"], path.parent):
+            found = _sidecar_file(result_id, data_dir)
+            return found if found and found.is_file() else None
+    return None
+
+
+def result_data_storage(data_dir=None):
+    root = _result_data_dir(data_dir)
+    def measure(folder, pattern="*"):
+        files = [p for p in Path(folder).rglob(pattern) if p.is_file()] \
+            if Path(folder).is_dir() else []
+        return len(files), sum(p.stat().st_size for p in files)
+    generations = [p for p in (root / "generations").iterdir()
+                   if p.is_dir() and _valid_result_id(p.name)] \
+        if (root / "generations").is_dir() else []
+    _n, frame_bytes = measure(root / "generations")
+    original_count, original_bytes = measure(root / "originals")
+    sidecar_count, sidecar_bytes = measure(root / "sidecars")
+    other = sum((root / n).stat().st_size for n in ("index.json", "migration.json")
+                if (root / n).is_file())
+    total = frame_bytes + original_bytes + sidecar_bytes + other
+    return {"generations": len(generations), "frame_bytes": frame_bytes,
+            "originals": original_count, "original_bytes": original_bytes,
+            "sidecars": sidecar_count, "sidecar_bytes": sidecar_bytes + other,
+            "total_bytes": total,
+            "note": ("Wallpaper upscale data stays on this PC: native "
+                     "frames plus a copy of each wallpaper original. "
+                     "Several MB per Qwen wallpaper, FLUX can be more; "
+                     "2,000 wallpapers can be many GB, potentially tens.")}
+
+
+def clear_wallpaper_state(confirm=False, data_dir=None):
+    if confirm is not True:
+        raise ValueError("Clearing wallpaper upscale data needs confirmation.")
+    if _active_jobs():
+        raise ValueError("Work is running, so wallpaper upscale data was "
+                         "not cleared. Let it finish or cancel it first.")
+    root = _result_data_dir(data_dir)
+    before = result_data_storage(data_dir)
+    with DATA_LOCK:
+        for name in ("generations", "originals"):
+            shutil.rmtree(root / name, ignore_errors=True)
+    return {"ok": True, "cleared": before,
+            "message": ("Wallpaper upscale data cleared. Your PNGs, "
+                        "History and sidecars stay; future upscales use "
+                        "the finished pixels only. This cannot be undone.")}
+
+
+def _remove_result_data(result_ids, data_dir=None):
+    """Sidecars/index rows for these results; a generation and its
+    original only when no surviving indexed result still needs them."""
+    removed_sidecar = False
+    with DATA_LOCK:
+        index = _load_result_index(data_dir)
+        rows = index["results"]
+        generations = {rows[r].get("generation_id") for r in result_ids
+                       if r in rows and rows[r].get("generation_id")}
+        for result_id in result_ids:
+            rows.pop(result_id, None)
+            found = _sidecar_file(result_id, data_dir)
+            if found and found.is_file():
+                found.unlink(); removed_sidecar = True
+        _save_result_index(index, data_dir)
+        for generation_id in generations:
+            if any(v.get("generation_id") == generation_id
+                   for v in rows.values()):
+                continue
+            folder = _generation_dir(generation_id, data_dir)
+            manifest = _read_json_dict(folder / "manifest.json") if folder else None
+            sha = ((manifest or {}).get("original") or {}).get("sha256")
+            if folder:
+                shutil.rmtree(folder, ignore_errors=True)
+            if sha and re.fullmatch(r"[0-9a-f]{64}", str(sha)):
+                still = False
+                gens = _result_data_dir(data_dir) / "generations"
+                if gens.is_dir():
+                    for other in gens.iterdir():
+                        data = _read_json_dict(other / "manifest.json")
+                        if ((data or {}).get("original") or {}).get("sha256") == sha:
+                            still = True; break
+                if not still:
+                    (_result_data_dir(data_dir) / "originals" /
+                     f"{sha}.bin").unlink(missing_ok=True)
+    return removed_sidecar
+
+
+def _positive_pair(value):
+    return (isinstance(value, (list, tuple)) and len(value) == 2
+            and all(isinstance(v, int) and not isinstance(v, bool) and v > 0
+                    for v in value))
+
+
+def migrate_sidecars(data_dir=None, folders=None, default_dir=None):
+    """One-time verified move of PanGen's own pre-1.6.1 *.png.json
+    sidecars out of recorded output folders.  Foreign or uncertain JSON
+    is never touched; a source is unlinked only after an exact-byte
+    copy verifies; conflicts leave both."""
+    default = Path(default_dir) if default_dir is not None else OUTPUT_DIR
+    entries = _read_json_list(_data_path("history.json", data_dir))
+    if folders is None:
+        folders = [default]
+        custom, _e = _read_output_setting(data_dir)
+        if custom:
+            folders.append(custom)
+        folders += [_entry_output_dir(e, default) for e in entries]
+    unique, seen = [], set()
+    for folder in folders:
+        key = os.path.normcase(str(Path(folder)))
+        if key not in seen:
+            seen.add(key); unique.append(Path(folder))
+    root = _result_data_dir(data_dir)
+    counts = {"migrated": 0, "foreign_or_uncertain": 0, "conflicts": 0,
+              "pending_folders": 0, "folders": 0, "paths": []}
+    with DATA_LOCK:
+        marker = _read_json_dict(root / "migration.json") or {"schema": 1, "folders": {}}
+        marker.setdefault("folders", {})
+        index = _load_result_index(data_dir)
+        for folder in unique:
+            folder_key = hashlib.sha256(
+                os.path.normcase(str(folder)).encode()).hexdigest()
+            if marker["folders"].get(folder_key, {}).get("completed"):
+                continue
+            if not folder.is_dir():
+                counts["pending_folders"] += 1
+                continue
+            counts["folders"] += 1
+            for source in sorted(folder.iterdir()):
+                if source.is_symlink() or not source.is_file() or \
+                        not source.name.endswith(".png.json"):
+                    continue
+                png_name = source.name[:-5]
+                if not _safe_output_name(png_name):
+                    counts["foreign_or_uncertain"] += 1; continue
+                try:
+                    raw = source.read_bytes()
+                    info = json.loads(raw.decode("utf-8"))
+                except Exception:
+                    counts["foreign_or_uncertain"] += 1; continue
+                if not isinstance(info, dict):
+                    counts["foreign_or_uncertain"] += 1; continue
+                png = folder / png_name
+                png_size = None
+                if png.is_file() and not png.is_symlink():
+                    try:
+                        with Image.open(png) as opened:
+                            png_size = list(opened.size)
+                    except Exception:
+                        png_size = None
+                matched = [e for e in entries if e.get("file") == png_name
+                           and _same_folder(_entry_output_dir(e, default), folder)]
+                entry = matched[0] if matched else None   # newest owner
+                final = info.get("final_file_resolution")
+                ok = False
+                if entry is not None:
+                    kind = info.get("kind"); route = entry.get("route")
+                    # A History row proves the PNG, not a loose JSON
+                    # beside it: PanGen's own core fields are still
+                    # required, or a foreign {} would be moved away.
+                    ok = (info.get("file") == png_name
+                          and kind in _RESULT_KINDS
+                          and (not route or kind == route)
+                          and bool(info.get("app_version") or info.get("version"))
+                          and bool(info.get("mode"))
+                          and bool(info.get("model") or info.get("model_label"))
+                          and _positive_pair(info.get("native_generation_resolution"))
+                          and _positive_pair(final)
+                          and (not _positive_pair(entry.get("final_file_resolution"))
+                               or list(final) == list(entry["final_file_resolution"]))
+                          and (png_size is None or list(final) == png_size))
+                else:
+                    ok = (info.get("file") == png_name
+                          and info.get("kind") in _RESULT_KINDS
+                          and bool(info.get("app_version") or info.get("version"))
+                          and bool(info.get("mode"))
+                          and bool(info.get("model") or info.get("model_label"))
+                          and _positive_pair(info.get("native_generation_resolution"))
+                          and _positive_pair(final)
+                          and png_size is not None and list(final) == png_size
+                          and (not info.get("output_dir")
+                               or _same_folder(info["output_dir"], folder)))
+                if not ok:
+                    counts["foreign_or_uncertain"] += 1; continue
+                result_id = _valid_result_id((entry or {}).get("id"))
+                if result_id and sum(1 for e in entries
+                                     if e.get("id") == result_id) > 1 and \
+                        result_id in index["results"] and \
+                        index["results"][result_id].get("file") != png_name:
+                    result_id = None
+                if not result_id:
+                    result_id = hashlib.sha256(
+                        (os.path.normcase(str(folder)) + "\n" + png_name)
+                        .encode()).hexdigest()[:32]
+                destination = _sidecar_file(result_id, data_dir)
+                digest = hashlib.sha256(raw).hexdigest()
+                if destination.is_file():
+                    if hashlib.sha256(destination.read_bytes()).hexdigest() != digest:
+                        counts["conflicts"] += 1
+                        counts["paths"].append(f"conflict, both kept: {source}")
+                        continue
+                else:
+                    _write_bytes_atomic(destination, raw)
+                    if hashlib.sha256(destination.read_bytes()).hexdigest() != digest:
+                        counts["paths"].append(f"copy did not verify, source kept: {source}")
+                        continue
+                row_info = dict(info, result_id=result_id, file=png_name,
+                                output_dir=str(folder))
+                index["results"][result_id] = _index_row(row_info)
+                _save_result_index(index, data_dir)
+                source.unlink()
+                counts["migrated"] += 1
+                counts["paths"].append(f"migrated: {source} -> {destination}")
+                if len(matched) > 1:
+                    counts["paths"].append(
+                        f"duplicate History rows for {png_name}; newest owner used")
+            marker["folders"][folder_key] = {"folder": str(folder),
+                                             "completed": True}
+        root.mkdir(parents=True, exist_ok=True)
+        _write_json_atomic(root / "migration.json", marker)
+        log = _data_path("logs", data_dir) / "sidecar-migration.log"
+        log.parent.mkdir(parents=True, exist_ok=True)
+        with open(log, "a", encoding="utf-8") as stream:
+            stream.write(f"{datetime.now().astimezone().isoformat(timespec='seconds')} "
+                         f"migrated={counts['migrated']} "
+                         f"foreign_or_uncertain={counts['foreign_or_uncertain']} "
+                         f"conflicts={counts['conflicts']} "
+                         f"pending_folders={counts['pending_folders']}\n")
+            for line in counts["paths"]:
+                stream.write("  " + line + "\n")
+    return counts
+
+
+def _write_sidecar(path, info, data_dir=None):
+    """Atomic result sidecar in app-data/result-data/sidecars (1.6.1).
+
+    ``path`` is the historical output-sidecar path the workers used to
+    pass; only its folder is read now.  The output folder holds PNGs
+    only -- JSON appears loose there never again (a batch ZIP still
+    includes the sidecar inside the exported ZIP).
+    """
     info["app_version"] = VERSION
     info["version"] = VERSION
     info["output_dir"] = str(Path(path).parent)
@@ -5281,9 +6053,32 @@ def _write_sidecar(path, info):
     info.setdefault("model_label", info.get("model"))
     if "passes" not in info and info.get("outpaint_passes") is not None:
         info["passes"] = info["outpaint_passes"]
-    _write_json_atomic(path, info)
+    if not _valid_result_id(info.get("result_id")) or \
+            not info.get("output_pixel_sha256"):
+        png = Path(path).parent / str(info.get("file") or "")
+        if info.get("file") and png.is_file():
+            try:
+                raw = png.read_bytes()
+                if not _valid_result_id(info.get("result_id")):
+                    info["result_id"] = _embedded_result_id(raw)
+                if not info.get("output_pixel_sha256"):
+                    info["output_pixel_sha256"] = _pixel_sha256(
+                        _decode_image_bytes(raw, "result"))
+            except Exception:
+                pass
+    if not _valid_result_id(info.get("result_id")):
+        info["result_id"] = _new_result_id()
+    info["history_id"] = info["result_id"]
+    info.setdefault("generation_id", None)
+    info.setdefault("parent_result_id", None)
+    # Serialize first: a bad value must fail before anything is written.
+    json.dumps(info)
+    with DATA_LOCK:
+        _write_json_atomic(_sidecar_file(info["result_id"], data_dir), info)
+        index = _load_result_index(data_dir)
+        index["results"][info["result_id"]] = _index_row(info)
+        _save_result_index(index, data_dir)
     return info
-
 
 def load_history(data_dir=None, output_dir=None):
     entries = _read_json_list(_data_path("history.json", data_dir))
@@ -5303,6 +6098,10 @@ def load_history(data_dir=None, output_dir=None):
                 scans[key] = set()
         name = entry.get("file")
         entry["exists"] = bool(_safe_output_name(name) and name in scans[key])
+        generation = _generation_dir(entry.get("generation_id"), data_dir)
+        entry["wallpaper_state_available"] = bool(
+            generation and (generation / "manifest.json").is_file()
+            and (generation / "frame.png").is_file())
     return entries
 
 def record_history(info, payload=None, data_dir=None):
@@ -5311,9 +6110,9 @@ def record_history(info, payload=None, data_dir=None):
     Called by the workers themselves when a file lands, so a closed
     window or a crashed batch still leaves an accurate history.  The
     user's own prompt is kept for rerun/tweak; the exact prompt sent to
-    the model is kept beside it.  The original input photo is NOT copied
-    anywhere -- only its name -- so tweak fills prompt/settings and the
-    photo has to be added again.
+    the model is kept beside it.  Since 1.6.1 a wallpaper original IS
+    copied into local app-data result data (never leaving this PC) so
+    its upscale can use the real photo; other tools copy no original.
     """
     payload = payload or {}
     settings = _clean_settings(payload.get("settings") or payload)
@@ -5345,7 +6144,12 @@ def record_history(info, payload=None, data_dir=None):
     else:
         prompt = info.get("prompt", "")
     entry = {
-        "id": uuid.uuid4().hex,
+        "id": _valid_result_id(info.get("result_id")) or uuid.uuid4().hex,
+        "result_id": info.get("result_id"),
+        "generation_id": info.get("generation_id"),
+        "parent_result_id": info.get("parent_result_id"),
+        "upscale_method": info.get("upscale_method"),
+        "wallpaper_state": info.get("wallpaper_state"),
         "file": info.get("file"),
         "prompt": str(prompt or ""),  # full: rerun must not silently lose the tail
         "prompt_sent": info.get("prompt_sent", info.get("prompt")),
@@ -5478,7 +6282,7 @@ def delete_result(name, entry_id=None, output_dir=None, data_dir=None):
 
     The name must be one strict output PNG basename sitting directly in
     the output folder -- never a source photo, a model, a dotfile, a
-    path, or a symlink out of output/.  Its .png.json sidecar and cached
+    path, or a symlink out of output/.  Its app-data sidecar and cached
     thumbnail go with it, and so do a transparent companion and a
     Just the logo Klein intermediate recorded on the same history
     entry (leaving either would strand a file no history row points
@@ -5507,8 +6311,17 @@ def delete_result(name, entry_id=None, output_dir=None, data_dir=None):
             if named is not None and named.get("file") != name:
                 raise ValueError("That history entry is for a different "
                                  "file, so nothing was deleted.")
-        matched = [e for e in entries if e.get("file") == name
-                   or (entry_id and e.get("id") == entry_id)]
+        named = next((e for e in entries if entry_id
+                      and e.get("id") == entry_id), None)
+        candidates = [e for e in entries if e.get("file") == name]
+        # One folder only: a same-named result in another recorded
+        # folder keeps its History, sidecar and wallpaper data.
+        owner = named or (candidates[0] if candidates else None)
+        matched = ([e for e in candidates
+                    if _same_folder(_entry_output_dir(e, output_dir),
+                                    Path(output_dir) if output_dir is not None
+                                    else _entry_output_dir(owner))]
+                   if owner else [])
         # The recorded folder alone decides where Delete may act; a
         # client never supplies a path.  Unrecorded names resolve to
         # the current/legacy folder that actually holds them.
@@ -5551,7 +6364,19 @@ def delete_result(name, entry_id=None, output_dir=None, data_dir=None):
         intermediates = [x for x in recorded("intermediate_file")
                          if x not in companions]
         deleted_file = _delete_one_file(path)
-        deleted_sidecar = _delete_one_file(folder / (name + ".json"))
+        # 1.6.1: never delete JSON in the output folder -- PanGen's
+        # sidecar is in app-data, and anything loose there is not ours
+        # to remove.  Generation/original go only when no surviving
+        # indexed result (a derivative, say) still needs them.
+        result_ids = [r for r in
+                      ([e.get("result_id") or e.get("id") for e in matched])
+                      if _valid_result_id(r)]
+        if not result_ids:
+            rows = _load_result_index(data_dir)["results"]
+            result_ids = [k for k, v in rows.items()
+                          if v.get("file") == name and v.get("output_dir")
+                          and _same_folder(v["output_dir"], folder)]
+        deleted_sidecar = _remove_result_data(result_ids, data_dir)
         # Both formats and the pre-.v2 names: a transparent result's
         # preview is a PNG, and an old install may still hold its JPEG.
         deleted_thumbnail = any(
@@ -5562,7 +6387,6 @@ def delete_result(name, entry_id=None, output_dir=None, data_dir=None):
             for other in names:
                 if _delete_one_file(folder / other):
                     deleted.append(other)
-                _delete_one_file(folder / (other + ".json"))
                 for cache in _thumbnail_caches(thumbs, other[:-4])[2]:
                     _delete_one_file(cache)
             return deleted
@@ -6333,7 +7157,7 @@ def model_packs_status(comfy_dir=None, packs=None, profile=None):
         "message": ("" if available else
                     "install.json does not point at a ComfyUI folder this "
                     "app can see, so model files cannot be listed or "
-                    "downloaded here. Run PanGen-Setup-1.6.exe first."),
+                    "downloaded here. Run PanGen-Setup-1.6.1.exe first."),
         "packs": result,
     }
 
@@ -7116,7 +7940,7 @@ def start_model_download(key, licence_accepted=False, comfy_dir=None,
     comfy = _comfy_dir(comfy_dir)
     if not comfy or not comfy.is_dir():
         raise ValueError("install.json does not point at a ComfyUI folder "
-                         "this app can see. Run PanGen-Setup-1.6.exe "
+                         "this app can see. Run PanGen-Setup-1.6.1.exe "
                          "first.")
     if pack.get("profiles") and profile not in pack["profiles"]:
         raise ValueError(f"{pack['label']} is for the "
@@ -7164,7 +7988,7 @@ def start_model_download(key, licence_accepted=False, comfy_dir=None,
 # imported lazily, so the app still starts without them.
 # ---------------------------------------------------------------------------
 
-def _payload_image(payload, label, field="image_base64"):
+def _payload_bytes(payload, label, field="image_base64"):
     encoded = payload.get(field) if isinstance(payload, dict) else None
     if not encoded:
         raise ValueError(f"Add an image first — {label} needs one.")
@@ -7176,7 +8000,11 @@ def _payload_image(payload, label, field="image_base64"):
         raise ValueError(
             f"That {label} image data could not be read — it may be "
             "incomplete. Add the file again.") from None
-    return _decode_image_bytes(raw, label)
+    return raw
+
+
+def _payload_image(payload, label, field="image_base64"):
+    return _decode_image_bytes(_payload_bytes(payload, label, field), label)
 
 def resolve_mask_model(requested=None, profile=None, cfg=None):
     """The FLUX.1 Fill model for a masked edit, or a clear refusal.
@@ -7211,7 +8039,7 @@ def resolve_mask_model(requested=None, profile=None, cfg=None):
                 "Masked edit needs FLUX.1 Fill, and no FLUX Fill model "
                 "is installed. FLUX.2 Klein and Qwen cannot do a painted "
                 f'mask in this app. Download or resume "{toggle}" in Models, or '
-                f'run PanGen-Setup-1.6.exe again and turn on '
+                f'run PanGen-Setup-1.6.1.exe again and turn on '
                 f'"{toggle}".')
     comfy = _comfy_dir(cfg=cfg)
     if comfy and comfy.is_dir():
@@ -7408,7 +8236,7 @@ def default_upscale_scale(size=None, is_batch=False):
             if not is_batch and is_ultrawide_upscale_frame(size) else "2")
 
 
-def upscale_plan(size, scale="2", target_width=None):
+def upscale_target_plan(size, scale="2", target_width=None):
     """Native 4x and exact final sizes.  2x, the full 4x, exact
     7680x2160 for a smaller 32:9 frame, or a custom width with the
     aspect preserved; anything over 4x is refused, never quietly
@@ -7434,11 +8262,10 @@ def upscale_plan(size, scale="2", target_width=None):
         final = UPSCALE_ULTRAWIDE_TARGET
         label = "7680x2160 ultrawide (exact)"
     elif wanted == "custom":
-        try:
-            target = int(target_width)
-        except (TypeError, ValueError):
-            raise ValueError("Enter a custom target width in pixels "
-                             "first.") from None
+        if not isinstance(target_width, int) or isinstance(target_width, bool):
+            raise ValueError("Enter a custom target width in whole pixels "
+                             "first.")
+        target = target_width
         if target <= width:
             raise ValueError(
                 f"A custom upscale width must be larger than the image "
@@ -7465,15 +8292,28 @@ def upscale_plan(size, scale="2", target_width=None):
             f"({final[0] * final[1] / 1e6:.0f} MP), over the "
             f"{UPSCALE_MAX_FINAL_PIXELS // 1_000_000} MP cap. Pick a "
             "smaller target or a smaller image.")
-    if native[0] * native[1] > UPSCALE_MAX_NATIVE_PIXELS:
+    return {"native": native, "final": final, "label": label,
+            "factor": round(final[0] / width, 4),
+            "input_size": [width, height],
+            "final_size": list(final), "native_size": list(native)}
+
+
+def upscale_plan(size, scale="2", target_width=None, state=False):
+    """Target plan; plain adds the 160 MP native-pass cap.  A state
+    upscale caps each layer pass instead, so a legal derivative (a
+    7508x2112 state result at 2x, 63.4 MP final) is never refused by
+    plain 253 MP math.  The 64 MP final cap applies to both."""
+    plan = upscale_target_plan(size, scale, target_width)
+    plan["method"] = "wallpaper_state" if state else "plain"
+    native = plan["native"]
+    if not state and native[0] * native[1] > UPSCALE_MAX_NATIVE_PIXELS:
         raise ValueError(
             f"The model's native 4x pass would be {native[0]}x"
             f"{native[1]} ({native[0] * native[1] / 1e6:.0f} MP), over "
             f"the {UPSCALE_MAX_NATIVE_PIXELS // 1_000_000} MP safety "
             "cap even though the final file is smaller. Use a smaller "
             "image.")
-    return {"native": native, "final": final, "label": label,
-            "factor": round(final[0] / width, 4)}
+    return plan
 
 
 def build_upscale_workflow(image_name, model_file, final_size=None,
@@ -7500,6 +8340,207 @@ def build_upscale_workflow(image_name, model_file, final_size=None,
     return workflow
 
 
+def _layer_pass_targets(source, target):
+    """Model-pass targets for one layer, or [] when no AI is needed.
+
+    A layer no larger on either axis is Lanczos/copy.  Otherwise the
+    4x model runs as many disclosed cascaded passes as the larger axis
+    needs -- refusing a state upscale whose native-to-target ratio
+    passes 4x would be a regression, and Lanczos-stretching a 4x pass
+    would break the promise.  Ultrawide 4x, for example:
+    2496x704 -> (4x, area) 3754x1056 -> (4x) 15016x4224 exact.
+    """
+    if target[0] <= source[0] and target[1] <= source[1]:
+        return []
+    ratio = max(target[0] / source[0], target[1] / source[1])
+    passes = max(1, math.ceil(math.log(ratio, 4) - 1e-12))
+    targets, current = [], tuple(source)
+    for index in range(passes):
+        remaining = passes - index - 1
+        if remaining == 0:
+            size = tuple(target)
+        else:
+            size = tuple(max(min(target[a], current[a]),
+                             math.ceil(target[a] / (4 ** remaining)))
+                         for a in (0, 1))
+        targets.append(size); current = size
+    return targets
+
+
+def _comfy_upscale_once(image, target, model, progress, cancel_event, label):
+    native = (image.width * 4, image.height * 4)
+    _check_cancelled(cancel_event)
+    name = upload_image(image, f"ai_upscale_{uuid.uuid4().hex[:12]}.png")
+    _check_cancelled(cancel_event)
+    result = run_comfy(
+        build_upscale_workflow(name, model["file"], tuple(target), native),
+        lambda m: progress(label + m) if progress else None,
+        cancel_event=cancel_event)
+    _check_cancelled(cancel_event)
+    if result.size != tuple(target):
+        raise ComfyError(
+            f"ComfyUI returned {result.size[0]}x{result.size[1]} for an "
+            f"upscale pass that had to be {target[0]}x{target[1]}, so "
+            f"PanGen refused it instead of quietly stretching it. "
+            f"Nothing was saved for this photo.")
+    return result.convert("RGB")
+
+
+def _ai_upscale_pass(image, target, model, progress=None, cancel_event=None,
+                     label=""):
+    """One 4x model pass sized to target; external tiling only when the
+    full 4x would pass the 160 MP pass cap.  Returns (image, tiles)."""
+    native = (image.width * 4, image.height * 4)
+    if native[0] * native[1] <= UPSCALE_MAX_NATIVE_PIXELS:
+        return _comfy_upscale_once(image, target, model, progress,
+                                   cancel_event, label), 1
+    core, overlap = 1600, 64
+    def edges(length):
+        points = list(range(0, length, core)) + [length]
+        return list(zip(points, points[1:]))
+    def mapped(value, source, dest):
+        return round(value * dest / source)
+    out = Image.new("RGB", tuple(target))
+    tiles = [(x, y) for y in edges(image.height) for x in edges(image.width)]
+    for number, ((x0, x1), (y0, y1)) in enumerate(tiles, 1):
+        _check_cancelled(cancel_event)
+        if progress:
+            progress(f"{label}tile {number} of {len(tiles)} "
+                     f"(64px overlap)...")
+        ex0, ey0 = max(0, x0 - overlap), max(0, y0 - overlap)
+        ex1, ey1 = min(image.width, x1 + overlap), min(image.height, y1 + overlap)
+        tile = image.crop((ex0, ey0, ex1, ey1))
+        tx = lambda v: mapped(v, image.width, target[0])
+        ty = lambda v: mapped(v, image.height, target[1])
+        expanded = (tx(ex1) - tx(ex0), ty(ey1) - ty(ey0))
+        rendered = _comfy_upscale_once(tile, expanded, model, progress,
+                                       cancel_event, label)
+        out.paste(rendered.crop((tx(x0) - tx(ex0), ty(y0) - ty(ey0),
+                                 tx(x1) - tx(ex0), ty(y1) - ty(ey0))),
+                  (tx(x0), ty(y0)))
+    return out, len(tiles)
+
+
+def render_upscale_layer(image, target, model, progress=None,
+                         cancel_event=None, label="layer"):
+    """The one layer renderer: frame, known and original alike."""
+    image = flatten_on_white(image)[0]
+    target = (int(target[0]), int(target[1]))
+    source = image.size
+    sx, sy = target[0] / source[0], target[1] / source[1]
+    info = {"source_size": list(source), "target_size": list(target),
+            "layer_scale_x": round(sx, 6), "layer_scale_y": round(sy, 6),
+            "anisotropy_percent": round((sx / sy - 1) * 100, 4),
+            "passes": []}
+    targets = _layer_pass_targets(source, target)
+    if not targets:
+        info["method"] = "copy" if target == source else "lanczos"
+        return (image.copy() if target == source
+                else image.resize(target, Image.LANCZOS)), info
+    info["method"] = "ai"
+    current = image
+    for number, size in enumerate(targets, 1):
+        _check_cancelled(cancel_event)
+        if progress:
+            progress(f"Upscaling the {label}: model pass {number} of "
+                     f"{len(targets)}, {current.width}x{current.height} "
+                     f"to {size[0]}x{size[1]}...")
+        native = (current.width * 4, current.height * 4)
+        current, tiles = _ai_upscale_pass(
+            current, size, model, progress, cancel_event,
+            f"{label} pass {number} of {len(targets)}: ")
+        info["passes"].append({"from": [native[0] // 4, native[1] // 4],
+                               "model_native_size": list(native),
+                               "to": list(size), "tiles": tiles,
+                               "tile_overlap_input_px": 64 if tiles > 1 else 0})
+    return current, info
+
+
+def state_upscale(manifest, target, model, progress=None, cancel_event=None,
+                  data_dir=None):
+    """Render a wallpaper at target from its stored layers.
+
+    Geometry is mapped directly native-coordinate -> target, never
+    native -> finished file -> target double rounding.  Seam work is
+    remeasured at target size (generation coefficients are never
+    reused); a generation-time correspondence refusal stays sticky.
+    The exact target inherits the native canvas rounding, including a
+    fraction of a percent of anisotropy, recorded per layer -- it is
+    not crop-corrected.  Texture grain uses Image.effect_noise and is
+    not byte-deterministic.
+    """
+    target = (int(target[0]), int(target[1]))
+    folder = _generation_dir(manifest["generation_id"], data_dir)
+    coordinate = tuple(manifest["coordinate_size"])
+    native_original = _placement_from(manifest["placements"]["native_original"])
+    original_at = aligned_placement(native_original, coordinate, target)
+    known = manifest.get("known")
+    known_at = (aligned_placement(_placement_from(known["rect_in_coordinate"]),
+                                  coordinate, target) if known else None)
+    blob = (_result_data_dir(data_dir) / "originals" /
+            f"{manifest['original']['sha256']}.bin").read_bytes()
+    original = flatten_on_white(_decode_image_bytes(blob, "original"))[0]
+    layers, seams = {}, {}
+    seam_scale = min(target) / 1080.0
+    def repair(from_size, to_size):
+        return max(4, math.ceil(SEAM_REPAIR_GENERATION_PX *
+                                max(to_size[0] / from_size[0],
+                                    to_size[1] / from_size[1])))
+    if not _generated_edges(target, original_at):
+        image, layers["original"] = render_upscale_layer(
+            original, target, model, progress, cancel_event, "original photo")
+        seams = {"known": None, "original": None}
+        return image, {"layers": layers, "seams": seams,
+                       "coordinate_size": list(coordinate),
+                       "native_original": asdict(native_original),
+                       "target_original": asdict(original_at),
+                       "target_known": asdict(known_at) if known_at else None,
+                       "original_oriented_size": list(original.size),
+                       "generated_edges": False}
+    frame = _decode_image_bytes((folder / "frame.png").read_bytes(), "frame")
+    if manifest["frame"].get("crop"):
+        frame = frame.crop(tuple(manifest["frame"]["crop"]))
+    image, layers["frame"] = render_upscale_layer(
+        frame, target, model, progress, cancel_event, "native generated frame")
+    qwen = manifest["engine"] == "qwen"
+    if known:
+        known_image = _decode_image_bytes((folder / "known.png").read_bytes(),
+                                          "known frame")
+        rendered, layers["known"] = render_upscale_layer(
+            known_image, (known_at.width, known_at.height), model, progress,
+            cancel_event, "previous generated stage")
+        if progress:
+            progress("Joining the previous stage back at the target size...")
+        image, seams["known"] = composite_photo_back(
+            image, rendered, known_at, interior_redrawn=True,
+            repair_px=repair(coordinate, target), seam_scale=seam_scale,
+            redraw_allowed=manifest["seam"].get("known_redraw_allowed", True),
+            cancel_event=cancel_event)
+    rendered, layers["original"] = render_upscale_layer(
+        original, (original_at.width, original_at.height), model, progress,
+        cancel_event, "original photo")
+    if progress:
+        progress("Joining your original photo back at the target size...")
+    original_repair = (repair(tuple(known["canvas_size"]),
+                              (known_at.width, known_at.height))
+                       if known else repair(coordinate, target))
+    image, seams["original"] = composite_photo_back(
+        image, rendered, original_at, interior_redrawn=qwen,
+        repair_px=original_repair, seam_scale=seam_scale,
+        redraw_allowed=manifest["seam"].get("original_redraw_allowed", True),
+        cancel_event=cancel_event)
+    _check_cancelled(cancel_event)
+    return image, {"layers": layers, "seams": seams,
+                   "coordinate_size": list(coordinate),
+                   "native_original": asdict(native_original),
+                   "generation_final_original":
+                       manifest["placements"]["generation_final_original"],
+                   "target_original": asdict(original_at),
+                   "target_known": asdict(known_at) if known_at else None,
+                   "original_oriented_size": list(original.size),
+                   "generated_edges": True,
+                   "seam_scale": seam_scale}
+
 def _require_pack_file(pack_key, filename, cfg=None):
     """(comfy, status); status is None when the ComfyUI folder is
     unknown, so a guess never locks the user out of a ComfyUI tool."""
@@ -7520,7 +8561,7 @@ def require_upscale_model(key=None, cfg=None):
             f"({model['file']} is {status['state']} in ComfyUI "
             f"models/upscale_models), so AI upscale cannot run. "
             f'Download "{UPSCALE_INSTALLER_TOGGLE}" in Models, or run '
-            f"PanGen-Setup-1.6.exe again and turn on "
+            f"PanGen-Setup-1.6.1.exe again and turn on "
             f'"{UPSCALE_INSTALLER_TOGGLE}".')
     return model
 
@@ -7534,7 +8575,7 @@ def require_background_model(cfg=None):
         raise ValueError(
             "install.json does not point at a ComfyUI folder this app "
             f'can see, so the "{BACKGROUND_INSTALLER_TOGGLE}" model '
-            "cannot be found. Run PanGen-Setup-1.6.exe first.")
+            "cannot be found. Run PanGen-Setup-1.6.1.exe first.")
     if not status["installed"]:
         raise ValueError(
             f'"{BACKGROUND_INSTALLER_TOGGLE}" is not installed '
@@ -7542,7 +8583,7 @@ def require_background_model(cfg=None):
             f"models/{BACKGROUND_MODEL_FOLDER}), so the AI cutout "
             f'cannot run. Download "{BACKGROUND_INSTALLER_TOGGLE}" in '
             "Models (about 224 MB, plus the CPU onnxruntime package), "
-            "or run PanGen-Setup-1.6.exe again and turn on "
+            "or run PanGen-Setup-1.6.1.exe again and turn on "
             f'"{BACKGROUND_INSTALLER_TOGGLE}". The solid-background '
             "flood fill works without it.")
     return Path(status["path"])
@@ -7670,7 +8711,9 @@ def wallpaper_steps(supplied=None, engine="flux"):
 
 def _job_worker(job_id, payload):
     try:
-        source, flattened = flatten_on_white(_payload_image(payload, "Extend"))
+        original_bytes = _payload_bytes(payload, "Extend")
+        source, flattened = flatten_on_white(
+            _decode_image_bytes(original_bytes, "Extend"))
         preset_key = payload.get("preset", "iphone")
         if preset_key not in PRESETS:
             raise ValueError("Unknown preset or resolution mode")
@@ -7680,7 +8723,7 @@ def _job_worker(job_id, payload):
                 f'"{model["installer_toggle"]}" is not installed, so '
                 f'Make wallpaper cannot run. Download '
                 f'"{model["installer_toggle"]}" in Models, or run '
-                f'PanGen-Setup-1.6.exe again and turn it on there.')
+                f'PanGen-Setup-1.6.1.exe again and turn it on there.')
         mode_key = resolve_mode_key(
             preset_key, payload.get("resolution") or payload.get("mode"),
             engine=model.get("engine", "flux"))
@@ -7703,16 +8746,18 @@ def _job_worker(job_id, payload):
         out_dir = require_output_folder()  # one snapshot for the whole job
         results = []
         actual_mode = mode_key
+        state_out = {}
         def _generate(mode, this_seed):
+            state_out.clear()
             if model.get("engine") == "qwen":
                 return generate_qwen_one(
                     source, preset_key, mode, prompt, this_seed, steps,
                     ultrawide_7680, tracker.update, model=model,
-                    cancel_event=cancel_event)
+                    cancel_event=cancel_event, state_out=state_out)
             return generate_one(
                 source, preset_key, mode, prompt, this_seed, steps,
                 guidance, ultrawide_7680, tracker.update, model=model,
-                cancel_event=cancel_event)
+                cancel_event=cancel_event, state_out=state_out)
         for attempt in range(attempts):
             this_seed = _seed_offset(seed, attempt)
             if cancel_event is not None and cancel_event.is_set():
@@ -7760,7 +8805,8 @@ def _job_worker(job_id, payload):
                                     payload.get("source_name", ""),
                                     output_dir=out_dir, data_dir=APP_DATA_DIR)
             path = out_dir / name
-            save_output_png(image, path)
+            result_id = _new_result_id()
+            save_output_png(image, path, result_id=result_id)
             info.update({"file": name, "kind": "extend", "output": preset_key,
                          "seed": this_seed, "steps": steps,
                          "guidance": guidance, "prompt": prompt,
@@ -7770,7 +8816,24 @@ def _job_worker(job_id, payload):
                          "model_label": info.get("model_label", model.get("label")),
                          "passes": info.get("passes", info.get("outpaint_passes")),
                          "input_transparency_flattened_on_white": flattened,
-                         "source_name": payload.get("source_name") or None})
+                         "source_name": payload.get("source_name") or None,
+                         "result_id": result_id,
+                         "output_pixel_sha256": _pixel_sha256(image)})
+            try:
+                _store_wallpaper_state(
+                    dict(state_out), info, original_bytes, result_id,
+                    source_name=payload.get("source_name") or None,
+                    flattened=flattened)
+                info["generation_id"] = result_id
+                info["wallpaper_state"] = "stored"
+            except Exception as exc:
+                # Never lose a finished generation to its bookkeeping.
+                info["generation_id"] = None
+                info["wallpaper_state"] = "missing"
+                info["wallpaper_state_error"] = (
+                    f"The wallpaper is saved, but its full-resolution "
+                    f"upscale data could not be stored ({exc}), so a later "
+                    f"upscale will use the finished pixels only.")
             _write_sidecar(out_dir / (name + ".json"), info)
             _record_history_quietly(info, payload)
             results.append(info)
@@ -7846,7 +8909,7 @@ def _klein_worker(job_id,payload,kind):
             if final_size and image.size!=final_size:
                 image=image.resize(final_size,Image.LANCZOS)
             name=make_output_name([kind,shape,mode],this_seed,payload.get("source_name",""),output_dir=out_dir,data_dir=APP_DATA_DIR)
-            save_output_png(image, out_dir/name)
+            result_id=_new_result_id(); save_output_png(image, out_dir/name, result_id=result_id)
             info={"file":name,"kind":kind,"shape":shape,"output":shape,"mode":mode,"seed":this_seed,"steps":steps,
                   "cfg":1.0,"prompt":prompt,"hardware_profile":ACTIVE_PROFILE,
                   "model_file":KLEIN_FILES["unet"],"model":"FLUX.2 Klein 4B distilled FP8 (Apache 2.0)",
@@ -7992,7 +9055,8 @@ def _edit_worker(job_id, payload):
                                     payload.get("source_name", ""),
                                     output_dir=out_dir, data_dir=APP_DATA_DIR)
             _check_cancelled(cancel_event)  # never save a cancelled edit
-            save_output_png(image, out_dir / name)
+            result_id = _new_result_id()
+            save_output_png(image, out_dir / name, result_id=result_id)
             info = {
                 "file": name, "kind": "edit", "output": "original",
                 "mode": mode, "seed": this_seed, "steps": plan["steps"],
@@ -8127,7 +9191,8 @@ def _mask_worker(job_id, payload):
             name = make_output_name(["mask-edit", mode], this_seed,
                                     payload.get("source_name", ""),
                                     output_dir=out_dir, data_dir=APP_DATA_DIR)
-            save_output_png(image, out_dir / name)
+            result_id = _new_result_id()
+            save_output_png(image, out_dir / name, result_id=result_id)
             info = {
                 "file": name, "kind": "mask_edit", "output": "original",
                 "mode": mode, "seed": this_seed, "steps": steps,
@@ -8220,73 +9285,134 @@ def _upscale_rgb(rgba, reach=48):
 
 def _upscale_worker(job_id, payload):
     try:
-        opened = _payload_image(payload, "Upscale")
+        raw = _payload_bytes(payload, "Upscale")
+        opened = _decode_image_bytes(raw, "Upscale")
         model = require_upscale_model(payload.get("upscale_model"))
+        # Always reverify here: a window-supplied ID never authorizes
+        # state without the exact size and pixel hash.
+        found = identify_upscale_input(raw, opened,
+                                       payload.get("source_result_id"))
+        state = found["method"] == "wallpaper_state"
         plan = upscale_plan(opened.size, payload.get("upscale_scale", "2"),
-                            payload.get("upscale_width"))
-        rgba = _transparent_rgba(opened)
-        alpha = rgba.getchannel("A") if rgba is not None else None
-        # Never the bare RGB under the alpha: see _upscale_rgb.
-        rgb = _upscale_rgb(rgba) if rgba is not None else opened.convert("RGB")
+                            payload.get("upscale_width"), state=state)
         cancel_event = CANCEL_EVENTS.get(job_id)
+        out_dir = require_output_folder()
         label = (f"AI upscale {plan['label']} with {model['label']}, "
-                 f"native {plan['native'][0]}x{plan['native'][1]}, final "
-                 f"{plan['final'][0]}x{plan['final'][1]}. ")
-        tracker, state = _tool_tracker(
-            job_id, "uploading", label + "Uploading to ComfyUI...")
-        out_dir = require_output_folder()  # one snapshot for the whole job
-        name_in = upload_image(rgb, f"ai_upscale_{uuid.uuid4().hex[:12]}.png")
-        state["phase"] = "upscaling on the GPU (no sampler steps to count)"
-        tracker.update(label + "Upscaling on your GPU...", dict(state))
-        image = run_comfy(
-            build_upscale_workflow(name_in, model["file"], plan["final"],
-                                   plan["native"]),
-            lambda m: tracker.update(label + m, dict(state)),
-            cancel_event=cancel_event)
-        returned = image.size
-        if image.size != plan["final"]:
-            image = image.resize(plan["final"], Image.LANCZOS)
-        if alpha is not None:
-            image = image.convert("RGBA")
-            image.putalpha(alpha.resize(plan["final"], Image.LANCZOS))
+                 f"final {plan['final'][0]}x{plan['final'][1]}"
+                 + (" from the full-resolution wallpaper layers. "
+                    if state else " from the finished pixels. "))
+        tracker, phase = _tool_tracker(job_id, "upscaling", label + "Starting...")
+        def progress(message):
+            phase["phase"] = "upscaling on the GPU (no sampler steps to count)"
+            tracker.update(message, dict(phase))
+        detail = {}
+        alpha = None
+        if state:
+            image, detail = state_upscale(found["manifest"], plan["final"],
+                                          model, progress, cancel_event)
+        else:
+            rgba = _transparent_rgba(opened)
+            alpha = rgba.getchannel("A") if rgba is not None else None
+            if alpha is not None and alpha.getextrema()[1] == 0:
+                image = Image.new("RGBA", plan["final"], (0, 0, 0, 0))
+                detail = {"fully_transparent_shortcut": True}
+            else:
+                rgb = _upscale_rgb(rgba) if rgba is not None else opened.convert("RGB")
+                grayscale = (ImageChops.difference(
+                    rgb.getchannel("R"), rgb.getchannel("G")).getextrema() == (0, 0)
+                    and ImageChops.difference(
+                        rgb.getchannel("G"), rgb.getchannel("B")).getextrema() == (0, 0))
+                progress(label + "Upscaling on your GPU...")
+                image, tiles = _ai_upscale_pass(rgb, plan["final"], model,
+                                                progress, cancel_event, label)
+                if grayscale:
+                    image = image.convert("L").convert("RGB")
+                detail = {"tiles": tiles, "exact_grayscale_preserved": grayscale}
+                if alpha is not None:
+                    image = image.convert("RGBA")
+                    image.putalpha(alpha.resize(plan["final"], Image.LANCZOS))
         _check_cancelled(cancel_event)
-        state["phase"] = "saving"
-        tracker.update(label + "Saving...", dict(state))
+        phase["phase"] = "saving"
+        tracker.update(label + "Saving...", dict(phase))
         name = make_output_name(
             ["upscale", model["key"],
              f"{plan['final'][0]}x{plan['final'][1]}"], None,
             payload.get("source_name", ""), output_dir=out_dir,
             data_dir=APP_DATA_DIR)
-        save_output_png(image, out_dir / name)
+        result_id = _new_result_id()
+        save_output_png(image, out_dir / name, result_id=result_id)
+        original_note = None
+        if state:
+            layer = detail["layers"].get("original") or {}
+            original_note = {"lanczos": "downscaled once, direct from the "
+                             "full-resolution original",
+                             "copy": "exact original size",
+                             "ai": "AI-enlarged: detail beyond the original "
+                             "is model-invented"}.get(layer.get("method"))
         info = {
             "file": name, "kind": "upscale", "output": "upscale",
             "mode": plan["label"], "seed": None, "prompt": "",
             "hardware_profile": ACTIVE_PROFILE,
             "model_file": model["file"], "model": model["label"],
             "model_key": None, "upscale_model": model["key"],
-            "licence": model["licence"],
-            "method": "ComfyUI core UpscaleModelLoader + "
-                      "ImageUpscaleWithModel (tiles internally)"
-                      + ("" if plan["final"] == plan["native"] else
-                         ", then area ImageScale to the exact target"),
-            "native_generation_resolution": list(plan["native"]),
-            "comfyui_returned_resolution": list(returned),
+            "licence": model["licence"], "result_id": result_id,
+            "output_pixel_sha256": _pixel_sha256(image),
+            "upscale_method": found["method"],
+            "upscale_reason": found["reason"],
+            "parent_result_id": found["result_id"] if state else None,
+            "generation_id": found["generation_id"] if state else None,
+            "wallpaper_state": "stored" if state else None,
+            "method": ("full-resolution wallpaper state: no generated "
+                       "edges, so your original photo only, rendered "
+                       "from its real source"
+                       if state and not detail.get("generated_edges") else
+                       "full-resolution wallpaper state: native frame"
+                       + (", previous stage" if detail.get("target_known") else "")
+                       + " and original photo each rendered from their "
+                         "real source (disclosed cascaded 4x model passes "
+                         "where a layer needs over 4x, external tiling "
+                         "only over the 160 MP pass cap), composited with "
+                         "the seam remeasured at the target size"
+                       if state else
+                       "ComfyUI core UpscaleModelLoader + "
+                       "ImageUpscaleWithModel (tiles internally)"
+                       + ("" if plan["final"] == plan["native"] else
+                          ", then area ImageScale to the exact target")),
+            "native_generation_resolution": (detail.get("coordinate_size")
+                                             if state else list(plan["native"])),
             "final_file_resolution": list(image.size),
             "original_size": list(opened.size),
             "upscale_factor": plan["factor"],
             "alpha_preserved": alpha is not None,
-            "caveat": "A real 4x model pass, never stretched past 4x. "
-                      "It invents plausible detail, not true detail, and "
-                      "can look waxy or crunchy on faces and text. "
-                      "Transparency is Lanczos-sized and reattached, so "
-                      "cutout edges can halo slightly.",
+            "state_detail": detail if state else None,
+            "plain_detail": None if state else detail,
+            "original_treatment": original_note,
+            "caveat": ("The subject comes from your real original photo: "
+                       "pixel-exact direct rendering beyond the seam "
+                       "feather (the feather band itself is a blend), "
+                       "and detail beyond the original size is "
+                       "model-invented. The generated area is invented "
+                       "detail, not true detail, and cascaded passes can "
+                       "look crunchier. The exact target inherits the "
+                       "native canvas rounding. Judge faces and text at "
+                       "zoom."
+                       if state else
+                       "A real 4x model pass, never stretched past 4x. "
+                       "It invents plausible detail, not true detail, and "
+                       "can look waxy or crunchy on faces and text. "
+                       "Transparency is Lanczos-sized and reattached, so "
+                       "semi-transparent cutout edges can halo slightly. "
+                       + found["note"]),
             "vector_output": False,
             "source_name": payload.get("source_name") or None,
         }
         _write_sidecar(out_dir / (name + ".json"), info)
         _record_history_quietly(info, dict(payload, prompt=""))
         _set_job(job_id, results=[info])
-        tracker.finish("Done. Invented detail, not true detail — judge "
+        tracker.finish("Done. Your original photo was rendered from its "
+                       "full resolution; the generated area is invented "
+                       "detail — judge the seam at zoom." if state else
+                       "Done. Invented detail, not true detail — judge "
                        "faces and text at zoom.")
         _set_job(job_id, status="done")
     except GenerationCancelled:
@@ -8294,7 +9420,6 @@ def _upscale_worker(job_id, payload):
                  message="Cancelled. ComfyUI was told to interrupt.")
     except Exception as exc:
         _set_job(job_id, status="error", message=str(exc))
-
 
 def _cut_out_background(opened, method, cancel_event=None, notify=None,
                         model_path=None):
@@ -8442,7 +9567,8 @@ def _background_worker(job_id, payload):
             ["background", key["label"] if key else method], None,
             payload.get("source_name", ""), output_dir=out_dir,
             data_dir=APP_DATA_DIR)
-        save_output_png(image, out_dir / name)
+        result_id = _new_result_id()
+        save_output_png(image, out_dir / name, result_id=result_id)
         info = {
             "file": name, "kind": "background", "output": "background",
             "mode": key["label"] if key else method, "seed": None,
@@ -8641,7 +9767,8 @@ def _logo_worker(job_id, payload):
                 raise ValueError(f"{exc} The intermediate is "
                                  f"{intermediate}.") from None
             _check_cancelled(cancel_event)
-            save_output_png(final, out_dir / name)
+            result_id = _new_result_id()
+            save_output_png(final, out_dir / name, result_id=result_id)
             info = {
                 "file": name, "intermediate_file": intermediate,
                 "kind": "logo", "output": "logo", "mode": mode,
@@ -8911,7 +10038,7 @@ def _ui_info():
     if models and all(m["installed"] is False for m in models):
         warnings.append(
             'Extend has no wallpaper model. Run '
-            'PanGen-Setup-1.6.exe again and turn on '
+            'PanGen-Setup-1.6.1.exe again and turn on '
             + ('"Qwen 2.1 Outpaint" or "FLUX.1 Fill Q6_K".'
                if ACTIVE_PROFILE == "16gb" else '"FLUX.1 Fill Q3_K_S".'))
     return {"ok": True, "app": "PanGen", "profile": ACTIVE_PROFILE,
@@ -9040,6 +10167,41 @@ class Handler(BaseHTTPRequestHandler):
                              "limit": HISTORY_LIMIT})
         elif self.path == "/presets":
             self._send(200, {"ok": True, "presets": load_presets()})
+        elif self.path == "/result-data/storage":
+            self._send(200, dict(result_data_storage(), ok=True))
+        elif re.fullmatch(r"/result-data/[0-9a-f]{32}", self.path):
+            row = _load_result_index()["results"].get(self.path.split("/")[2])
+            self._send(200 if row else 404,
+                       dict(row, ok=True) if row else
+                       {"ok": False, "error": "Unknown result."})
+        elif re.fullmatch(r"/result-data/[0-9a-f]{32}/png", self.path):
+            # The recorded folder for THIS result, so a same-named file
+            # elsewhere or a parent truncated from History still loads
+            # the right PNG (strict name, direct child, no symlink).
+            row = _load_result_index()["results"].get(
+                self.path.split("/")[2]) or {}
+            name = _safe_output_name(row.get("file"))
+            found = (_safe_file_in(row["output_dir"], name)
+                     if name and row.get("output_dir") else None)
+            if found:
+                self._send(200, found.read_bytes(), "image/png")
+            else:
+                self._send(404, {"ok": False,
+                                 "error": "That result PNG is missing."})
+        elif re.fullmatch(r"/result-data/[0-9a-f]{32}/original", self.path):
+            result_id = self.path.split("/")[2]
+            row = _load_result_index()["results"].get(result_id) or {}
+            manifest, _p = _load_generation(row.get("generation_id"))
+            if manifest is None:
+                self._send(404, {"ok": False, "error": "No stored original "
+                                 "for that result."})
+            else:
+                blob = (_result_data_dir() / "originals" /
+                        f"{manifest['original']['sha256']}.bin")
+                self._send(200, {"ok": True,
+                                 "source_name": manifest["original"].get("source_name"),
+                                 "image_base64": base64.b64encode(
+                                     blob.read_bytes()).decode()})
         elif self.path == "/models":
             self._send(200, dict(model_packs_status(), ok=True))
         elif re.fullmatch(r"/models/download/[A-Za-z0-9]+", self.path):
@@ -9121,6 +10283,8 @@ class Handler(BaseHTTPRequestHandler):
                              "/set-wallpaper", "/models/download",
                              "/models/remove", "/decode-webp",
                              "/delete-result", "/output-folder",
+                             "/upscale-identify",
+                             "/result-data/clear-wallpaper-state",
                              "/shutdown-backend") and not model_cancel:
             self._send(404, {"error": "not found"})
             return
@@ -9258,6 +10422,24 @@ class Handler(BaseHTTPRequestHandler):
             except OSError as exc:
                 self._send(409, {"ok": False, "error": str(exc)})
             return
+        if self.path in ("/upscale-identify",
+                         "/result-data/clear-wallpaper-state"):
+            try:
+                if self.path == "/upscale-identify":
+                    raw = _payload_bytes(payload, "Upscale")
+                    found = identify_upscale_input(
+                        raw, explicit_id=payload.get("source_result_id"))
+                    manifest = found.pop("manifest", None)
+                    if manifest:
+                        found["coordinate_size"] = manifest["coordinate_size"]
+                        found["original_size"] = manifest["original"]["oriented_size"]
+                    self._send(200, dict(found, ok=True))
+                else:
+                    self._send(200, clear_wallpaper_state(
+                        confirm=payload.get("confirm") is True))
+            except ValueError as exc:
+                self._send(400, {"ok": False, "error": str(exc)})
+            return
         if self.path == "/decode-webp":
             try:
                 self._send(200, decode_webp_for_display(payload))
@@ -9350,6 +10532,10 @@ def main():
     # older scripts; it is simply irrelevant now.)  The native program
     # starts this, waits for /health, and shows its own window.
     OUTPUT_DIR.mkdir(parents=True, exist_ok=True)
+    try:
+        migrate_sidecars()
+    except Exception:
+        pass            # logged in app-data/logs; never blocks serving
     server = ThreadingHTTPServer((HOST, PORT), Handler)
     print(f"PanGen {VERSION} backend: http://{HOST}:{PORT}/")
     print(f"ComfyUI: {COMFY_URL}")

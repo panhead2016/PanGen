@@ -1015,7 +1015,7 @@ class FakeWorkerTests(unittest.TestCase):
         self.assertTrue(info["input_transparency_flattened_on_white"])
         self.assertIn("My-Photo-1", info["file"])
         self.assertEqual(Image.open(w.OUTPUT_DIR / info["file"]).size, (800, 600))
-        sidecar = json.loads((w.OUTPUT_DIR / (info["file"] + ".json")).read_text())
+        sidecar = json.loads(w._sidecar_file(info["result_id"]).read_text())
         self.assertEqual(sidecar["oom_fallback_from"], "1.0 MP")
 
     def test_create_worker_fixed_final_from_disclosed_native(self):
@@ -1065,13 +1065,18 @@ class BatchTests(unittest.TestCase):
         import zipfile
         tmp = tempfile.TemporaryDirectory(); self.addCleanup(tmp.cleanup)
         folder = Path(tmp.name) / "output"; folder.mkdir()
-        (folder / "a.png").write_bytes(b"a"); (folder / "a.png.json").write_text("{}")
+        Image.new("RGB", (4, 4)).save(folder / "a.png")
+        w._write_sidecar(folder / "a.png.json",
+                         {"file": "a.png", "kind": "edit",
+                          "final_file_resolution": [4, 4]},
+                         data_dir=Path(tmp.name) / "data")
         (folder / "unlisted.png").write_bytes(b"u")
         (Path(tmp.name) / "secret.png").write_bytes(b"s")
         destination = Path(tmp.name) / "batch.zip"
         included = w.write_batch_zip(
             ["a.png", "a.png", "../secret.png", "/etc/passwd", ".hidden.png",
-             "missing.png", "a.png.json"], destination, folder)
+             "missing.png", "a.png.json"], destination, folder,
+            data_dir=Path(tmp.name) / "data")
         self.assertEqual(included, ["a.png", "a.png.json"])
         with zipfile.ZipFile(destination) as archive:
             self.assertEqual(archive.namelist(), ["a.png", "a.png.json"])
@@ -1136,8 +1141,10 @@ class BatchTests(unittest.TestCase):
 
         # Download all ZIP over HTTP: only the listed safe outputs plus
         # their sidecars, streamed as a real zip.
-        (w.OUTPUT_DIR / "a.png").write_bytes(b"a")
-        (w.OUTPUT_DIR / "a.png.json").write_text("{}")
+        Image.new("RGB", (4, 4)).save(w.OUTPUT_DIR / "a.png")
+        w._write_sidecar(w.OUTPUT_DIR / "a.png.json",
+                         {"file": "a.png", "kind": "edit",
+                          "final_file_resolution": [4, 4]})
         (w.OUTPUT_DIR / "b.png").write_bytes(b"b")
         (w.OUTPUT_DIR / "unlisted.png").write_bytes(b"u")
         code, kind, data = call("/batch-zip", "POST", {"files": [
@@ -1619,7 +1626,9 @@ class NewFeatureUiTests(unittest.TestCase):
                                       "native_generation_resolution",
                                       "final_file_resolution",
                                       "transparent_file", "intermediate_file",
-                                      "output_dir", "exists"})
+                                      "output_dir", "exists", "result_id",
+                                      "generation_id", "parent_result_id",
+                                      "upscale_method", "wallpaper_state", "wallpaper_state_available"})
         self.assertEqual((entry["file"], entry["route"], entry["output"],
                           entry["seed"], entry["source_name"],
                           entry["exists"], entry["prompt"]),
@@ -2118,7 +2127,7 @@ class ToolWorkerTests(unittest.TestCase):
         result = Image.open(w.OUTPUT_DIR / info["file"])
         self.assertEqual(result.getpixel((0, 0)), (0, 0, 255))
         self.assertEqual(result.getpixel((400, 300)), (255, 0, 0))
-        self.assertTrue((w.OUTPUT_DIR / (info["file"] + ".json")).is_file())
+        self.assertTrue(w._sidecar_file(info["result_id"]).is_file())
         entries = w.load_history(w.APP_DATA_DIR, w.OUTPUT_DIR)
         self.assertEqual((entries[0]["route"], entries[0]["seed"]),
                          ("mask_edit", 5))
@@ -2230,7 +2239,8 @@ class ToolUiTests(unittest.TestCase):
         self.assertEqual((data["route"], data["output"]),
                          ("upscale", "upscale"))
         self.assertIn("RealESRGAN x4plus", data["note"])
-        self.assertIn("deterministic", data["note"])
+        self.assertIn("finished pixels only", data["note"])
+        self.assertEqual(data["upscale_plan"]["final_size"], [1600, 1200])
         self.assertIn("Native 3200x2400 (4x model), final file 1600x1200",
                       data["note"])
         data = route(action="upscale", input_size=[3754, 1056],

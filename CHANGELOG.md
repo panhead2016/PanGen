@@ -7,9 +7,9 @@ A panhead2016 production from Panhead Industries. All rights reserved, and sever
 - **0.1–0.24** are retroactive numbers for the development builds made before PanGen had proper version numbers.
 - Each separately packaged and delivered rebuild gets its own 0.x number, including builds that turned out broken and separately delivered hotfixes. Plans, research, and unbuilt ideas do not get version numbers.
 - **1.0** was the first numbered release.
-- **1.1, 1.2, 1.3, 1.4, 1.5, 1.5.1, 1.6…** are smaller releases and bugfixes. An AMD **1.6-beta.1** pre-release also exists; stable 1.6 is this Qwen Edit release, and the next AMD beta will be **1.7-beta**.
+- **1.1, 1.2, 1.3, 1.4, 1.5, 1.5.1, 1.6…** are smaller releases and bugfixes. An AMD **1.6-beta.1** pre-release also exists; stable 1.6 was Qwen Edit, 1.6.1 fixes the upscale, and the next AMD beta will be **1.7-beta**.
 - **2.0** will be the next major release.
-- These notes end at **PanGen 1.6**.
+- These notes end at **PanGen 1.6.1**.
 
 Model weights have always downloaded separately rather than being bundled with the program. Outputs are PNG.
 
@@ -511,6 +511,22 @@ Klein was fast and did not always listen. Qwen listens better. One honest limit 
 - 276 Python tests and 397 C# checks cover the catalog, resolver, defaults, route plans, the Qwen graph with no LoRA, verbatim prompts, geometry guards, fake-ComfyUI Edit and logo workers, out-of-VRAM and cancel, History and Rerun, packs and shared removal, goldens, settings, legacy files, payloads, batch tokens and Help.
 - Qwen's documented ratios stop at 16:9/9:16. No invented aspect cap was added — ultrawide screenshots, panoramas and wide logos are real work, the pixel budget is fixed, out-of-VRAM retries once in Safe, and only the 128px short-side floor refuses — but extreme shapes are unverified and can drift or fail.
 - No real GPU proof yet, said again because it is the whole point of the next check: one Qwen edit and one logo on a real 16 GB card, proofread at zoom, before a huge batch. The whole frame is regenerated either way, so faces, exact text and fine detail can drift. Raster PNG, never vector.
+
+## 1.6.1 — The upscale uses the real photo
+**December 16, 2026**
+
+The flaw, plainly: panhead2016 caught it. A Qwen ultrawide final is 3754×1056, so a 4096px original was composited in at about 1056px tall — and Upscale then stretched that shrunken copy to 2160, throwing away subject detail that was sitting right there. The same class of loss hit iPhone, iPad, Mac and 16:9 whenever the original was bigger than its placement. That was not a perfect upscale. This release is the fix, and the honest limits are below rather than hidden.
+
+### Fixed
+- **Full-resolution wallpaper state.** Every new wallpaper (Qwen and FLUX Fill) keeps, in local `app-data/result-data` and never leaving this PC: the raw native final-stage frame before any Lanczos sizing, the immediate previous stage at its own canvas size when staged, the exact original file bytes deduplicated by hash, and native-coordinate placements. Generation pixels, geometry, graphs and prompts are unchanged; the PNG gains one small `PanGen-Result-ID` text chunk, disclosed here.
+- **State upscale.** Upscaling that exact file renders frame, previous stage and original each from their real source, mapped directly native → target with no double rounding, and rejoins them with the seam remeasured at the target size (a generation-time correspondence refusal stays sticky). Beyond the feather the original is pixel-exact direct rendering; the feather band is a blend; detail beyond the original is model-invented and labelled. A layer needing over 4x gets disclosed cascaded model passes instead of a refusal or a stretch, and a pass over 160 MP is tiled with overlap. The 64 MP final cap stays. A state derivative carries the same generation forward, so 2x then 2x does not fall back. The exact target inherits the native canvas rounding, recorded per layer.
+- **Identification without guessing.** A known ID plus exact size and pixel hash, or a unique exact-pixel match: renamed, copied, moved and losslessly recompressed files work. Copies whose pixels changed (edits, resizes, JPEGs, most screenshots and clipboard copies), pre-1.6.1 wallpapers and pictures from elsewhere use the finished pixels only, and the route note says which before Generate. No attach-original guesswork for old wallpapers — their sidecars cannot prove the placement.
+- **JSON out of the output folder.** Outputs are PNGs only; sidecars live in app-data, and a batch ZIP still includes each sidecar inside the exported ZIP. PanGen's own old sidecars in recorded folders are moved once, exact bytes verified before any source is unlinked; foreign or uncertain JSON is never touched, conflicts keep both, and Delete never deletes loose output JSON.
+- Plain upscale fixes: a websocket activity listener so a long upscale cannot look inactive, wrong returned sizes refused instead of stretched, strict whole-pixel custom width, exact grayscale kept grayscale, fully transparent pictures skip the GPU, structured route plans, and phase progress by layer/pass/tile/seam.
+- Models shows the wallpaper-data total and **Clear wallpaper upscale data…** (PNGs, History and sidecars stay; ComfyUI's own copies are not removed). Disk, honestly: several MB per Qwen wallpaper, FLUX can be more, and 2,000 wallpapers can be many GB, potentially tens. Clearing History is not a disk clear-out. Setup/update preserve app-data; the default uninstall keeps it, and the opt-in everything box names wallpaper upscale data and copied originals. Stable Setup/update still refuse AMD-beta folders; the next AMD beta is **1.7-beta**.
+
+### QA and honest limits
+- 293 Python tests and 402 C# checks; synthetic and mock-ComfyUI tests prove the 7680 geometry (original 3116,0,1444,2160; known 1640,0,4400,2160), byte-exact direct original beyond the feather, cascades, tiling shape, identity, lifecycle and migration. They do **not** prove real-GPU Remacri seam quality, cascade crunch, tiling seams, 12/8 GB behaviour or RAM on huge targets — judge the first real one at zoom. Texture grain is not byte-deterministic. No claim of perfect.
 
 ---
 

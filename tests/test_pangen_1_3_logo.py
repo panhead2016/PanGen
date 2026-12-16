@@ -232,7 +232,7 @@ class LogoTests(unittest.TestCase):
                                          final.height // 2))[3], 0)  # counter
         self.assertIn(f"{final.width}x{final.height}", job["message"])
         sidecar = json.loads(
-            (w.OUTPUT_DIR / (info["file"] + ".json")).read_text())
+            w._sidecar_file(info["result_id"]).read_text())
         self.assertEqual(sidecar["intermediate_file"],
                          info["intermediate_file"])
         self.assertFalse((w.OUTPUT_DIR

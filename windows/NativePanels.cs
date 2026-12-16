@@ -64,7 +64,7 @@ public sealed class NativeHistoryDialog : Form
     // the main window the moment this one is gone); a message keeps
     // History open with that message on screen.
     private readonly Func<Form, JsonObject, string?> _tweak;
-    private readonly Func<string, Task> _useAsInput;
+    private readonly Func<string, string?, Task> _useAsInput;
     private readonly Func<string, Task> _setWallpaper;
     private readonly Func<Form, string, string?, bool, Task<bool>> _deleteResult;
     private readonly ListBox _list = NativeList.Box();
@@ -85,7 +85,7 @@ public sealed class NativeHistoryDialog : Form
     private int _seq;
 
     public NativeHistoryDialog(NativeApi api, Func<Form, JsonObject, string?> tweak,
-        Func<string, Task> useAsInput, Func<string, Task> setWallpaper,
+        Func<string, string?, Task> useAsInput, Func<string, Task> setWallpaper,
         Func<Form, string, string?, bool, Task<bool>> deleteResult,
         Func<string?>? mutationBlock = null, Func<JsonObject, Task>? showInFolder = null)
     {
@@ -95,7 +95,7 @@ public sealed class NativeHistoryDialog : Form
         Ui.LogicalHeight(_thumb, 240);
 
         var note = NativeUi.Text(
-            "Every finished result, recorded by the app itself in app-data\\history.json (latest 5,000), so it survives closing the window. Delete removes the history entry and the actual output PNG; Remove record only and Clear history list keep the PNGs. Your original photo is not copied into history, so Rerun / tweak fills the prompt and settings back in, says exactly what is ready, and opens the photo picker if the job needs a photo; Use as input loads the result itself.",
+            "Every finished result, recorded by the app itself in app-data\\history.json (latest 5,000), so it survives closing the window. Delete removes the history entry and the actual output PNG; Remove record only and Clear history list keep the PNGs. Since 1.6.1 a wallpaper original is copied into local app-data (never leaving this PC) so its upscale can use the real photo, and Rerun can load it back; other tools copy no original, so Rerun / tweak fills the prompt and settings back in and opens the photo picker if the job needs a photo. Clearing History is not a disk clear-out: PNGs, sidecars and wallpaper upscale data stay (Models has that total and clear-out). Use as input loads the result itself.",
             9.5f, muted: true);
         note.Dock = DockStyle.Top; Ui.LogicalPadding(note, new Padding(16, 10, 16, 0));
         note.TextAlign = ContentAlignment.TopLeft;
@@ -161,7 +161,8 @@ public sealed class NativeHistoryDialog : Form
         input.Click += async (_, _) =>
         {
             if (_mutationBlock?.Invoke() is { } blocked) { Say(blocked, error: true); return; }
-            if (PickedFile("use as input") is { } f) { await _useAsInput(f); Close(); }
+            if (Picked("use as input") is { } e && NativeJson.Str(e, "file") is { Length: > 0 } f)
+            { await _useAsInput(f, NativeJson.Str(e, "result_id") ?? NativeJson.Str(e, "id")); Close(); }
         };
         var showFile = NativeUi.Button("Show in folder");
         showFile.Visible = _showInFolder != null;
@@ -335,6 +336,7 @@ public sealed class NativeHistoryDialog : Form
             NativeHistoryFilter.IsJustLogo(entry)
                 && NativeJson.Str(entry, "intermediate_file") is { Length: > 0 } intermediate
                 ? NativeEditModel.IntermediateLabel(entry) + ": " + intermediate : "",
+            NativeUpscale.HistoryStateLabel(entry),
             NativeJson.Bool(entry, "exists") == true ? "" : "File no longer in its recorded output folder",
         });
         _thumb.SetImage(null);
@@ -545,6 +547,7 @@ public sealed class NativeModelsDialog : Form
     private readonly Button _cancelDownload;
     private readonly Button _remove;
     private readonly Label _status;
+    private readonly Label _storage = NativeUi.Text("", 9.5f, muted: true);
     private JsonObject? _data;
     private List<JsonObject> _packs = new();
     private string? _downloadJob;
@@ -608,11 +611,31 @@ public sealed class NativeModelsDialog : Form
         _remove.Click += async (_, _) => await RemoveAsync();
         var refresh = NativeUi.Button("Refresh");
         refresh.Click += async (_, _) => await LoadAsync();
+        var clearState = NativeUi.Button("Clear wallpaper upscale data…", danger: true);
+        clearState.Click += async (_, _) =>
+        {
+            if (_mutationBlock?.Invoke() is { } blocked) { _status.Text = blocked; return; }
+            if (MessageBox.Show(this, NativeUpscale.ClearConfirmation,
+                    Logic.AppName, MessageBoxButtons.YesNo, MessageBoxIcon.Warning,
+                    MessageBoxDefaultButton.Button2) != DialogResult.Yes) return;
+            try
+            {
+                var done = await _api.PostAsync("/result-data/clear-wallpaper-state",
+                    new JsonObject { ["confirm"] = true });
+                _status.Text = NativeJson.Str(done, "message") ?? "";
+                await LoadAsync();
+            }
+            catch (Exception e) { _status.Text = e.Message; }
+        };
         bottom.Controls.AddRange(new Control[]
-            { _download, _cancelDownload, _remove, refresh, _status });
+            { _download, _cancelDownload, _remove, refresh, clearState, _status });
+        _storage.Dock = DockStyle.Top;
+        Ui.LogicalPadding(_storage, new Padding(16, 6, 16, 0));
+        _storage.TextAlign = ContentAlignment.TopLeft;
 
         Controls.Add(split);
         Controls.Add(bottom);
+        Controls.Add(_storage);
         Controls.Add(note);
         Shown += async (_, _) =>
         {
@@ -639,6 +662,9 @@ public sealed class NativeModelsDialog : Form
         try
         {
             _data = await _api.GetAsync("/models");
+            try { _storage.Text = NativeUpscale.StorageLabel(
+                await _api.GetAsync("/result-data/storage")); }
+            catch { _storage.Text = ""; }
             _packs = (NativeJson.Arr(_data, "packs") ?? new JsonArray())
                 .OfType<JsonObject>().ToList();
             var keep = _list.SelectedIndex;

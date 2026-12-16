@@ -34,6 +34,9 @@ public sealed class NativeMainForm : Form
         public Bitmap? Bitmap;      // oriented, exact size; WebP via the backend
         public string? PreviewError; // why there is no picture, if there is none
         public string? OutputFile;   // set only when this input IS an output PNG
+        public string? ResultId;     // 1.6.1 verified-by-backend identification
+        public string? GenerationId;
+        public string? UpscaleNote;  // state summary or plain reason
     }
 
     private sealed class BeforeSource
@@ -250,7 +253,7 @@ public sealed class NativeMainForm : Form
             if (_rerunToApply is { } accepted)
             {
                 _rerunToApply = null;
-                ApplyRerun(accepted.Rerun, accepted.ClearBatch);
+                _ = ApplyRerun(accepted.Rerun, accepted.ClearBatch);
             }
         };
         var presets = NativeUi.Button("Saved prompts");
@@ -2380,7 +2383,8 @@ public sealed class NativeMainForm : Form
                 hasImage: _input != null || _batch.Count > 0,
                 hasMask: _mask != null,
                 batch: _batch.Count > 0,
-                inputSize: _batch.Count == 0 ? _input?.Size : null));
+                inputSize: _batch.Count == 0 ? _input?.Size : null,
+                sourceResultId: _batch.Count == 0 ? _input?.ResultId : null));
             if (seq != _routeSeq) return;
             _backendFailed = false;
             // The route answer carries fresh backend rows, so files
@@ -2477,15 +2481,12 @@ public sealed class NativeMainForm : Form
         string target = scale == NativeUpscale.Ultrawide7680 ? "7680 × 2160 exact"
             : scale == "4" ? "full 4x"
             : scale == "custom" ? $"custom width {_upscaleWidth.Text.Trim()}px" : "2x";
-        string note = NativeJson.Str(_route, "note") ?? "";
-        int at = note.IndexOf("final file ", StringComparison.Ordinal);
-        if (at >= 0 && _batch.Count == 0)
-        {
-            string final = note[(at + 11)..].Trim().TrimEnd('.').Split(' ')[0].Replace("x", " × ");
-            if (scale != NativeUpscale.Ultrawide7680) target += $"  ·  {final}";
-        }
+        if (_batch.Count == 0 && NativeUpscale.PlanFinal(_route) is { } final
+            && scale != NativeUpscale.Ultrawide7680)
+            target += $"  ·  {final.W} × {final.H}";
         string model = SelectedKey(_upscaleModel) == "remacri" ? "Remacri 4x" : "RealESRGAN x4plus";
-        return $"Upscale  ·  {target}  ·  {model}";
+        return $"Upscale  ·  {target}  ·  {model}\r\n"
+            + NativeUpscale.MethodLabel(_route, _batch.Count > 0) + ".";
     }
 
     private void UpdateSizeDetail()
@@ -2639,7 +2640,8 @@ public sealed class NativeMainForm : Form
             : null;
     }
 
-    private async Task SetInputAsync(byte[] bytes, string name, string? outputFile = null)
+    private async Task SetInputAsync(byte[] bytes, string name, string? outputFile = null,
+        string? resultId = null)
     {
         _modelGuidanceEngaged = true;
         ClearBatch(refresh: false, deleteSaved: true);
@@ -2695,6 +2697,25 @@ public sealed class NativeMainForm : Form
                         ? "paint the area again, then Generate."
                         : "press Generate."),
                 pending.Rerun, pending.Summary, pending.Note));
+        // 1.6.1: identify after the preview, sequence-guarded -- any
+        // format, because a lossless BMP/WebP copy has the exact
+        // pixels too and the route must say state before Generate.
+        // A manual replacement identifies fresh -- a stale parent ID
+        // never sticks -- and the worker reverifies the pixel hash.
+        {
+            try
+            {
+                var body = new JsonObject
+                    { ["image_base64"] = Convert.ToBase64String(bytes) };
+                if (resultId != null) body["source_result_id"] = resultId;
+                var found = await _api.PostAsync("/upscale-identify", body);
+                if (seq != _inputSeq || _input == null) return;
+                _input.ResultId = NativeJson.Str(found, "result_id");
+                _input.GenerationId = NativeJson.Str(found, "generation_id");
+                _input.UpscaleNote = NativeJson.Str(found, "note");
+            }
+            catch { /* plain route wording still tells the truth */ }
+        }
         _ = RefreshRouteAsync();
     }
 
@@ -2717,21 +2738,27 @@ public sealed class NativeMainForm : Form
         _ = RefreshRouteAsync();
     }
 
-    private async Task UseAsInputAsync(string file)
+    private async Task UseAsInputAsync(string file, string? resultId = null)
     {
         if (MutationBlock() is { } blocked) { Status(blocked); return; }
         if (_batch.Count > 0 && MessageBox.Show(this,
                 "Use this result as the next input? That clears the current batch queue and its saved copy (finished PNGs stay in the output folder).",
                 Logic.AppName, MessageBoxButtons.YesNo, MessageBoxIcon.Question) != DialogResult.Yes)
             return;
-        var bytes = await _api.OutputAsync(file);
+        // A known result loads from its own recorded folder, never a
+        // same-named file elsewhere; unrecorded old rows keep /output.
+        byte[]? bytes = null;
+        if (NativeUpscale.IsResultId(resultId)
+            && await _api.GetOptionalAsync("/result-data/" + resultId) != null)
+            bytes = await _api.BytesAsync("/result-data/" + resultId + "/png");
+        else bytes = await _api.OutputAsync(file);
         if (bytes == null) { Status("That output file could not be loaded."); return; }
         _pendingRerun = null;   // a fresh input and a fresh prompt, not the rerun
         RememberPrompt();
         if (CurrentTask() is "create" or "auto") { _action = "edit"; _tool = null; }
         _prompt.Text = CurrentTask() == "wallpaper" ? NativeTasks.BackgroundPrompt : "";
         RememberPrompt();
-        await SetInputAsync(bytes, file, outputFile: file);
+        await SetInputAsync(bytes, file, outputFile: file, resultId: resultId);
         FillOutputs(SelectedKey(_output) ?? "auto");
         UpdateToolUi();
         await RefreshRouteAsync();
@@ -2872,7 +2899,7 @@ public sealed class NativeMainForm : Form
     /// so the next step happens instead of being described from the
     /// far corner.  Cancelling the picker leaves the banner and
     /// every setting exactly as they are.
-    private void ApplyRerun(NativeHistoryRerun rerun, bool clearBatch)
+    private async Task ApplyRerun(NativeHistoryRerun rerun, bool clearBatch)
     {
         if (clearBatch) ClearBatch(refresh: false);
         if (rerun.NeedsMask) { _mask?.Dispose(); _mask = null; }
@@ -2892,7 +2919,51 @@ public sealed class NativeMainForm : Form
                 : $"Rerun ready — add the original photo again{source}"
                     + (rerun.NeedsMask
                         ? ", then paint the area again (history copied neither)."
-                        : ". History never copied it.");
+                        : ". No stored original is available for this result.");
+        // 1.6.1: a rerun with a KNOWN input replaces whatever is
+        // loaded, and if that input is gone no other image is kept in
+        // its place.  Edit/logo and old entries have no stored input
+        // and keep the current-image/picker semantics above.
+        if (NativeRerun.StoredInput(rerun) is { } storedKind)
+        {
+            bool loaded = false;
+            try
+            {
+                if (storedKind == "parent" && rerun.ParentResultId is { } parent)
+                {
+                    var row = await _api.GetAsync("/result-data/" + parent);
+                    if (NativeJson.Str(row, "file") is { } parentFile
+                        && await _api.BytesAsync("/result-data/" + parent + "/png") is { } parentBytes)
+                    {
+                        await SetInputAsync(parentBytes, parentFile,
+                            outputFile: parentFile, resultId: parent);
+                        loaded = _input != null;
+                        next = _input?.GenerationId != null
+                            ? "Rerun ready — the parent wallpaper was loaded with its full-resolution data, replacing any image that was loaded. Press Generate, or tweak anything first."
+                            : "Rerun ready — the parent PNG was loaded, but its pixels or full-resolution data no longer match, so Upscale will use the finished pixels only. Press Generate, or tweak anything first.";
+                    }
+                }
+                else if (rerun.ResultId is { } rid)
+                {
+                    var stored = await _api.GetAsync("/result-data/" + rid + "/original");
+                    if (NativeJson.Str(stored, "image_base64") is { } b64)
+                    {
+                        await SetInputAsync(Convert.FromBase64String(b64),
+                            NativeJson.Str(stored, "source_name") ?? rerun.SourceName ?? "Original photo");
+                        loaded = _input != null;
+                        next = "Rerun ready — your stored original photo was loaded back, replacing any image that was loaded. Press Generate, or tweak anything first.";
+                    }
+                }
+            }
+            catch { /* handled below: never keep a different image */ }
+            if (!loaded)
+            {
+                if (_input != null) ClearInput();
+                next = storedKind == "parent"
+                    ? "Rerun ready — the parent PNG is no longer in its recorded folder, so no other image was kept in its place. Add the parent again."
+                    : $"Rerun ready — the stored original could not be loaded, so no other image was kept in its place. Add the original photo again{source}.";
+            }
+        }
         Status("");
         ShowBanner(NativeRerun.BannerText(next, rerun, summary, note));
         if (rerun.NeedsImage && _input == null) PickPhotos(append: false, single: true);
@@ -3356,14 +3427,16 @@ public sealed class NativeMainForm : Form
             actions.Controls.Add(b);
             return b;
         }
-        Make("Use as next input", () => UseAsInputAsync(file));
+        Make("Use as next input", () => UseAsInputAsync(file,
+            NativeJson.Str(result, "result_id") ?? NativeJson.Str(result, "history_id")));
         if (kind == "logo")
             Make("Upscale…", () => UpscaleResultAsync(file));
         else if (routeKind != "upscale"
             && NativeUpscale.IsUltrawideFrame(NativeJson.Size(result["final_file_resolution"])))
             Make("Upscale to 7680x2160", async () =>
             {
-                await UseAsInputAsync(file);
+                await UseAsInputAsync(file,
+                    NativeJson.Str(result, "result_id") ?? NativeJson.Str(result, "history_id"));
                 if (_input?.OutputFile != file) return;   // cancelled, or a job is running
                 await SelectTaskAsync("upscale");
                 _applying = true;
@@ -3901,7 +3974,8 @@ public sealed class NativeMainForm : Form
                 imageBase64: snapshot == null ? null : Convert.ToBase64String(snapshot.Bytes),
                 maskBase64: routeKind == "mask_edit" ? ExportMask() : null,
                 sourceName: snapshot?.Name,
-                inputSize: snapshot?.Size);
+                inputSize: snapshot?.Size,
+                sourceResultId: snapshot?.ResultId);
             var label = routeKind switch
             {
                 "mask_edit" => "Paint an area",
