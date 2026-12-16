@@ -1,4 +1,4 @@
-# PanGen 1.6.4
+# PanGen 1.6.5
 
 One local workspace to **edit, create, extend, paint an area, AI-upscale,
 remove a background, and batch-generate** images on your own PC through
@@ -6,8 +6,8 @@ ComfyUI (background cutouts run on CPU). No subscription, no daily cap, and
 your photos never leave this PC.
 
 It is **not literally Gemini**. These are smaller local models:
-**Qwen-Image 2.1** for smarter instruction edits (16 GB, plus an optional
-12 GB pack) or **FLUX.2 Klein 4B** for fast edits and text-to-image creation,
+**Qwen-Image 2.1** for smarter instruction edits and text-to-image creation (16 GB, plus an optional
+12 GB pack) or **FLUX.2 Klein 4B** for fast edits and creation,
 **Qwen 2.1 Outpaint** for whole-scene wallpaper extension on 16 GB, and
 **FLUX.1 Fill** as the strip-by-strip / 8 GB extension pipeline and the
 painted-mask editor, **RealESRGAN / Remacri** for AI upscale, and
@@ -16,7 +16,7 @@ labelled in the app instead of hidden.
 
 ## The program
 
-Run **`PanGen-Setup-1.6.4.exe`** to install or add models, then start
+Run **`PanGen-Setup-1.6.5.exe`** to install or add models, then start
 **`PanGen.exe`**. It is **its own native Windows app** — a real
 program window, with no browser, no web page, and no browser engine
 inside it. Behind the scenes it starts ComfyUI (minimised, so its log is
@@ -37,12 +37,12 @@ folder on C: is remembered, no browsing — then the AppData defaults.
 The folder note names the installed version when Setup recorded one,
 refuses to downgrade a newer install or overwrite an AMD beta folder,
 and a folder you pick by hand always wins. An AMD 1.6-beta.1 pre-release
-exists; stable 1.6 was Qwen Edit, 1.6.1 fixed the upscale, 1.6.2 restores the results pane and adds a plain-background repetition check, 1.6.3 fixes that check's missed band shape, 1.6.4 changes the plain-background method itself, the next AMD beta will be 1.7-beta, and
+exists; stable 1.6 was Qwen Edit, 1.6.1 fixed the upscale, 1.6.2 restores the results pane and adds a plain-background repetition check, 1.6.3 fixes that check's missed band shape, 1.6.4 changes the plain-background method itself, 1.6.5 adds Qwen Create, the next AMD beta will be 1.7-beta, and
 stable Setup and update mode both refuse an AMD beta folder (amd-* profile
 or a beta version registered for that exact folder).
 
 PanGen was called Local Generator before 2026-12-14. Point
-**PanGen-Setup-1.6.4.exe** at the same folder (an old AppData install is also
+**PanGen-Setup-1.6.5.exe** at the same folder (an old AppData install is also
 detected and reused in place): `install.json`, ComfyUI, models,
 downloads, output and `app-data/` (history, saved prompts, batch queue)
 all stay where they are and finished models are skipped at exact size.
@@ -123,8 +123,8 @@ Profiles:
   16 GB test it was still on pass 1 of 16 after 300 seconds).
 - **12 GB** (RTX 3060 12GB): same edit-focused defaults as 8 GB — Klein,
   AI Upscale and AI Background Removal ticked, FLUX Fill unticked, and
-  **Qwen 2.1 Edit (12GB)** optional and unticked (17.29 GB, Edit and Just
-  the logo only at about 1 MP, slow, 32 GB RAM tested and 16 GB untested,
+  **Qwen 2.1 Edit (12GB)** optional and unticked (17.29 GB, Edit, Just
+  the logo and Create only at about 1 MP, slow, 32 GB RAM tested and 16 GB untested,
   not yet run in PanGen on a real GPU; no Qwen wallpaper). Fill stays Q3_K_S: Q6_K is 9.86 GB before VAE/activations and
   would spill on 12 GB. The headroom goes into size instead — Create
   1248 square / 1632x912 landscape, Extend iPhone 896x1952, iPad
@@ -178,7 +178,7 @@ fixed size selected.
 
 | Input | Task / size | What runs |
 |---|---|---|
-| No image | Auto or Create | **Create** (Klein text-to-image). Auto size = Square |
+| No image | Auto or Create | **Create** (Qwen text-to-image on 16 GB when installed, else Klein; Klein default on 12/8 GB). Auto size = Square |
 | Image | Auto, Auto/Original size, ordinary instruction | **Edit**, original size exact |
 | Image | Auto + a fixed frame | **Extend** to that frame |
 | Image | Auto + explicit extension wording ("ultrawide wallpaper", "extend the background", "outpaint to 3840x2160") | **Extend**; the named frame, or iPhone if none is named |
@@ -198,15 +198,30 @@ Output sizes: Auto, Original size, iPhone 1320x2860, iPad 1320x1760,
 Ultrawide 3754x1056, Mac 3024x1964, **3840x2160**, 2560x1440, 1920x1080,
 Square, Landscape, and Portrait. The **Model** row under Output size always
 shows what will run before Generate: the wallpaper Qwen/FLUX picker for
-Extend, the separate Qwen / Klein (fast) picker for Whole image, Just the
-logo and an Auto edit, FLUX.1 Fill for Paint an area (Qwen and Klein cannot
-do a painted mask here), or the fixed model named for Create, Upscale and
+Extend, the separate Qwen / Klein (fast) pickers for Whole image, Just the
+logo, an Auto edit and Create (each remembered separately), FLUX.1 Fill for Paint an area (Qwen and Klein cannot
+do a painted mask here), or the fixed model named for Upscale and
 Remove background. Advanced holds Standard/Safe
 resolution, candidates, seed, steps, FLUX guidance, best-effort
 transparency, the ultrawide 7680 sizing checkbox, OOM fallback, and batch
 also-make frames. Blank steps means auto: **Qwen wallpaper 25 a stage,
-FLUX Fill 28, Qwen Edit fixed at 25, Qwen Just the logo fixed at 40, Klein
+FLUX Fill 28, Qwen Edit and Qwen Create fixed at 25, Qwen Just the logo fixed at 40, Klein
 fixed at 4** (distilled; a steps override only applies to Extend).
+
+**Create models (1.6.5):** Qwen Create is the base Qwen-Image 2.1
+text-to-image model at the official template recipe — 25 steps, CFG 1,
+euler/simple, no outpaint LoRA, no reference image, no prompt enhancer —
+with your prompt sent exactly as typed. On 16 GB it is the Create default
+when the Qwen pack is installed (native about 2.36 MP at Standard, about
+0.98 MP at Safe; a fixed frame is Lanczos-sized to the exact final PNG,
+disclosed in the route note and sidecar) and needs no new download. On
+12 GB Klein stays the Create default and Qwen is an explicit pick once the
+optional pack is in, at about 0.98 MP (Safe about 0.59 MP), slow and
+untested in PanGen on a real 3060. On 8 GB Create is Klein only. An
+explicit Qwen pick that is not installed refuses plainly and names the
+pack; PanGen never quietly substitutes Klein. History Rerun restores the
+exact Create model that ran. Qwen Create quality/speed on a real GPU is
+unproven until tested; no claim of perfect.
 
 ## Batch: a whole folder of photos
 
@@ -564,7 +579,7 @@ Removing a record or clearing the list never deletes an output PNG. A
 missing JSON file reads as empty; a corrupt one is first preserved beside
 it as a content-hashed `.corrupt-*.bak` backup that later writes do not
 overwrite. Output PNGs, sidecars and JSON writes are atomic, and new
-sidecars/History entries carry PanGen 1.6.4; old entries keep their recorded version.
+sidecars/History entries carry PanGen 1.6.5; old entries keep their recorded version.
 
 **Results pane restore (1.6.2):** opening PanGen puts the latest 60 finished
 images back into the main results pane as working cards, built by the same
@@ -685,7 +700,7 @@ canvases are guarded, solid-background flood fill votes on the whole border
 instead of trusting a subject in one corner, and background cancellation is
 checked before saving. The loopback backend rejects foreign browser origins
 and non-loopback hosts, serves only strict non-hidden output PNGs (no
-traversal or symlinks), and `/health` reports version 1.6.4, build hash,
+traversal or symlinks), and `/health` reports version 1.6.5, build hash,
 profile and startup/current config fingerprints.
 
 ## Licences
@@ -706,7 +721,7 @@ profile and startup/current config fingerprints.
   candidates to 1, and close and reopen PanGen after an OOM. On 8 GB, watch system
   RAM too; heavy disk swapping means close everything else.
 - **A model is missing:** open **Models** in the app and download the pack
-  there, or run `PanGen-Setup-1.6.4.exe` again and turn on the exact
+  there, or run `PanGen-Setup-1.6.5.exe` again and turn on the exact
   toggle the error names. Either way partials resume and finished files
   are skipped at exact size. If a newly downloaded model does not appear
   in the chooser, close and reopen PanGen; a newly installed

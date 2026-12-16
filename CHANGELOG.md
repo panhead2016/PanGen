@@ -7,9 +7,9 @@ A panhead2016 production from Panhead Industries. All rights reserved, and sever
 - **0.1–0.24** are retroactive numbers for the development builds made before PanGen had proper version numbers.
 - Each separately packaged and delivered rebuild gets its own 0.x number, including builds that turned out broken and separately delivered hotfixes. Plans, research, and unbuilt ideas do not get version numbers.
 - **1.0** was the first numbered release.
-- **1.1, 1.2, 1.3, 1.4, 1.5, 1.5.1, 1.6, 1.6.1, 1.6.2, 1.6.3, 1.6.4…** are smaller releases and bugfixes. An AMD **1.6-beta.1** pre-release also exists; stable 1.6 was Qwen Edit, 1.6.1 fixed the upscale, 1.6.2 restores the results pane and adds a plain-background repetition check, 1.6.3 fixes that check's missed band shape, 1.6.4 changes the plain-background method itself, and the next AMD beta will be **1.7-beta**.
+- **1.1, 1.2, 1.3, 1.4, 1.5, 1.5.1, 1.6, 1.6.1, 1.6.2, 1.6.3, 1.6.4, 1.6.5…** are smaller releases and bugfixes. An AMD **1.6-beta.1** pre-release also exists; stable 1.6 was Qwen Edit, 1.6.1 fixed the upscale, 1.6.2 restores the results pane and adds a plain-background repetition check, 1.6.3 fixes that check's missed band shape, 1.6.4 changes the plain-background method itself, 1.6.5 adds Qwen Create, and the next AMD beta will be **1.7-beta**.
 - **2.0** will be the next major release.
-- These notes end at **PanGen 1.6.4**.
+- These notes end at **PanGen 1.6.5**.
 
 Model weights have always downloaded separately rather than being bundled with the program. Outputs are PNG.
 
@@ -573,6 +573,24 @@ Plainly: 1.6.3's kept frame still was not right. The same plain studio photo cam
 ### QA and honest limits
 - 349 Python tests passed (5 skipped) under Pillow 13.0.0 and 420 C# checks passed. Synthetic fixtures pin the plain measurement (plain wall, structured room, one plain side beside a busy side), the one-stage exception bounds, Scene-on-first-attempt scoping, and that geometry planning, custom/Original words and explicit stage overrides are untouched. Main, Help and About were rendered in Wine and inspected; Wine is not real Windows.
 - **This is a method change, not a proven fix, and no claim of perfect.** One stage at 45.9% kept is inside the training kept range but past the author's per-side guidance, and the Scene sentence is an inference from the training captions, not an ablation anyone published. The proof is the same plain studio photo on a real GPU, judged above the head, beside a clean-sky square (which must stay clean) and ultrawide spot-checks (which must not regress). If the first attempt still bands, the detector backstop and its two retries behave exactly as in 1.6.3, and a flagged photo can still take up to three times as long.
+
+---
+
+## 1.6.5 — Qwen Create
+**December 16, 2026**
+
+Create image is no longer Klein-only. It gets the same visible Qwen / Klein (fast) picker as Edit, remembered separately from the Edit and Just the logo picks.
+
+### Added
+- **Qwen Create**: the base Qwen-Image 2.1 text-to-image model at the official ComfyUI template recipe — 25 steps, CFG 1, euler/simple, denoise 1, no outpaint LoRA, no reference image, and no prompt enhancer (a separate optional model, off by default in the template). Your prompt is sent exactly as typed; at CFG 1 there is no negative pass.
+- **Defaults**: on 16 GB Qwen is the Create default when its pack is installed — the same trio as Qwen wallpapers/Edit, no new download — at a native about 2.36 MP (Standard) or about 0.98 MP (Safe). Klein (fast, 4 steps) is the fallback and stays the Create default on 12 GB and 8 GB. On 12 GB Qwen Create is an explicit pick once the optional 17.29 GB pack is installed, at about 0.98 MP (Safe about 0.59 MP), slow, 32 GB RAM tested and 16 GB untested. On 8 GB Create is Klein only: Qwen's text encoder alone is 9.35 GB.
+- **No silent substitution**: an explicit Qwen pick that is not installed (or on 8 GB) refuses plainly and names the pack/profile; Klein is never quietly used instead, and a missing Klein no longer blocks a Qwen Create.
+- **Exact sizes**: shapes finish at the native generation; a fixed frame (iPhone, ultrawide, …) is Lanczos-sized from the disclosed native size to the exact final PNG, with both numbers in the route note, size detail and sidecar. Attempts, seeds, cancel and the one OOM Safe retry behave as Klein Create did. History and Rerun restore the exact Create model that ran; entries from before this release rerun Klein, exactly as they were made.
+- Version 1.6.5 everywhere current work is recorded, including Windows metadata 1.6.5.0. The 1.6.4 plain-background method is untouched. The AMD and Mac lines are untouched; the next AMD beta is still **1.7-beta**.
+
+### QA and honest limits
+- 356 Python tests passed (5 skipped) under Pillow 13.0.0 and 421 C# checks passed. Synthetic fixtures pin the Qwen/Klein Create plans and sizes per profile, defaults, explicit-pick refusals, the golden Qwen Create graph (no LoRA, no reference, verbatim prompt), route naming, and History exact-model settings. Main, Create and Help were rendered in Wine and inspected; Wine is not real Windows.
+- **Qwen Create has not been run in PanGen on a real GPU yet** — quality, speed and VRAM on 16 GB, and the reduced 12 GB route, are unproven until tested. No claim of perfect. The proof is a Create on a real card judged beside Klein at the same prompt and seed, plus a fixed-frame size check.
 
 ---
 

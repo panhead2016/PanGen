@@ -490,7 +490,7 @@ class ProgressTests(unittest.TestCase):
                                    "installed_modes", "wallpaper_models",
                                    "default_wallpaper_model", "edit_models",
                                    "default_edit_model", "default_logo_model",
-                                   "preset_info",
+                                   "default_create_model", "preset_info",
                                    "create_plans"})
         # Identity the launcher checks: an old-name backend still on
         # the port has no "app", so PanGen says so instead of using it.
@@ -603,7 +603,8 @@ class ProgressTests(unittest.TestCase):
                                        "default_wallpaper_model",
                                        "logo_general_model", "klein_model",
                                        "edit_models", "default_edit_model",
-                                       "default_logo_model"})
+                                       "default_logo_model",
+                                       "default_create_model"})
         self.assertEqual(health["app"], "PanGen")
         self.assertEqual(health["wallpaper_models"], ui["wallpaper_models"])
 
@@ -635,9 +636,12 @@ class ProgressTests(unittest.TestCase):
             self.assertEqual(set(data), {"ok", "route", "output", "preset",
                                          "image_ignored", "note",
                                          "edit_models", "default_edit_model",
-                                         "default_logo_model"} | (
+                                         "default_logo_model",
+                                         "default_create_model"} | (
                 {"edit_model_key", "edit_model_label", "edit_plan"}
-                if route == "edit" else set()))
+                if route == "edit" else
+                {"create_model_key", "create_model_label", "create_plan"}
+                if route == "create" else set()))
             self.assertEqual((data["ok"], data["route"], data["output"],
                               data["preset"], data["image_ignored"]),
                              (True, route, output, preset, ignored), body)
@@ -1618,7 +1622,8 @@ class NewFeatureUiTests(unittest.TestCase):
                                       "prompt_route", "route", "output",
                                       "model", "model_label", "model_files",
                                       "model_key", "edit_model_key", "edit_model_label",
-                                      "logo_model_key", "edit_plan",
+                                      "logo_model_key", "create_model_key",
+                                      "create_model_label", "create_plan", "edit_plan",
                                       "intermediate_label", "qwen_variant", "passes",
                                       "outpaint_passes", "app_version",
                                       "version", "seed", "mode",

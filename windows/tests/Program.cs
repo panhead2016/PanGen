@@ -743,8 +743,9 @@ Check(Logic.ChooseInstallDir("exe", true, "old", true, "new", true) == "exe"
           "geometry gates for generation and Setup ticks; changed text only; cards cached by width/DPI/count");
     Check(src.Contains("Section(\"Model\")") && src.Contains("_modelLabel, _model,")
           && !src.Contains("Field(\"Wallpaper model")
-          && src.Contains("FLUX.2 Klein 4B — fixed for Create."),
-          "model picker on the main screen, never in Advanced; fixed models named");
+          && src.Contains("picked above for Create")
+          && !src.Contains("fixed for Create"),
+          "model pickers on the main screen, never in Advanced; Create picks its model too");
     Check(src.Contains("7680x2160 ultrawide (exact)")
           && src.Contains("4x (full native model pass)")
           && src.Contains("Custom width") && src.Contains("ApplyUpscaleDefault();")
@@ -823,17 +824,17 @@ Check(Logic.ChooseInstallDir("exe", true, "old", true, "new", true) == "exe"
           "rerun controls: prompt and seed filled, Generate sticky and named, picker, batch warning, running and finished messages");
     // PanGen 1.5: one version, everywhere, and no development-build
     // name in user-facing copy.  Metadata and deliverables pinned.
-    Check(Logic.Version == "1.6.4" && Logic.DisplayName == "PanGen 1.6.4"
-          && Logic.SetupFileName == "PanGen-Setup-1.6.4.exe"
-          && csproj.Contains("<AssemblyVersion>1.6.4.0</AssemblyVersion>")
-          && csproj.Contains("<FileVersion>1.6.4.0</FileVersion>")
-          && csproj.Contains("<InformationalVersion>1.6.4</InformationalVersion>")
+    Check(Logic.Version == "1.6.5" && Logic.DisplayName == "PanGen 1.6.5"
+          && Logic.SetupFileName == "PanGen-Setup-1.6.5.exe"
+          && csproj.Contains("<AssemblyVersion>1.6.5.0</AssemblyVersion>")
+          && csproj.Contains("<FileVersion>1.6.5.0</FileVersion>")
+          && csproj.Contains("<InformationalVersion>1.6.5</InformationalVersion>")
           && src.Contains("Text = Logic.DisplayName;")
           && src.Contains("Logic.DisplayName + \" Setup\"")
           && src.Contains("\"Uninstall \" + Logic.DisplayName")
           && src.Contains("DisplayVersion\", Logic.Version")
           && !src.Contains("PanGen v8") && !src.Contains("v8 "),
-          "PanGen 1.6.4 in window, Setup, uninstaller, Apps entry and exe metadata");
+          "PanGen 1.6.5 in window, Setup, uninstaller, Apps entry and exe metadata");
     Check(src.Contains("Panhead Industries. All rights reserved, and several lefts too.")
           && src.Contains("No pans were harmed.")
           && src.Contains("third-party models and software stay their owners'")

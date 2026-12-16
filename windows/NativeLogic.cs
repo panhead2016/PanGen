@@ -38,13 +38,16 @@ public sealed class NativeSettings
     /// finished PNG.  On by default, and an old settings file with
     /// no trim_logo key therefore loads exactly that way.
     public bool TrimLogo { get; set; } = true;
-    /// Edit / Just the logo models (1.6), each its own pick and
+    /// Edit / Just the logo / Create models, each its own pick and
     /// never the wallpaper Model.  Null is a real value: nobody
     /// picked explicitly, so the backend's dynamic default decides
     /// (and a pack downloaded later can change it).  A string is an
     /// explicit pick, respected even when its files are missing.
+    /// The three picks are never shared: choosing Qwen for Create
+    /// says nothing about Edit or Just the logo, or the reverse.
     public string? EditModel { get; set; }
     public string? LogoModel { get; set; }
+    public string? CreateModel { get; set; }
 
     public NativeSettings Clone() => new()
     {
@@ -55,7 +58,7 @@ public sealed class NativeSettings
         MaskFeather = MaskFeather, UpscaleScale = UpscaleScale,
         UpscaleWidth = UpscaleWidth, UpscaleModel = UpscaleModel,
         BackgroundMethod = BackgroundMethod, TrimLogo = TrimLogo,
-        EditModel = EditModel, LogoModel = LogoModel,
+        EditModel = EditModel, LogoModel = LogoModel, CreateModel = CreateModel,
     };
 
     // The one settings shape saved prompts, history tweak and the saved
@@ -82,6 +85,7 @@ public sealed class NativeSettings
         ["trim_logo"] = TrimLogo,
         ["edit_model"] = EditModel,
         ["logo_model"] = LogoModel,
+        ["create_model"] = CreateModel,
     };
 
     /// Overlay a settings object from the backend onto a copy of this one.
@@ -115,21 +119,24 @@ public sealed class NativeSettings
         if (NativeJson.Str(s, "background_method") is { } bm) r.BackgroundMethod = bm;
         if (NativeJson.Bool(s, "trim_logo") is { } trim) r.TrimLogo = trim;
         // Present null means dynamic again; absent keeps the current
-        // value here -- callers that know a file predates 1.6 say so
-        // through NativeEditModel.Legacy, never by guessing in With.
+        // value here -- callers that know a file predates these
+        // picks say so through NativeEditModel.Legacy, never by
+        // guessing in With.
         if (s.ContainsKey("edit_model"))
             r.EditModel = NativeEditModel.Valid(NativeJson.Str(s, "edit_model"));
         if (s.ContainsKey("logo_model"))
             r.LogoModel = NativeEditModel.Valid(NativeJson.Str(s, "logo_model"));
+        if (s.ContainsKey("create_model"))
+            r.CreateModel = NativeEditModel.Valid(NativeJson.Str(s, "create_model"));
         return r;
     }
 }
 
-/// The backend-owned edit/logo catalog, read, never mirrored: keys,
-/// labels, notes, installed state and dynamic defaults all come from
-/// /health + /ui-info rows.  This class only answers "which row does
-/// this pick mean" and the legacy rules for files written before
-/// 1.6.
+/// The backend-owned edit/logo/create catalog, read, never
+/// mirrored: keys, labels, notes, installed state and dynamic
+/// defaults all come from /health + /ui-info rows.  This class only
+/// answers "which row does this pick mean" and the legacy rules for
+/// files written before these picks existed.
 public static class NativeEditModel
 {
     public const string Qwen = "qwen_edit";
@@ -150,7 +157,12 @@ public static class NativeEditModel
     public static string DefaultKey(IEnumerable<JsonObject> rows, string kind)
     {
         var list = rows.ToList();
-        var field = kind == "logo" ? "default_logo" : "default_edit";
+        var field = kind switch
+        {
+            "logo" => "default_logo",
+            "create" => "default_create",
+            _ => "default_edit",
+        };
         return NativeJson.Str(list.FirstOrDefault(
                    r => NativeJson.Bool(r, field) == true), "key")
                ?? (Row(list, Klein) != null ? Klein
@@ -193,16 +205,20 @@ public static class NativeEditModel
                "Checking the profile and installed models…");
 
     /// Only the pick this work can actually run, made concrete.
-    /// Edit pins Edit, Just the logo pins Logo, and Auto pins Edit
-    /// only when the refreshed route landed there (or no route is
-    /// known yet, when Edit is still a possible landing).  Wallpaper,
-    /// Create and the tools leave dynamic edit/logo nulls dynamic, so
-    /// an unrelated preset or queue cannot freeze a default.  When
-    /// the backend route named the model, that exact key wins over
-    /// any rows the window loaded earlier: displayed = executed.
+    /// Edit pins Edit, Just the logo pins Logo, Create pins Create,
+    /// and Auto pins whichever of Edit/Create the refreshed route
+    /// landed on (or Edit when no route is known yet, when Edit is
+    /// still a possible landing; Create is pinned only once the
+    /// work is known to be Create).  Wallpaper and the tools leave
+    /// dynamic picks dynamic, so an unrelated preset or queue cannot
+    /// freeze a default.  When the backend route named the model,
+    /// that exact key wins over any rows the window loaded earlier:
+    /// displayed = executed.  The route names Edit/Logo in
+    /// edit_model_key and Create in create_model_key, hence the two
+    /// routed keys; each is read only for its own kind of work.
     public static NativeSettings Concrete(NativeSettings settings,
         IEnumerable<JsonObject> rows, string? routeKind = null,
-        string? routeEditKey = null)
+        string? routeEditKey = null, string? routeCreateKey = null)
     {
         var list = rows.ToList();
         var r = settings.Clone();
@@ -210,11 +226,21 @@ public static class NativeEditModel
         {
             "logo" => "logo",
             "edit" => "edit",
+            "create" => "create",
             "auto" => string.IsNullOrWhiteSpace(routeKind)
-                      || routeKind == "edit" ? "edit" : null,
+                      || routeKind == "edit" ? "edit"
+                      : routeKind == "create" ? "create" : null,
             _ => null,
         };
         if (relevant == null) return r;
+        if (relevant == "create")
+        {
+            string? routedCreate = routeKind == "create"
+                ? Valid(routeCreateKey) : null;
+            r.CreateModel = routedCreate
+                ?? Effective(settings.CreateModel, list, "create");
+            return r;
+        }
         string? routed = routeKind == relevant ? Valid(routeEditKey) : null;
         if (relevant == "logo")
             r.LogoModel = routed ?? Effective(settings.LogoModel, list, "logo");
@@ -223,12 +249,13 @@ public static class NativeEditModel
         return r;
     }
 
-    /// A saved prompt or queue written before 1.6 ran Klein for
-    /// Edit and Just the logo, exactly -- an absent field there is
-    /// history, not a dynamic default waiting to become Qwen.  (Old
-    /// UI state is the opposite: absent stays dynamic, so launch
-    /// restore never calls this.)  Auto gets Klein for its edit
-    /// landing; Create/Extend/tools never had an edit model to pin.
+    /// A saved prompt or queue written before these picks existed
+    /// ran Klein for Edit, Just the logo and Create, exactly -- an
+    /// absent field there is history, not a dynamic default waiting
+    /// to become Qwen.  (Old UI state is the opposite: absent stays
+    /// dynamic, so launch restore never calls this.)  Auto gets
+    /// Klein for both its edit and its create landing; Extend and
+    /// the tools never had one of these models to pin.
     public static NativeSettings Legacy(JsonObject? raw, NativeSettings applied)
     {
         var r = applied.Clone();
@@ -237,6 +264,8 @@ public static class NativeEditModel
             r.LogoModel = Klein;
         if (!raw.ContainsKey("edit_model") && r.Action is "edit" or "auto")
             r.EditModel = Klein;
+        if (!raw.ContainsKey("create_model") && r.Action is "create" or "auto")
+            r.CreateModel = Klein;
         return r;
     }
 }
@@ -789,7 +818,7 @@ public static class NativeModelGuidance
     /// wallpaper or Klein model is not their problem.
     public static NativeMissingModel? For(string? routeKind, string? effectiveAction,
         bool engaged, bool? kleinInstalled, JsonArray? wallpaperModels,
-        List<JsonObject>? editModels = null, string? editModelKey = null)
+        List<JsonObject>? editModels = null, string? pickedModelKey = null)
     {
         if (!engaged) return null;
         string kind = !string.IsNullOrWhiteSpace(routeKind)
@@ -829,25 +858,23 @@ public static class NativeModelGuidance
                         ? "Klein and Qwen cannot do a painted mask in this app."
                         : "Klein cannot do a painted mask in this app."));
             }
-            case "create":
-                // Create is Klein alone, whatever Edit defaults to.
-                return kleinInstalled == false
-                    ? new NativeMissingModel(KleinToggle,
-                        $"\"{KleinToggle}\" is not installed, so Create cannot run. "
-                        + "Download it in Models, or run " + Logic.SetupFileName + " again and turn it on.")
-                    : null;
-            case "edit" or "logo":
+            case "create" or "edit" or "logo":
             {
                 // The backend route is authoritative here: it already
                 // refused a missing explicit model by name, and a
-                // Qwen edit must never be nagged about missing Klein.
+                // Qwen run must never be nagged about missing Klein.
                 // With rows in hand, only the picked row can speak;
                 // without them (nothing answered yet) the old Klein
                 // sentence is all that is known.
-                string what = kind == "logo" ? "Just the logo" : "Edit";
+                string what = kind switch
+                {
+                    "logo" => "Just the logo",
+                    "create" => "Create",
+                    _ => "Edit",
+                };
                 if (editModels != null)
                 {
-                    var row = NativeEditModel.Row(editModels, editModelKey);
+                    var row = NativeEditModel.Row(editModels, pickedModelKey);
                     if (row == null
                         || NativeJson.Bool(row, "installed") != false)
                         return null;
@@ -1240,7 +1267,7 @@ public sealed class NativeUiInfo
             Profile = prof,
             Presets = presets, CreatePlans = plans, FromServer = false,
             ProfileNote = prof == "12gb"
-                ? "12GB profile: Klein's text encoder runs on CPU, edits generate at about 1 MP (Safe 0.6 MP), and Create generates bigger than 8GB (1248 square, 1632x912 landscape) with tiled VAE and no --lowvram. Optional Qwen Edit (17.29 GB, unticked) does smarter Edit and Just the logo at about 1 MP, slow and not yet run in PanGen on a real 3060; no Qwen wallpaper. Extend is FLUX.1 Fill Q3_K_S (Q6_K at 9.86 GB would spill on 12GB) with CPU text encoders and tiled VAE: iPhone 896x1952, iPad 1152x1536, ultrawide 2496x704, Mac 1632x1056, 16:9 frames 1760x992, all native. This is NOT full-res generation; the real photo is still composited back at final size. Untested on a real 3060 12GB yet."
+                ? "12GB profile: Klein's text encoder runs on CPU, edits generate at about 1 MP (Safe 0.6 MP), and Create generates bigger than 8GB (1248 square, 1632x912 landscape) with tiled VAE and no --lowvram. Optional Qwen Edit (17.29 GB, unticked) does smarter Edit, Just the logo and Create at about 1 MP, slow and not yet run in PanGen on a real 3060; no Qwen wallpaper. Extend is FLUX.1 Fill Q3_K_S (Q6_K at 9.86 GB would spill on 12GB) with CPU text encoders and tiled VAE: iPhone 896x1952, iPad 1152x1536, ultrawide 2496x704, Mac 1632x1056, 16:9 frames 1760x992, all native. This is NOT full-res generation; the real photo is still composited back at final size. Untested on a real 3060 12GB yet."
                 : gb16
                 ? "16GB+ profile: Qwen Extend generates the whole scene at about 1.75 MP a stage (Safe about 1 MP), staging automatically when a frame is too extreme for one pass. FLUX Fill Standard is full/working resolution built strip by strip — iPhone 1328x2864, iPad 1328x1760, ultrawide 3760x1056, Mac 3024x1968, 3840x2160, 2560x1440, 1920x1088 — and can be very slow. Direct 7680x2160 generation is never claimed. Edit and Just the logo default to the same Qwen pack when installed (no new download), with Klein (fast) beside it."
                 : "8GB profile: Klein is the edit model (Qwen is not offered: its text encoder alone is 9.35 GB); Klein's text encoder runs on CPU and edits generate at about 1 MP (Safe 0.6 MP), so expect slower runs and keep system RAM free. Extend is FLUX.1 Fill Q3_K_S with CPU text encoders and tiled VAE: iPhone 768x1664, iPad 960x1280, ultrawide 2048x576, Mac 1360x880, 16:9 frames 1456x816, all native. This is NOT full-res generation; the real photo is still composited back at final size.",
@@ -1294,6 +1321,7 @@ public static class NativePayload
             ["resolution"] = s.Resolution,
             ["edit_model"] = s.EditModel,
             ["logo_model"] = s.LogoModel,
+            ["create_model"] = s.CreateModel,
         };
         Merge(body, ToolParams(s));
         body["input_size"] = inputSize is { } d ? new JsonArray(d.W, d.H) : null;
@@ -1327,6 +1355,7 @@ public static class NativePayload
             ["model"] = string.IsNullOrEmpty(sent.Model) ? null : sent.Model,
             ["edit_model"] = sent.EditModel,
             ["logo_model"] = sent.LogoModel,
+            ["create_model"] = sent.CreateModel,
             ["attempts"] = sent.Attempts,
             ["seed"] = sent.Seed,
             ["guidance"] = sent.Guidance,
@@ -1550,6 +1579,61 @@ public static class NativeText
             return (false, oldNative,
                 old.ToString("0.#", CultureInfo.InvariantCulture) + " MP, 16px grid", 4);
         }
+        // Create likewise reads the route's own create_plan whole
+        // when the backend sent one -- native and final sizes and
+        // the fixed steps are that plan's, whichever model it names.
+        // No plan can only be an older backend, whose Create was
+        // Klein at the mirrored create-plan sizes; a Qwen pick with
+        // no plan must not borrow those Klein numbers.
+        (bool Qwen, string? Text, int? Steps) CreatePlan()
+        {
+            var plan = NativeJson.Obj(route, "create_plan");
+            string? modelKey = NativeJson.Str(plan, "model_key")
+                ?? NativeJson.Str(route, "create_model_key") ?? s.CreateModel;
+            bool qwen = modelKey == NativeEditModel.Qwen;
+            int? steps = NativeJson.Int(plan, "steps") ?? (qwen ? null : 4);
+            if (plan != null)
+            {
+                var native = plan["native"] ?? plan["native_estimate"]
+                    ?? plan["generation"];
+                var final = plan["final"] ?? plan["final_estimate"]
+                    ?? plan["final_size"] ?? plan["output_size"];
+                string stepText = steps is { } n ? $" · {n} steps" : "";
+                if (NativeJson.Size(native) != null)
+                    return (qwen,
+                        $"Native generation {NativeJson.SizeText(native)}"
+                        + (NativeJson.Size(final) != null
+                            ? $" · final file {NativeJson.SizeText(final)}"
+                              + (NativeJson.Str(plan, "kind") == "fixed"
+                                  ? " (Lanczos sizing, not an AI upscale)" : "")
+                            : "")
+                        + stepText, steps);
+                if (NativeJson.Double(plan, "megapixels") is { } mp)
+                {
+                    string mpText = mp.ToString(qwen ? "0.##" : "0.#",
+                        CultureInfo.InvariantCulture);
+                    string size = (qwen && NativeJson.Int(plan, "resolution") is { } budget
+                            ? budget + " budget, " : "")
+                        + mpText + " MP, " + (NativeJson.Int(plan, "grid") ?? 16)
+                        + "px grid";
+                    return (qwen,
+                        (qwen ? "Qwen native" : "Native")
+                        + $" about {mpText} MP ({size})" + stepText, steps);
+                }
+                return (qwen, null, steps);
+            }
+            if (qwen)
+                return (true,
+                    "Qwen Create — its native size comes from the backend plan.",
+                    steps);
+            var mirrored = NativeJson.Obj(
+                NativeJson.Obj(info.CreatePlans, NativeJson.Str(route, "output") ?? ""), res);
+            return (false, mirrored == null ? null
+                : $"Native generation {NativeJson.SizeText(mirrored["native"])} · final file {NativeJson.SizeText(mirrored["final"])}"
+                  + (NativeJson.Str(mirrored, "kind") == "fixed"
+                      ? " (Lanczos sizing, not an AI upscale)" : "")
+                  + " · 4 steps", steps);
+        }
 
         switch (kind)
         {
@@ -1581,11 +1665,7 @@ public static class NativeText
             }
             case "create":
             {
-                var plan = NativeJson.Obj(NativeJson.Obj(info.CreatePlans, NativeJson.Str(route, "output") ?? ""), res);
-                if (plan != null)
-                    bits.Add($"Native generation {NativeJson.SizeText(plan["native"])} · final file {NativeJson.SizeText(plan["final"])}"
-                        + (NativeJson.Str(plan, "kind") == "fixed" ? " (Lanczos sizing, not an AI upscale)" : "")
-                        + " · 4 steps");
+                if (CreatePlan().Text is { } text) bits.Add(text);
                 break;
             }
             case "mask_edit":
@@ -1678,7 +1758,13 @@ public static class NativeText
                 + (qwen ? "Qwen" : "Klein") + $" is fixed at {steps}.");
         }
         if (kind == "create" && s.Steps != null)
-            bits.Add("Steps override ignored: Klein is fixed at 4.");
+        {
+            var (qwen, _, steps) = CreatePlan();
+            bits.Add(steps is { } n
+                ? "Steps override ignored: "
+                  + (qwen ? "Qwen" : "Klein") + $" is fixed at {n}."
+                : "Steps override ignored: Qwen Create steps are fixed by its plan.");
+        }
         if (kind is "upscale" or "background" && s.Steps != null)
             bits.Add("Steps do not apply to this tool.");
         if (kind is "mask_edit" or "upscale" && s.Transparent)
@@ -2045,16 +2131,18 @@ public static class NativeRerun
         var saved = NativeJson.Obj(entry, "settings");
         var s = new NativeSettings().With(saved);
         s.Action = action;
-        // model_key is the wallpaper model and only that: an edit or
-        // logo entry carrying one anyway must not rerun it.
-        if (action is not ("edit" or "logo")
+        // model_key is the wallpaper model and only that: an edit,
+        // logo or create entry carrying one anyway must not rerun it
+        // as the wallpaper pick.
+        if (action is not ("edit" or "logo" or "create")
             && NativeJson.Str(entry, "model_key") is { Length: > 0 } modelKey)
             s.Model = modelKey;
-        // The exact model that ran, top level first.  An entry from
-        // before 1.6 recorded neither field because Klein was the
-        // only edit model there was -- so Klein, exactly, never the
-        // dynamic default of today.  Missing or wrong-profile Qwen
-        // stays picked and the backend refuses it plainly.
+        // The exact model that ran, top level first, then the
+        // settings copy history recorded.  An entry from before
+        // these picks recorded neither because Klein was the only
+        // model there was -- so Klein, exactly, never the dynamic
+        // default of today.  Missing or wrong-profile Qwen stays
+        // picked and the backend refuses it plainly.
         if (action == "edit")
             s.EditModel = NativeEditModel.Valid(NativeJson.Str(entry, "edit_model_key"))
                 ?? s.EditModel ?? NativeEditModel.Klein;
@@ -2063,6 +2151,11 @@ public static class NativeRerun
                 ?? NativeEditModel.Valid(NativeJson.Str(entry, "stage1_model_key"))
                 ?? NativeEditModel.Valid(NativeJson.Str(entry, "edit_model_key"))
                 ?? s.LogoModel ?? NativeEditModel.Klein;
+        if (action == "create")
+            s.CreateModel = NativeEditModel.Valid(NativeJson.Str(entry, "create_model_key"))
+                ?? s.CreateModel
+                ?? NativeEditModel.Valid(NativeJson.Str(entry, "model_key"))
+                ?? NativeEditModel.Klein;
         // Present at the top level means what ran, a tool's null
         // included; only an entry with no seed key at all keeps the
         // settings copy.

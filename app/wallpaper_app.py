@@ -61,9 +61,9 @@ COMFY_URL = os.environ.get("COMFYUI_URL", "http://127.0.0.1:8188").rstrip("/")
 HOST = "127.0.0.1"
 PORT = int(os.environ.get("WALLPAPER_APP_PORT", "8765"))
 # The one backend version.  The native program carries the same release
-# as Windows metadata 1.6.4.0; BACKEND_BUILD below still distinguishes
+# as Windows metadata 1.6.5.0; BACKEND_BUILD below still distinguishes
 # stale code within a version, because a version string alone cannot.
-VERSION = "1.6.4"
+VERSION = "1.6.5"
 
 # This file's hash, taken once at import.  The launcher hashes the
 # installed app/wallpaper_app.py on disk and compares, so a backend left
@@ -747,7 +747,7 @@ def resolve_wallpaper_model(requested=None, profile=None, cfg=None):
         raise ValueError(
             f'"{option["label"]}" is not installed{detail}. '
             f'Download or resume "{option["installer_toggle"]}" in Models, or '
-            f"run PanGen-Setup-1.6.4.exe again and turn it on there. "
+            f"run PanGen-Setup-1.6.5.exe again and turn it on there. "
             f"Installed wallpaper models: {installed}.")
     return option
 
@@ -850,6 +850,54 @@ def create_size_plan(output="auto", profile=None, resolution="standard"):
     raise ValueError(f"Unknown create output size: {output!r}")
 
 
+def create_model_plan(output, model_key, profile=None,
+                      resolution="standard"):
+    """Native/final sizes and steps for one Create run.  Pure.
+
+    Klein keeps its disclosed native table and 4 distilled steps.
+    Qwen is the base Qwen-Image 2.1 text-to-image model at the
+    official template recipe -- 25 steps, CFG 1, euler/simple, no
+    ausboss LoRA, no reference image, no prompt enhancer (the
+    enhancer is a separate optional model and off by default in
+    the template; the prompt goes in verbatim).  Its native size
+    is the output's aspect at the same pixel budget Qwen Edit
+    uses on this profile (16GB Standard 1536, about 2.36 MP;
+    Safe and 12GB Standard 992, about 0.98 MP; 12GB Safe 768),
+    on the 32px grid.  A fixed frame is then Lanczos-sized to the
+    exact final file, disclosed exactly as Klein's resize is.
+    """
+    profile = profile or ACTIVE_PROFILE
+    mode = _edit_resolution_mode(resolution)
+    base = create_size_plan(output, profile, mode)
+    if model_key == "klein_edit":
+        return {"model_key": model_key, "output": base["output"],
+                "kind": base["kind"], "profile": profile, "mode": mode,
+                "steps": 4, "grid": 16, "native": list(base["native"]),
+                "safe_native": list(base["safe_native"]),
+                "final": list(base["final"]),
+                "megapixels": round(base["native"][0] * base["native"][1]
+                                    / 1_000_000, 3)}
+    if model_key != "qwen_edit":
+        raise ValueError(f"Unknown create model: {model_key!r}. "
+                         "Pick Qwen or Klein (fast).")
+    if profile not in QWEN_EDIT_BUDGETS:
+        raise ValueError(
+            "Qwen Create is not offered on the 8GB profile: its text "
+            "encoder alone is 9.35 GB. Pick Klein (fast), or use a "
+            "12GB or 16GB install. Nothing was generated.")
+    budget = QWEN_EDIT_BUDGETS[profile][mode]
+    _, native = _qwen_edit_native(base["final"], budget)
+    _, safe_native = _qwen_edit_native(
+        base["final"], QWEN_EDIT_BUDGETS[profile]["safe"])
+    final = base["final"] if base["kind"] == "fixed" else native
+    return {"model_key": model_key, "output": base["output"],
+            "kind": base["kind"], "profile": profile, "mode": mode,
+            "steps": 25, "grid": 32, "native": list(native),
+            "safe_native": list(safe_native), "final": list(final),
+            "budget_resolution": budget,
+            "megapixels": round(native[0] * native[1] / 1_000_000, 3)}
+
+
 def require_klein(cfg=None):
     """Name the exact installer toggle when Klein is missing/partial.
 
@@ -876,7 +924,7 @@ def require_klein(cfg=None):
             f"picked for Klein, and Create, cannot run.{detail} "
             "Qwen Edit is unaffected when its own pack is installed. "
             "Download or resume Klein in Models, "
-            f"or run PanGen-Setup-1.6.4.exe again and turn on "
+            f"or run PanGen-Setup-1.6.5.exe again and turn on "
             f'"{KLEIN_INSTALLER_TOGGLE}".')
     return True
 
@@ -1065,7 +1113,7 @@ def _edit_model_note(model_key, profile, installed=None):
              "Not installed yet: optional 17.29 GB pack in Models. "
              if installed is False else "Optional 17.29 GB pack. ")
     return ("Smarter instructions and text, slower. " + state +
-            "Edit and Just the logo only, about 1 MP; 32 GB RAM "
+            "Edit, Just the logo and Create only, about 1 MP; 32 GB RAM "
             "tested, 16 GB untested, and not yet run in PanGen on a "
             "real 3060. The whole frame is regenerated.")
 
@@ -1121,12 +1169,90 @@ def edit_models(profile=None, cfg=None):
             info.update(installed=None, any_present=None, missing_files=[],
                         partial_files=[], file_states=[])
         info["note"] = _edit_model_note(key, profile, info["installed"])
+        info["create_note"] = _create_model_note(
+            key, profile, info["installed"])
         options.append(info)
     for kind in ("edit", "logo"):
         default = default_edit_model_key(kind, profile, cfg, options)
         for info in options:
             info["default_" + kind] = info["key"] == default
+    default = default_create_model_key(profile, cfg, options)
+    for info in options:
+        info["default_create"] = info["key"] == default
     return options
+
+
+def _create_model_note(model_key, profile, installed=None):
+    if model_key == "klein_edit":
+        return ("Fast 4-step create. Weaker with text and fiddly "
+                "detail than Qwen.")
+    if profile == "16gb":
+        state = ("The Qwen pack already installed for wallpapers — "
+                 "no new download. " if installed is True else
+                 "Not installed yet: it uses the Qwen 2.1 Outpaint "
+                 "pack in Models. " if installed is False else
+                 "Uses the same Qwen 2.1 Outpaint pack as wallpapers. ")
+        return ("Smarter prompt following and text, slower (25 steps). "
+                + state + "Your prompt goes in exactly as typed.")
+    state = ("The optional pack is installed. " if installed is True else
+             "Not installed yet: optional 17.29 GB pack in Models. "
+             if installed is False else "Optional 17.29 GB pack. ")
+    return ("Smarter prompt following and text, slower (25 steps). "
+            + state + "About 1 MP on this profile; 32 GB RAM tested, "
+            "16 GB untested, not yet run in PanGen on a real 3060. "
+            "Your prompt goes in exactly as typed.")
+
+
+def default_create_model_key(profile=None, cfg=None, models=None):
+    """Create default for a pick nobody made explicitly.
+
+    16GB: Qwen when the trio is really installed, else Klein.
+    12GB: Klein stays the default (fast, proven); Qwen Create is
+    an explicit pick once the optional pack is in, at the reduced
+    about-1 MP budget.  8GB: Klein, the only row there is.
+    """
+    profile = profile or ACTIVE_PROFILE
+    if models is None:
+        models = edit_models(profile, cfg)
+    qwen = next((m for m in models if m["key"] == "qwen_edit"), None)
+    if profile == "16gb" and qwen is not None \
+            and qwen["installed"] is True:
+        return "qwen_edit"
+    return "klein_edit"
+
+
+def resolve_create_model(requested=None, profile=None, cfg=None):
+    """One create model row, or a plain refusal -- never a swap."""
+    profile = profile or ACTIVE_PROFILE
+    options = edit_models(profile, cfg)
+    by_key = {o["key"]: o for o in options}
+    key = str(requested or "").strip().lower() or \
+        default_create_model_key(profile, cfg, options)
+    if key not in EDIT_MODEL_KEYS:
+        raise ValueError(f"Unknown create model: {requested!r}. "
+                         "Pick Qwen or Klein (fast).")
+    if key not in by_key:
+        raise ValueError(
+            "Qwen Create is not offered on the 8GB profile: its text "
+            "encoder alone is 9.35 GB. Pick Klein (fast), or use a "
+            "12GB or 16GB install. Nothing was generated.")
+    option = by_key[key]
+    if key == "klein_edit":
+        require_klein(cfg)
+        return option
+    if option["installed"] is False:
+        problems = []
+        if option.get("missing_files"):
+            problems.append("missing: " + ", ".join(option["missing_files"]))
+        if option.get("partial_files"):
+            problems.append("partial: " + ", ".join(option["partial_files"]))
+        detail = (" (" + "; ".join(problems) + ")") if problems else ""
+        raise ValueError(
+            f'"Qwen" is not installed{detail}. Download or resume '
+            f'"{option["pack_label"]}" in Models, or run '
+            f"PanGen-Setup-{VERSION}.exe again and turn it on there. "
+            "PanGen will not quietly use Klein instead.")
+    return option
 
 
 def default_edit_model_key(kind="edit", profile=None, cfg=None, models=None):
@@ -1188,7 +1314,7 @@ def resolve_edit_model(requested=None, kind="edit", profile=None, cfg=None):
         raise ValueError(
             f'"Qwen" is not installed{detail}. Download or resume '
             f'"{option["pack_label"]}" in Models, or run '
-            f"PanGen-Setup-1.6.4.exe again and turn it on there. "
+            f"PanGen-Setup-1.6.5.exe again and turn it on there. "
             "PanGen will not quietly use Klein instead.")
     return option
 
@@ -1209,7 +1335,9 @@ def _edit_models_payload(profile=None, cfg=None):
             "default_edit_model": default_edit_model_key(
                 "edit", profile, cfg, models),
             "default_logo_model": default_edit_model_key(
-                "logo", profile, cfg, models)}
+                "logo", profile, cfg, models),
+            "default_create_model": default_create_model_key(
+                profile, cfg, models)}
 
 
 _EXTENSION_PATTERNS = (
@@ -1341,11 +1469,36 @@ def decide_route(has_image, action="auto", output="auto", prompt="",
                 "note": note + ignored}
 
     def create(resolved, ignored=False):
+        requested = _payload_edit_model(options, "create_model")
+        try:
+            model = resolve_create_model(requested, profile, cfg)
+            plan = create_model_plan(resolved, model["key"], profile,
+                                     options.get("resolution"))
+        except ValueError as exc:
+            raise RouteRefusal(
+                str(exc), route="create",
+                edit_model_key=(str(requested).strip().lower()
+                                if requested else None)) from None
+        native, final = plan["native"], plan["final"]
+        sizing = (f"native {native[0]}x{native[1]}, final file "
+                  f"{final[0]}x{final[1]} exact"
+                  + (" (Lanczos-sized from the native generation)"
+                     if native != final else ""))
+        if model["key"] == "qwen_edit":
+            note = (f"Create with Qwen text-to-image — "
+                    f"{OUTPUT_LABELS[resolved]}, {sizing}, "
+                    f"{plan['steps']} steps, slower and smarter with "
+                    "text. Your prompt goes in exactly as typed.")
+        else:
+            note = (f"Create with FLUX.2 Klein text-to-image — "
+                    f"{OUTPUT_LABELS[resolved]}, {sizing}, 4 steps, fast.")
         return {"route": "create", "output": resolved, "preset": None,
                 "image_ignored": ignored,
-                "note": ("Create with FLUX.2 Klein text-to-image — " +
-                         OUTPUT_LABELS[resolved] + "." +
-                         (" The input image will be ignored." if ignored else ""))}
+                "create_model_key": model["key"],
+                "create_model_label": model["label"],
+                "create_plan": plan,
+                "note": note + (" The input image will be ignored."
+                                if ignored else "")}
 
     def extend(preset):
         return {"route": "extend", "output": preset, "preset": preset,
@@ -1720,6 +1873,50 @@ def build_qwen_edit_workflow(image_name, prompt, seed, resolution,
         "8": {"class_type": "VAEDecode", "inputs": {
             "samples": ["7", 0], "vae": ["4", 0]}},
         "9": {"class_type": "SplitImageWithAlpha", "inputs": {"image": ["8", 0]}},
+        "10": {"class_type": "SaveImage", "inputs": {
+            "images": ["9", 0], "filename_prefix": prefix}},
+    }
+
+
+def build_qwen_create_workflow(prompt, seed, size, steps=25,
+                               prefix="qwen_create"):
+    """Official core ComfyUI Qwen-Image 2.1 base text-to-image graph.
+
+    Same trio as Qwen Edit/wallpapers, no ausboss LoRA, no
+    reference image, no prompt enhancer: TextEncodeQwenImage21
+    encodes the prompt exactly as typed (empty negative; at CFG 1
+    there is no negative pass), and the canvas is an
+    EmptyLatentImage at the disclosed native size -- the template's
+    custom-size route, since the encode node's own latent is
+    square without a reference.  25 steps, CFG 1, euler/simple,
+    denoise 1, per the official base template.  SplitImageWithAlpha
+    matches Qwen Edit: the saved PNG is the RGB picture.
+    """
+    width, height = int(size[0]), int(size[1])
+    return {
+        "1": {"class_type": "UNETLoader", "inputs": {
+            "unet_name": QWEN_FILES["unet"], "weight_dtype": "default"}},
+        "2": {"class_type": "QwenImage21Cache", "inputs": {
+            "model": ["1", 0], "device": "auto", "dtype": "default"}},
+        "3": {"class_type": "CLIPLoader", "inputs": {
+            "clip_name": QWEN_FILES["clip"], "type": "qwen_image",
+            "device": "default"}},
+        "4": {"class_type": "VAELoader", "inputs": {
+            "vae_name": QWEN_FILES["vae"]}},
+        "5": {"class_type": "TextEncodeQwenImage21", "inputs": {
+            "clip": ["3", 0], "prompt": prompt, "negative_prompt": "",
+            "resolution": 1024}},
+        "6": {"class_type": "EmptyLatentImage", "inputs": {
+            "width": width, "height": height, "batch_size": 1}},
+        "7": {"class_type": "KSampler", "inputs": {
+            "model": ["2", 0], "seed": int(seed), "steps": int(steps),
+            "cfg": 1.0, "sampler_name": "euler", "scheduler": "simple",
+            "positive": ["5", 0], "negative": ["5", 1],
+            "latent_image": ["6", 0], "denoise": 1.0}},
+        "8": {"class_type": "VAEDecode", "inputs": {
+            "samples": ["7", 0], "vae": ["4", 0]}},
+        "9": {"class_type": "SplitImageWithAlpha", "inputs": {
+            "image": ["8", 0]}},
         "10": {"class_type": "SaveImage", "inputs": {
             "images": ["9", 0], "filename_prefix": prefix}},
     }
@@ -6019,7 +6216,7 @@ SETTINGS_KEYS = ("action", "output", "resolution", "model", "attempts",
                  "ultrawide_7680", "auto_fallback", "alsomake",
                  "mask_feather", "upscale_scale", "upscale_width",
                  "upscale_model", "background_method", "trim_logo",
-                 "edit_model", "logo_model")
+                 "edit_model", "logo_model", "create_model")
 
 
 def _clean_settings(settings):
@@ -6037,7 +6234,7 @@ def _clean_settings(settings):
         elif key == "trim_logo":
             if isinstance(value, bool):
                 clean[key] = value
-        elif key in ("edit_model", "logo_model"):
+        elif key in ("edit_model", "logo_model", "create_model"):
             # Null is a real value here: nobody picked explicitly, so
             # the backend's dynamic default decides at run time.
             if value is None or value in EDIT_MODEL_KEYS:
@@ -6859,6 +7056,8 @@ def record_history(info, payload=None, data_dir=None):
         settings["edit_model"] = info["edit_model_key"]
     if info.get("output") == "logo" and info.get("logo_model_key"):
         settings["logo_model"] = info["logo_model_key"]
+    if info.get("kind") == "create" and info.get("create_model_key"):
+        settings["create_model"] = info["create_model_key"]
     if info.get("output") == "logo":
         # Just the logo, not the legacy text-to-image logo (whose
         # output is a shape): Rerun restores the explicit action and
@@ -6893,6 +7092,9 @@ def record_history(info, payload=None, data_dir=None):
         "edit_model_key": info.get("edit_model_key"),
         "edit_model_label": info.get("edit_model_label"),
         "logo_model_key": info.get("logo_model_key"),
+        "create_model_key": info.get("create_model_key"),
+        "create_model_label": info.get("create_model_label"),
+        "create_plan": info.get("create_plan"),
         "edit_plan": info.get("edit_plan"),
         "intermediate_label": info.get("intermediate_label"),
         "model_files": info.get("model_files"),
@@ -7475,7 +7677,7 @@ MODEL_PACKS = {
     },
     "qwen_edit": {
         "label": "Qwen 2.1 Edit (12GB)",
-        "description": ("Optional smarter Edit and Just the logo on 12GB, "
+        "description": ("Optional smarter Edit, Just the logo and Create on 12GB, "
                         "17.29 GB: the base Qwen trio only, no outpaint "
                         "LoRA and no wallpaper. About 1 MP, slow, measured "
                         "on real RTX 3060 12GB cards in ComfyUI with 32 GB "
@@ -7903,7 +8105,7 @@ def model_packs_status(comfy_dir=None, packs=None, profile=None):
         "message": ("" if available else
                     "install.json does not point at a ComfyUI folder this "
                     "app can see, so model files cannot be listed or "
-                    "downloaded here. Run PanGen-Setup-1.6.4.exe first."),
+                    "downloaded here. Run PanGen-Setup-1.6.5.exe first."),
         "packs": result,
     }
 
@@ -8686,7 +8888,7 @@ def start_model_download(key, licence_accepted=False, comfy_dir=None,
     comfy = _comfy_dir(comfy_dir)
     if not comfy or not comfy.is_dir():
         raise ValueError("install.json does not point at a ComfyUI folder "
-                         "this app can see. Run PanGen-Setup-1.6.4.exe "
+                         "this app can see. Run PanGen-Setup-1.6.5.exe "
                          "first.")
     if pack.get("profiles") and profile not in pack["profiles"]:
         raise ValueError(f"{pack['label']} is for the "
@@ -8785,7 +8987,7 @@ def resolve_mask_model(requested=None, profile=None, cfg=None):
                 "Masked edit needs FLUX.1 Fill, and no FLUX Fill model "
                 "is installed. FLUX.2 Klein and Qwen cannot do a painted "
                 f'mask in this app. Download or resume "{toggle}" in Models, or '
-                f'run PanGen-Setup-1.6.4.exe again and turn on '
+                f'run PanGen-Setup-1.6.5.exe again and turn on '
                 f'"{toggle}".')
     comfy = _comfy_dir(cfg=cfg)
     if comfy and comfy.is_dir():
@@ -9307,7 +9509,7 @@ def require_upscale_model(key=None, cfg=None):
             f"({model['file']} is {status['state']} in ComfyUI "
             f"models/upscale_models), so AI upscale cannot run. "
             f'Download "{UPSCALE_INSTALLER_TOGGLE}" in Models, or run '
-            f"PanGen-Setup-1.6.4.exe again and turn on "
+            f"PanGen-Setup-1.6.5.exe again and turn on "
             f'"{UPSCALE_INSTALLER_TOGGLE}".')
     return model
 
@@ -9321,7 +9523,7 @@ def require_background_model(cfg=None):
         raise ValueError(
             "install.json does not point at a ComfyUI folder this app "
             f'can see, so the "{BACKGROUND_INSTALLER_TOGGLE}" model '
-            "cannot be found. Run PanGen-Setup-1.6.4.exe first.")
+            "cannot be found. Run PanGen-Setup-1.6.5.exe first.")
     if not status["installed"]:
         raise ValueError(
             f'"{BACKGROUND_INSTALLER_TOGGLE}" is not installed '
@@ -9329,7 +9531,7 @@ def require_background_model(cfg=None):
             f"models/{BACKGROUND_MODEL_FOLDER}), so the AI cutout "
             f'cannot run. Download "{BACKGROUND_INSTALLER_TOGGLE}" in '
             "Models (about 224 MB, plus the CPU onnxruntime package), "
-            "or run PanGen-Setup-1.6.4.exe again and turn on "
+            "or run PanGen-Setup-1.6.5.exe again and turn on "
             f'"{BACKGROUND_INSTALLER_TOGGLE}". The solid-background '
             "flood fill works without it.")
     return Path(status["path"])
@@ -9469,7 +9671,7 @@ def _job_worker(job_id, payload):
                 f'"{model["installer_toggle"]}" is not installed, so '
                 f'Make wallpaper cannot run. Download '
                 f'"{model["installer_toggle"]}" in Models, or run '
-                f'PanGen-Setup-1.6.4.exe again and turn it on there.')
+                f'PanGen-Setup-1.6.5.exe again and turn it on there.')
         mode_key = resolve_mode_key(
             preset_key, payload.get("resolution") or payload.get("mode"),
             engine=model.get("engine", "flux"))
@@ -9598,12 +9800,26 @@ def _job_worker(job_id, payload):
 
 
 def _klein_worker(job_id,payload,kind):
+    # Create runs here too (1.6.5): Klein, or Qwen text-to-image
+    # when picked/defaulted -- one worker so attempts, seeds, OOM
+    # Safe retry, exact final sizing and History behave identically
+    # whichever model made the picture.  The legacy Logo/General
+    # endpoints are Klein-only, exactly as before.
     try:
-        require_klein()
+        create_model=None; create_plan=None
+        if kind=="create" and payload.get("output"):
+            create_model=resolve_create_model(
+                _payload_edit_model(payload,"create_model"))
+            if create_model["key"]=="qwen_edit":
+                require_qwen_edit_nodes()
+        else:
+            require_klein()
+        qwen_create=bool(create_model and create_model["key"]=="qwen_edit")
         attempts=max(1,min(8,int(payload.get("attempts",4 if kind=="logo" else 1))))
-        # Klein is distilled: Create is fixed at 4 steps.  The legacy
+        # Klein is distilled: Create is fixed at 4 steps; Qwen Create
+        # is the official base template's 25.  The legacy
         # Logo/General endpoints keep their old 1-8 override.
-        steps=4 if kind=="create" else max(1,min(8,int(payload.get("steps") or 4)))
+        steps=(25 if qwen_create else 4) if kind=="create" else max(1,min(8,int(payload.get("steps") or 4)))
         seed=_parse_seed(payload.get("seed"))
         resolution=(payload.get("resolution") or "standard").lower()
         plan=None; final_size=None
@@ -9615,11 +9831,21 @@ def _klein_worker(job_id,payload,kind):
             standard,safe=sizes[shape]
             size,mode=(safe,"safe") if resolution=="safe" else (standard,"standard")
         elif payload.get("output"):
-            prompt=general_prompt(payload.get("prompt",""),payload.get("style","none"))
-            plan=create_size_plan(payload["output"],resolution=resolution)
-            shape=plan["output"]; size=plan["native"]; safe=plan["safe_native"]
+            # Qwen: the prompt exactly as typed, no style suffix and
+            # no wrapper.  Klein keeps its legacy style handling.
+            raw_prompt=payload.get("prompt","")
+            if not isinstance(raw_prompt,str) or not raw_prompt.strip():
+                raise ValueError("Enter a prompt first")
+            prompt=raw_prompt if qwen_create else general_prompt(
+                raw_prompt,payload.get("style","none"))
+            create_plan=create_model_plan(
+                payload["output"],create_model["key"],resolution=resolution)
+            plan=create_plan
+            shape=plan["output"]; size=tuple(plan["native"])
+            safe=tuple(plan["safe_native"])
             standard=size; mode=plan["mode"]
-            final_size=plan["final"] if plan["kind"]=="fixed" else None
+            final_size=(tuple(plan["final"])
+                        if plan["kind"]=="fixed" else None)
         else:
             shape=payload.get("shape","square"); sizes=GENERAL_SIZES[ACTIVE_PROFILE]
             if shape not in sizes: raise ValueError("Unknown aspect preset")
@@ -9641,7 +9867,11 @@ def _klein_worker(job_id,payload,kind):
                 state.update(step=value,steps=maximum,step_progress=True)
                 tracker.update(label+f"Step {value} of {maximum}.",dict(state))
             def _run():
-                return run_comfy(build_klein_workflow(prompt,this_seed,steps,size,prefix=kind),
+                workflow=(build_qwen_create_workflow(
+                              prompt,this_seed,size,steps)
+                          if qwen_create else
+                          build_klein_workflow(prompt,this_seed,steps,size,prefix=kind))
+                return run_comfy(workflow,
                     lambda m:tracker.update(label+m,dict(state)),
                     on_step=_step,cancel_event=cancel_event,on_feed=feed_callback(state))
             try:
@@ -9658,13 +9888,21 @@ def _klein_worker(job_id,payload,kind):
             native_size=image.size
             if final_size and image.size!=final_size:
                 image=image.resize(final_size,Image.LANCZOS)
-            name=make_output_name([kind,shape,mode],this_seed,payload.get("source_name",""),output_dir=out_dir,data_dir=APP_DATA_DIR)
+            name=make_output_name([kind,shape,mode]+(["qwen"] if qwen_create else []),this_seed,payload.get("source_name",""),output_dir=out_dir,data_dir=APP_DATA_DIR)
             result_id=_new_result_id(); save_output_png(image, out_dir/name, result_id=result_id)
             info={"file":name,"kind":kind,"shape":shape,"output":shape,"mode":mode,"seed":this_seed,"steps":steps,
                   "cfg":1.0,"prompt":prompt,"hardware_profile":ACTIVE_PROFILE,
-                  "model_file":KLEIN_FILES["unet"],"model":"FLUX.2 Klein 4B distilled FP8 (Apache 2.0)",
+                  "model_file":(QWEN_FILES["unet"] if qwen_create else KLEIN_FILES["unet"]),
+                  "model":("Qwen-Image 2.1 base INT8 text-to-image (Qwen Research License: non-commercial use only)"
+                           if qwen_create else
+                           "FLUX.2 Klein 4B distilled FP8 (Apache 2.0)"),
                   "native_generation_resolution":list(native_size),"final_file_resolution":list(image.size),
                   "vector_output":False,"source_name":payload.get("source_name") or None}
+            if kind=="create" and create_model is not None:
+                info.update({"create_model_key":create_model["key"],
+                             "create_model_label":create_model["label"],
+                             "create_plan":create_plan,
+                             "prompt_sent":prompt})
             if plan and plan["kind"]=="fixed":
                 info["final_sizing"]="Lanczos resize from the disclosed native generation; not native generation at the final size and not an AI upscale"
             if fallback: info["oom_fallback_from"]=list(standard)
@@ -10788,7 +11026,7 @@ def _ui_info():
     if models and all(m["installed"] is False for m in models):
         warnings.append(
             'Extend has no wallpaper model. Run '
-            'PanGen-Setup-1.6.4.exe again and turn on '
+            'PanGen-Setup-1.6.5.exe again and turn on '
             + ('"Qwen 2.1 Outpaint" or "FLUX.1 Fill Q6_K".'
                if ACTIVE_PROFILE == "16gb" else '"FLUX.1 Fill Q3_K_S".'))
     return {"ok": True, "app": "PanGen", "profile": ACTIVE_PROFILE,

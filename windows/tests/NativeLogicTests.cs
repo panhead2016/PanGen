@@ -29,7 +29,8 @@ static class NativeLogicTests
         && a.UpscaleScale == b.UpscaleScale && a.UpscaleWidth == b.UpscaleWidth
         && a.UpscaleModel == b.UpscaleModel && a.BackgroundMethod == b.BackgroundMethod
         && a.TrimLogo == b.TrimLogo
-        && a.EditModel == b.EditModel && a.LogoModel == b.LogoModel;
+        && a.EditModel == b.EditModel && a.LogoModel == b.LogoModel
+        && a.CreateModel == b.CreateModel;
 
     public static void Run(Action<bool, string> Check)
     {
@@ -45,7 +46,7 @@ static class NativeLogicTests
               "native settings defaults (blank seed/steps, RealESRGAN, AI cutout, logo margins trimmed)");
         Check(Keys(fresh.ToJson()) == "action,output,resolution,model,attempts,seed,steps,"
               + "guidance,transparent,ultrawide_7680,auto_fallback,alsomake,mask_feather,"
-              + "upscale_scale,upscale_width,upscale_model,background_method,trim_logo,edit_model,logo_model",
+              + "upscale_scale,upscale_width,upscale_model,background_method,trim_logo,edit_model,logo_model,create_model",
               "settings JSON keys are exactly Python SETTINGS_KEYS, trim_logo included");
 
         var full = new NativeSettings
@@ -56,6 +57,7 @@ static class NativeLogicTests
             AlsoMake = new List<string> { "iphone", "3840" }, MaskFeather = 6,
             UpscaleScale = "custom", UpscaleWidth = 7680, UpscaleModel = "remacri",
             BackgroundMethod = "solid", TrimLogo = false,
+            EditModel = "qwen_edit", LogoModel = "klein_edit", CreateModel = "qwen_edit",
         };
         Check(Same(new NativeSettings().With(Wire(full.ToJson())), full),
               "settings round-trip through JSON, every field (64-bit seed included)");
@@ -99,7 +101,7 @@ static class NativeLogicTests
             Attempts = 2, Seed = 100, AlsoMake = new List<string> { "mac" },
         };
         var route = Wire(NativePayload.RouteBody(settings, "quiet lake", true, false, true, null));
-        Check(Keys(route) == "has_image,action,output,prompt,has_mask,batch,resolution,edit_model,logo_model,mask_feather,"
+        Check(Keys(route) == "has_image,action,output,prompt,has_mask,batch,resolution,edit_model,logo_model,create_model,mask_feather,"
               + "upscale_scale,upscale_width,upscale_model,background_method,input_size"
               && NativeJson.Bool(route, "has_image") == true && NativeJson.Bool(route, "batch") == true
               && NativeJson.Str(route, "action") == "extend" && route["input_size"] == null,

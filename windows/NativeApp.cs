@@ -55,11 +55,14 @@ public sealed class NativeMainForm : Form
     private readonly UpdateCoordinator _updates;
     private NativeUiInfo _info = NativeUiInfo.Mirrored("16gb");
     private JsonArray _models = new();
-    // Backend-owned edit/logo rows and the two explicit picks (null
-    // = dynamic default, decided by those rows at run time).
+    // Backend-owned edit/logo/create rows and the three explicit
+    // picks (null = dynamic default, decided by those rows at run
+    // time).  Each pick is its own: Create never borrows Edit's or
+    // Just the logo's, or the reverse.
     private List<JsonObject> _editModels = new();
     private string? _editModelPick;
     private string? _logoModelPick;
+    private string? _createModelPick;
     private string? _routeErrorKind;
     private bool _syncingEditModel;
     private bool _backendFailed;
@@ -550,9 +553,10 @@ public sealed class NativeMainForm : Form
         _modelFixed.TextAlign = ContentAlignment.TopLeft;
         // Edit's model is main-screen too, after the edit modes and
         // before the prompt -- one combo serving Whole image, Just
-        // the logo and an Auto edit, each with its own remembered
-        // pick.  Missing Qwen stays selectable (no bounce like the
-        // wallpaper picker): the backend refusal names the pack.
+        // the logo, Create and an Auto edit/create, each with its
+        // own remembered pick.  Missing Qwen stays selectable (no
+        // bounce like the wallpaper picker): the backend refusal
+        // names the pack, and nothing swaps it quietly.
         _editModelLabel = Section("Model");
         _editModel = NativeUi.Combo();
         _editModelNote = NativeUi.Text("", 9f, muted: true);
@@ -563,6 +567,7 @@ public sealed class NativeMainForm : Form
             if (EditModelContext() is not { } context) return;
             _modelGuidanceEngaged = true;
             if (context == "logo") _logoModelPick = SelectedKey(_editModel);
+            else if (context == "create") _createModelPick = SelectedKey(_editModel);
             else _editModelPick = SelectedKey(_editModel);
             SyncEditModelPicker();
             LayoutComposer();
@@ -1412,7 +1417,10 @@ public sealed class NativeMainForm : Form
             "edit" => NativeEditModel.Label(_editModels, NativeEditModel.Effective(
                     _editModelPick, _editModels, "edit"))
                 + " — picked above for Edit. Fixed steps; the wallpaper steps override does not apply.",
-            _ => "FLUX.2 Klein 4B — fixed for Create.",
+            "create" => NativeEditModel.Label(_editModels, NativeEditModel.Effective(
+                    _createModelPick, _editModels, "create"))
+                + " — picked above for Create.",
+            _ => "The model depends on the route Auto chooses.",
         };
         void Model()
         {
@@ -1439,7 +1447,10 @@ public sealed class NativeMainForm : Form
                 Image(); Sizes(); Model(); Prompt(78);
                 break;
             case "create":
-                Prompt(104); Sizes();
+                // Model before the prompt, like Edit: which model
+                // will run is chosen before the words, never hidden
+                // in Advanced or fixed behind the user's back.
+                EditModel(); Prompt(104); Sizes();
                 if (_input != null || _batch.Count > 0)
                 {
                     // Create ignores images in the backend; say so and
@@ -1456,8 +1467,9 @@ public sealed class NativeMainForm : Form
                 Image(); Upscale();
                 break;
             case "auto":
-                // An Auto edit (or its plain refusal) shows the same
-                // picker before the prompt; Extend keeps its own.
+                // An Auto edit or create (or its plain refusal)
+                // shows the same picker before the prompt, serving
+                // that route's own pick; Extend keeps its own.
                 Image(); EditModel(); Prompt(88); Sizes(); Model();
                 break;
             default: // Edit
@@ -1917,20 +1929,21 @@ public sealed class NativeMainForm : Form
         _modelNote.Text = model != null
             ? NativeJson.Str(model, "note") + " Switching between installed models downloads nothing."
             : _profile == "16gb"
-                    ? "Make wallpaper needs \"Qwen 2.1 Outpaint\" or a \"FLUX.1 Fill Q6_K/Q8_0/Q3_K_S\" model from Models. Edit and Create still work if Klein is installed."
-                    : "Make wallpaper needs a \"FLUX.1 Fill Q3_K_S\" model from Models. Edit and Create still work if Klein is installed.";
+                    ? "Make wallpaper needs \"Qwen 2.1 Outpaint\" or a \"FLUX.1 Fill Q6_K/Q8_0/Q3_K_S\" model from Models. Edit and Create use their own Model pickers."
+                    : "Make wallpaper needs a \"FLUX.1 Fill Q3_K_S\" model from Models. Edit and Create use their own Model pickers.";
         _modelNote.ForeColor = model == null || key == "q8_0" ? NativeUi.Bad : Theme.Muted;
         LayoutComposer();
     }
 
-    /// Which edit pick the one visible combo is serving, if any:
-    /// Whole image and Just the logo by their own modes, Auto only
-    /// when the backend routed it to Edit -- its plain refusal
-    /// included, so missing Qwen never hides the control that would
-    /// let panhead2016 pick Klein.
+    /// Which pick the one visible combo is serving, if any: Whole
+    /// image and Just the logo by their own modes, Create by its
+    /// task, Auto only when the backend routed it to Edit or Create
+    /// -- its plain refusal included, so missing Qwen never hides
+    /// the control that would let the user pick Klein instead.
     private string? EditModelContext()
     {
         string task = CurrentTask();
+        if (task == "create") return "create";
         if (task == "edit")
             return CurrentEditMode() switch
             {
@@ -1938,9 +1951,11 @@ public sealed class NativeMainForm : Form
                 "mask_edit" or "background" => null,
                 _ => "edit",
             };
-        if (task == "auto"
-            && (NativeJson.Str(_route, "route") ?? _routeErrorKind) == "edit")
-            return "edit";
+        if (task == "auto")
+        {
+            string? kind = NativeJson.Str(_route, "route") ?? _routeErrorKind;
+            if (kind is "edit" or "create") return kind;
+        }
         return null;
     }
 
@@ -1965,7 +1980,12 @@ public sealed class NativeMainForm : Form
         }
         _editModel.Enabled = true;
         string effective = NativeEditModel.Effective(
-            context == "logo" ? _logoModelPick : _editModelPick,
+            context switch
+            {
+                "logo" => _logoModelPick,
+                "create" => _createModelPick,
+                _ => _editModelPick,
+            },
             _editModels, context);
         var choices = _editModels.Select(row => new Choice(
             NativeJson.Str(row, "key") ?? "",
@@ -1992,9 +2012,13 @@ public sealed class NativeMainForm : Form
         }
         finally { _syncingEditModel = false; }
         var row = NativeEditModel.Row(_editModels, effective);
+        // Create reads the row's create_note; Edit and Just the
+        // logo keep the row's note.  A pick with no row on this
+        // profile stays visible and named, never swapped.
         _editModelNote.Text = row != null
-            ? NativeJson.Str(row, "note") ?? ""
-            : "Qwen Edit is not offered on the 8GB profile: its text encoder alone is 9.35 GB. Pick Klein (fast), or use a 12GB or 16GB install.";
+            ? NativeJson.Str(row, context == "create" ? "create_note" : "note") ?? ""
+            : (context == "create" ? "Qwen Create" : "Qwen Edit")
+              + " is not offered on the 8GB profile: its text encoder alone is 9.35 GB. Pick Klein (fast), or use a 12GB or 16GB install.";
         _editModelNote.ForeColor = row == null
             || NativeJson.Bool(row, "installed") == false
             ? NativeUi.Bad : Theme.Muted;
@@ -2034,6 +2058,7 @@ public sealed class NativeMainForm : Form
         TrimLogo = _trimLogo.Checked,
         EditModel = _editModelPick,
         LogoModel = _logoModelPick,
+        CreateModel = _createModelPick,
     };
 
     /// What a job, saved prompt or queue snapshot writes down: only
@@ -2044,7 +2069,8 @@ public sealed class NativeMainForm : Form
     private NativeSettings CaptureConcreteSettings() =>
         NativeEditModel.Concrete(CaptureSettings(), _editModels,
             NativeJson.Str(_route, "route") ?? _routeErrorKind,
-            NativeJson.Str(_route, "edit_model_key"));
+            NativeJson.Str(_route, "edit_model_key"),
+            NativeJson.Str(_route, "create_model_key"));
 
     private void ApplySettings(JsonObject? json, string? prompt, bool engage = true,
         bool legacy = false)
@@ -2060,6 +2086,7 @@ public sealed class NativeMainForm : Form
         if (legacy) s = NativeEditModel.Legacy(json, s);
         _editModelPick = s.EditModel;
         _logoModelPick = s.LogoModel;
+        _createModelPick = s.CreateModel;
         _applying = true;
         try
         {
@@ -2217,8 +2244,14 @@ public sealed class NativeMainForm : Form
             EffectiveAction(), _modelGuidanceEngaged, _kleinInstalled,
             _models, _editModels,
             NativeEditModel.Effective(
-                kind == "logo" ? _logoModelPick : _editModelPick,
-                _editModels, kind == "logo" ? "logo" : "edit"));
+                kind switch
+                {
+                    "logo" => _logoModelPick,
+                    "create" => _createModelPick,
+                    _ => _editModelPick,
+                },
+                _editModels,
+                kind is "logo" or "create" ? kind : "edit"));
     }
 
     // ---- closing ------------------------------------------------------------
@@ -2486,7 +2519,10 @@ public sealed class NativeMainForm : Form
                     ? "Empty transparent margins trimmed."
                     : "Original frame kept, margins and all."),
             "upscale" => UpscaleSummary(),
-            "create" => $"Create image  ·  {Size(output)}  ·  FLUX.2 Klein",
+            "create" => $"Create image  ·  {Size(output)}  ·  "
+                + (NativeJson.Str(_route, "create_model_label")
+                   ?? NativeEditModel.Label(_editModels, NativeEditModel.Effective(
+                        _createModelPick, _editModels, "create"))),
             _ => $"Edit image  ·  {Original()}  ·  "
                 + (NativeJson.Str(_route, "edit_model_label") ?? "Klein (fast)"),
         };
@@ -2852,23 +2888,26 @@ public sealed class NativeMainForm : Form
         string Missing() => known == null ? "is not available on this PC" : "is not installed";
         switch (rerun.Route)
         {
-            case "create":
-                return ("FLUX.2 Klein", _kleinInstalled == false
-                    ? $"\"{NativeModelGuidance.KleinToggle}\" is not installed, so this cannot run yet — download it in Models."
-                    : null);
-            case "edit" or "logo":
+            case "create" or "edit" or "logo":
             {
                 // Exact or plainly refused: a missing or wrong-profile
-                // Qwen rerun is never a Klein rerun in disguise.
-                string key = rerun.Route == "logo"
-                    ? rerun.Settings.LogoModel ?? NativeEditModel.Klein
-                    : rerun.Settings.EditModel ?? NativeEditModel.Klein;
+                // Qwen rerun is never a Klein rerun in disguise.  A
+                // create entry's exact pick is already pinned in its
+                // settings (Klein for an entry from before the pick
+                // existed), and ApplySettings restores it as-is.
+                string key = rerun.Route switch
+                {
+                    "logo" => rerun.Settings.LogoModel ?? NativeEditModel.Klein,
+                    "create" => rerun.Settings.CreateModel ?? NativeEditModel.Klein,
+                    _ => rerun.Settings.EditModel ?? NativeEditModel.Klein,
+                };
                 var row = NativeEditModel.Row(_editModels, key);
                 string label = NativeEditModel.Label(_editModels, key)
                     + (rerun.Route == "logo" ? " + background removal" : "");
                 if (_editModels.Count > 0 && row == null)
                     return (label,
-                        $"Qwen Edit is not offered on the {_profile} profile, so this rerun cannot run here. Nothing was substituted.");
+                        (rerun.Route == "create" ? "Qwen Create" : "Qwen Edit")
+                        + $" is not offered on the {_profile} profile, so this rerun cannot run here. Nothing was substituted.");
                 if (row != null && NativeJson.Bool(row, "installed") == false)
                     return (label,
                         $"\"{NativeJson.Str(row, "pack_label")}\" is not installed, so this rerun cannot run yet — download it in Models. Nothing was substituted.");
@@ -3269,8 +3308,13 @@ public sealed class NativeMainForm : Form
             // Pin the queue's own pick live as well: a pack removed
             // later must not rewrite this queue on its next save.
             if (snapshot.Action == "logo") _logoModelPick = snapshot.LogoModel;
+            else if (snapshot.Action == "create")
+                _createModelPick = snapshot.CreateModel;
             else if (snapshot.Action is "edit" or "auto")
+            {
                 _editModelPick = snapshot.EditModel;
+                _createModelPick = snapshot.CreateModel;
+            }
             NativeBatchStore.Save(_root, new NativeBatchState
             {
                 Prompt = _prompt.Text,
