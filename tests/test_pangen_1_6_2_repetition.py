@@ -253,6 +253,7 @@ class _Once:
                  state_out=None, announce_plan=True):
         index = len(self.calls)
         self.calls.append({"prompt": prompt, "seed": seed,
+                           "stages": stages,
                            "announce_plan": announce_plan})
         top = self.tops[min(index, len(self.tops) - 1)]
         frame, _ = _frame(top, source.resize((800, 800)))
@@ -264,8 +265,10 @@ class _Once:
         return frame, {
             "source_placement": {"x": 0, "y": 600, "width": 800,
                                  "height": 800},
-            "qwen_stages": [{"stage": i + 1} for i in range(self.stages)],
-            "passes": self.stages, "outpaint_passes": self.stages,
+            "qwen_stages": [{"stage": i + 1}
+                            for i in range(stages or self.stages)],
+            "passes": stages or self.stages,
+            "outpaint_passes": stages or self.stages,
             "prompt_sent": prompt, "model_key": "qwen_v2_training_prompt"}
 
 
@@ -285,11 +288,16 @@ class RetryTests(unittest.TestCase):
             cancel_event=cancel, state_out=state)
 
     def test_clean_first_attempt_is_the_old_path_once(self):
+        # 1.6.4: this plain square gets the Scene sentence and the
+        # one-stage exception from the first attempt; a clean frame
+        # is still exactly one generation, no retry.
         once = _Once([_gradient()])
         _, info = self.run_qwen(once)
         self.assertEqual(len(once.calls), 1)
-        self.assertEqual(once.calls[0]["prompt"], w.QWEN_TRIGGER)
-        self.assertEqual((info["passes"], info["outpaint_passes"]), (2, 2))
+        self.assertEqual(once.calls[0]["prompt"],
+                         w.QWEN_TRIGGER + " " + w.REPETITION_QC_SCENE)
+        self.assertEqual(once.calls[0]["stages"], 1)
+        self.assertEqual((info["passes"], info["outpaint_passes"]), (1, 1))
         self.assertEqual(info["repetition_qc"]["retries_used"], 0)
 
     def test_flagged_then_clean_derived_seed_scene_and_state(self):
@@ -305,7 +313,7 @@ class RetryTests(unittest.TestCase):
         qc = info["repetition_qc"]
         self.assertEqual((qc["attempts_run"], qc["chosen_attempt"],
                           qc["still_flagged"]), (2, 2, False))
-        self.assertEqual(info["passes"], 4)       # two stages, twice
+        self.assertEqual(info["passes"], 2)       # one stage, twice (1.6.4)
         self.assertEqual(info["prompt_sent"], once.calls[1]["prompt"])
         self.assertEqual(state, {"attempt": 2})   # kept attempt's state
         retry = [(m, s) for m, s in events if s.get("candidate_restart")]
@@ -324,7 +332,7 @@ class RetryTests(unittest.TestCase):
         self.assertEqual(qc["retries_used"], 2)
         self.assertEqual(qc["chosen_attempt"], 2, qc)
         self.assertTrue(qc["still_flagged"])
-        self.assertEqual(info["passes"], 6)
+        self.assertEqual(info["passes"], 3)       # one stage, three attempts
 
     def test_custom_and_original_words_are_never_rewritten(self):
         custom = w.QWEN_TRIGGER + " Scene: my own words"
@@ -477,13 +485,14 @@ class GeometryAndPromptTests(unittest.TestCase):
                          w.QWEN_TRIGGER)
         self.assertEqual(
             w.REPETITION_QC_SCENE,
-            "Scene: the same plain, unbroken background around the "
-            "subject, with soft light and colour changing only "
-            "gradually across the whole picture.")
+            "Scene: the subject against a plain, empty, unbroken "
+            "background that fills the whole picture, with soft "
+            "light and colour changing only gradually from edge "
+            "to edge.")
 
 
 class FakeComfyEndToEndTests(unittest.TestCase):
-    def test_two_stage_iphone_banded_then_clean(self):
+    def test_plain_iphone_one_stage_banded_then_clean(self):
         source = _plain_photo().resize((600, 600))
         plan = w.qwen_outpaint_plan(source.size, "iphone", "full",
                                     variant="training")
@@ -498,8 +507,10 @@ class FakeComfyEndToEndTests(unittest.TestCase):
             index = len(workflows)
             workflows.append(workflow)
             canvas = canvases[-1]
-            known = plan["stages"][index % 2]["known_placement"]
-            if index < 2:      # first candidate: soft panes, both stages
+            # 1.6.4: plain square iPhone is one stage with the Scene
+            # sentence from the first attempt.
+            known = plan["stages"][-1]["known_placement"]
+            if index < 1:      # first candidate: soft panes
                 bands = tuple((int(canvas.height * f), 52, 55)
                               for f in (0.08, 0.24, 0.40))
                 generated = _gradient(canvas.size, top=(145, 135, 172),
@@ -522,12 +533,10 @@ class FakeComfyEndToEndTests(unittest.TestCase):
                    "qwen_variant": "training"}, state_out=state)
         self.assertEqual(image.size, (1320, 2860))
         self.assertEqual([x["7"]["inputs"]["seed"] for x in workflows],
-                         [42, 1051, 42 + w.REPETITION_QC_SEED_STEP,
-                          42 + w.REPETITION_QC_SEED_STEP + 1009])
-        self.assertEqual(workflows[0]["6"]["inputs"]["prompt"],
-                         w.QWEN_TRIGGER)
-        self.assertEqual(workflows[2]["6"]["inputs"]["prompt"],
-                         w.QWEN_TRIGGER + " " + w.REPETITION_QC_SCENE)
+                         [42, 42 + w.REPETITION_QC_SEED_STEP])
+        for workflow in workflows:
+            self.assertEqual(workflow["6"]["inputs"]["prompt"],
+                             w.QWEN_TRIGGER + " " + w.REPETITION_QC_SCENE)
         qc = info["repetition_qc"]
         self.assertEqual((qc["attempts_run"], qc["chosen_attempt"]), (2, 2))
         self.assertEqual(info["source_placement"],

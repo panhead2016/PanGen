@@ -61,9 +61,9 @@ COMFY_URL = os.environ.get("COMFYUI_URL", "http://127.0.0.1:8188").rstrip("/")
 HOST = "127.0.0.1"
 PORT = int(os.environ.get("WALLPAPER_APP_PORT", "8765"))
 # The one backend version.  The native program carries the same release
-# as Windows metadata 1.6.3.0; BACKEND_BUILD below still distinguishes
+# as Windows metadata 1.6.4.0; BACKEND_BUILD below still distinguishes
 # stale code within a version, because a version string alone cannot.
-VERSION = "1.6.3"
+VERSION = "1.6.4"
 
 # This file's hash, taken once at import.  The launcher hashes the
 # installed app/wallpaper_app.py on disk and compares, so a backend left
@@ -330,7 +330,7 @@ WALLPAPER_MODEL_DEFS = {
         "auto_steps": 25, "prompt_route": "current",
         "filename_token": "qwen-current",
         "label": "Qwen v2 \u00b7 Original \u2014 staged whole-scene (v7)",
-        "note": "Manual fallback: the exact v7/1.0 Current route. Whole-scene v2 extension at about 1.75 MP a stage (Safe about 1 MP), staged automatically inside the LoRA training range, with PanGen's edge-completion instruction. Extreme frames can still invent objects or stretch a subject, and the generated area is lower resolution than the final file. Qwen Research License: non-commercial use only.",
+        "note": "Manual fallback: the exact v7/1.0 Current route. Whole-scene v2 extension at about 1.75 MP a stage (Safe about 1 MP), staged automatically inside the LoRA training range (a measured plain background inside that range extends in one stage instead), with PanGen's edge-completion instruction. Extreme frames can still invent objects or stretch a subject, and the generated area is lower resolution than the final file. Qwen Research License: non-commercial use only.",
     },
     "qwen_v2_training_prompt": {
         "file": "qwen_image_2.1_int8_convrot.safetensors", "installer_toggle": "Qwen 2.1 Outpaint",
@@ -338,7 +338,7 @@ WALLPAPER_MODEL_DEFS = {
         "auto_steps": 25, "prompt_route": "training",
         "filename_token": "qwen-training-prompt",
         "label": "Qwen v2 \u2014 staged whole-scene",
-        "note": "The 16 GB default after real-GPU hard tests. Exactly the Qwen v2 · Original LoRA, stages, geometry, seeds, steps and workflow; only the prompt changes to ausboss's training format. A blank or untouched default prompt sends the trigger alone; your own words are sent verbatim after 'Scene:' (a description of the whole picture fits the training captions best), with no PanGen edge-completion instruction. Extreme frames can still need another seed. Qwen Research License: non-commercial use only.",
+        "note": "The 16 GB default after real-GPU hard tests. The Qwen v2 · Original LoRA, geometry, seeds, steps and workflow; the prompt changes to ausboss's training format. A blank or untouched default prompt sends the trigger alone, plus one plain-background Scene sentence when the photo measures plain beside a large extension (which also extends in one stage when inside the training kept range); your own words are sent verbatim after 'Scene:' (a description of the whole picture fits the training captions best), with no PanGen edge-completion instruction. Extreme frames can still need another seed. Qwen Research License: non-commercial use only.",
     },
     "qwen_v1_zoom_out": {
         "file": "qwen_image_2.1_int8_convrot.safetensors", "installer_toggle": "Qwen 2.1 Outpaint",
@@ -747,7 +747,7 @@ def resolve_wallpaper_model(requested=None, profile=None, cfg=None):
         raise ValueError(
             f'"{option["label"]}" is not installed{detail}. '
             f'Download or resume "{option["installer_toggle"]}" in Models, or '
-            f"run PanGen-Setup-1.6.3.exe again and turn it on there. "
+            f"run PanGen-Setup-1.6.4.exe again and turn it on there. "
             f"Installed wallpaper models: {installed}.")
     return option
 
@@ -876,7 +876,7 @@ def require_klein(cfg=None):
             f"picked for Klein, and Create, cannot run.{detail} "
             "Qwen Edit is unaffected when its own pack is installed. "
             "Download or resume Klein in Models, "
-            f"or run PanGen-Setup-1.6.3.exe again and turn on "
+            f"or run PanGen-Setup-1.6.4.exe again and turn on "
             f'"{KLEIN_INSTALLER_TOGGLE}".')
     return True
 
@@ -1188,7 +1188,7 @@ def resolve_edit_model(requested=None, kind="edit", profile=None, cfg=None):
         raise ValueError(
             f'"Qwen" is not installed{detail}. Download or resume '
             f'"{option["pack_label"]}" in Models, or run '
-            f"PanGen-Setup-1.6.3.exe again and turn it on there. "
+            f"PanGen-Setup-1.6.4.exe again and turn it on there. "
             "PanGen will not quietly use Klein instead.")
     return option
 
@@ -4587,17 +4587,40 @@ REPETITION_QC_GENERATED_TEXTURE = 3.0
 REPETITION_QC_MIN_DEPTH_PX = 180
 REPETITION_QC_MIN_DEPTH_FRACTION = 0.28   # of the photo's own dimension
 REPETITION_QC_SEED_STEP = 104729    # clear of candidate (+1) and stage (+1009) seeds
-# Retry-only words for a trigger-only training prompt, after the
-# background has been measured plain and the result measured banded.
-# ausboss's training captions carried a whole-picture ``Scene:``
-# description on 75% of pairs; this is the part of that description
-# PanGen can state truthfully without a captioner.  Positive words
-# only -- naming windows or stripes to forbid them can prime them --
-# and never added to a first attempt or to the user's own words.
+# Words for a trigger-only training prompt when the background beside
+# every large extension has been measured plain.  ausboss's training
+# captions carried a ``Scene:`` description of the whole (target)
+# picture on 75% of pairs, so this describes the finished frame --
+# the part PanGen can state truthfully without a captioner -- rather
+# than captioning the source, which could name a light band as an
+# object worth repeating.  Positive words only: naming windows or
+# stripes to forbid them can prime them at CFG 1, where there is no
+# negative pass.  Never added to the user's own words.
+# 1.6.4: this goes on the FIRST attempt when the measurement says
+# plain, not only on a retry after banding.  Two detector-only
+# releases (1.6.2, 1.6.3) still kept a banded frame on the real
+# retest -- the last one scored 5.6, under every threshold -- so
+# the method changes instead of the thresholds: describe the plain
+# target up front, and (below) do not stage a plain frame that is
+# already inside the training kept-fraction range, because stage 2
+# treats stage 1's invented band as real content to repeat.
 REPETITION_QC_SCENE = (
-    "Scene: the same plain, unbroken background around the subject, "
-    "with soft light and colour changing only gradually across the "
-    "whole picture.")
+    "Scene: the subject against a plain, empty, unbroken background "
+    "that fills the whole picture, with soft light and colour "
+    "changing only gradually from edge to edge.")
+# One-stage plain exception bounds (1.6.4): kept fraction inside
+# ausboss v2's 45-93% training range, and no side more than this
+# multiple of the known dimension.  A square photo bottom-anchored
+# on iPhone is 45.9% kept with a 1.18x top -- just past the
+# author's "about the picture's own size" per-run guidance, which
+# is a soft limit, and staging it compounds the band.  Structured
+# scenes keep both staging rules exactly; this exception is only
+# for a background measured plain on every large side.
+PLAIN_ONE_STAGE_MIN_KEPT = 0.45
+PLAIN_ONE_STAGE_MAX_SIDE = 1.25
+PLAIN_PROFILE_RANGE_MAX = 36.0
+PLAIN_CROSS_BANDS_MAX = 6
+PLAIN_SPAN_STEP_MAX = 6.0
 
 
 def _qc_oriented(region, side):
@@ -4927,6 +4950,144 @@ def _qwen_repetition_assessment(frame, source, placement):
             "sides": sides}
 
 
+def _qc_profile_ranges(oriented):
+    """Colour swing along the strip's depth and across its span.
+
+    Median profiles per channel (plus luminance): how far the
+    strip's colour travels from one end to the other.  A plain
+    wall with one soft band travels a little; sunset strata, a
+    horizon in a side strip, or curtain folds travel far -- and
+    those are scenes the plain sentence would misdescribe, even
+    though their cells read plain and their bands never repeat
+    inside the strip (review probes, 2026-12-16).
+    """
+    small = oriented.resize((min(oriented.width, 160),
+                             min(oriented.height, 384)), Image.BOX)
+    px = _rgb_pixels(small)
+    w, h = small.width, small.height
+    def swing(profiles):
+        worst = 0.0
+        for c in range(4):
+            vals = [q[c] for q in profiles]
+            worst = max(worst, max(vals) - min(vals))
+        return round(worst, 1)
+    def quad(pixels):
+        r = _median([q[0] for q in pixels])
+        g = _median([q[1] for q in pixels])
+        b = _median([q[2] for q in pixels])
+        return (r, g, b, (r + g + b) / 3.0, r - b, r - g, g - b)
+    depth = [quad(px[y * w:(y + 1) * w]) for y in range(h)]
+    span = [quad([px[y * w + x] for y in range(h)]) for x in range(w)]
+    # A horizon is a step across the span, not a swing: a plain
+    # wall shading from lavender to cream swings just as far,
+    # gradually.  Only the sharpest smoothed jump counts.
+    step = 0.0
+    for c in range(7):
+        vals = _qc_smoothed([q[c] for q in span])
+        step = max(step, max((abs(b - a) for a, b in zip(vals, vals[1:])),
+                             default=0.0))
+    return swing(depth), swing(span), round(step, 2)
+
+
+def _qwen_plain_background(source, preset_key, mode_key, variant):
+    """Is every large extension beside a measured-plain background?
+
+    The same strip measurement the repetition check uses on a
+    finished frame, run on the source before generating: each side
+    deep enough to matter must sit beside a near-plain strip of the
+    photo (plain cells, low texture, no repeated bands of its own).
+    All large sides, not any: the Scene sentence describes the
+    whole picture, so one plain side beside a doorway must not
+    claim the frame is plain.  Returns a JSON-ready reading; a
+    measurement failure reads as not plain, never as an error --
+    the old path is always available.
+    """
+    reading = {"plain": False, "sides": {}}
+    try:
+        plan = qwen_outpaint_plan(source.size, preset_key, mode_key,
+                                  variant=variant)
+        p, (frame_w, frame_h) = plan["placement"], plan["frame_size"]
+        photo = flatten_on_white(source)[0].resize(
+            (p.width, p.height), Image.LANCZOS)
+        strips = {
+            "top": (p.y, p.height, photo.crop(
+                (0, 0, p.width, max(1, round(p.height * 0.20))))),
+            "bottom": (frame_h - p.bottom, p.height, photo.crop(
+                (0, p.height - max(1, round(p.height * 0.20)),
+                 p.width, p.height))),
+            "left": (p.x, p.width, photo.crop(
+                (0, 0, max(1, round(p.width * 0.20)), p.height))),
+            "right": (frame_w - p.right, p.width, photo.crop(
+                (p.width - max(1, round(p.width * 0.20)), 0,
+                 p.width, p.height))),
+        }
+        large = {}
+        for side, (depth, dimension, strip) in strips.items():
+            if depth <= 0:
+                continue
+            span = p.width if side in ("top", "bottom") else p.height
+            if not (depth >= REPETITION_QC_MIN_DEPTH_PX
+                    and depth >= REPETITION_QC_MIN_DEPTH_FRACTION * dimension
+                    and span >= 200):
+                continue
+            oriented = _qc_oriented(strip, side)
+            bands = _qc_bands(oriented, far_at_start=side != "left",
+                              corroborate=False)
+            plain_cells = _qc_plain_cell_fraction(oriented)
+            texture = _texture_energy(oriented)
+            # Stronger guards than the detector gate, because this
+            # reading now steers the first attempt (Scene sentence,
+            # one stage) and a flattened extension leaves the
+            # detector nothing to flag: colour swing along the
+            # strip (strata, folds seen edge-on), colour swing
+            # across a side strip (a horizon the extension must
+            # continue), and repeated bands across the strip
+            # (curtain folds).  A subject's head in a top strip
+            # stays plain -- few cross bands, small depth swing.
+            depth_range, span_range, span_step = _qc_profile_ranges(oriented)
+            cross = _qc_bands(oriented.transpose(Image.ROTATE_90),
+                              corroborate=False)
+            cross_bands = sum(1 for b in cross["bands"]
+                              if b["prominence"] >= 10)
+            large[side] = {
+                "depth_px": int(depth),
+                "side_ratio": round(depth / dimension, 3),
+                "photo_plain_cells": round(plain_cells, 3),
+                "photo_texture": round(texture, 2),
+                "photo_repeated_bands": bands["repeated"],
+                "photo_depth_range": depth_range,
+                "photo_span_range": span_range,
+                "photo_span_step": span_step,
+                "photo_cross_bands": cross_bands,
+                "plain": bool(
+                    plain_cells >= REPETITION_QC_PLAIN_CELLS
+                    and texture <= REPETITION_QC_SOURCE_TEXTURE
+                    and not bands["repeated"]
+                    and depth_range <= PLAIN_PROFILE_RANGE_MAX
+                    and (side in ("top", "bottom")
+                         or span_step <= PLAIN_SPAN_STEP_MAX)
+                    and cross_bands < PLAIN_CROSS_BANDS_MAX),
+            }
+        reading.update({
+            "kept_fraction": round(plan["kept_fraction"], 6),
+            "planned_stages": plan["stage_count"],
+            "sides": large,
+            "plain": bool(large) and all(
+                s["plain"] for s in large.values()),
+        })
+        # The one-stage exception, decided here so the sidecar can
+        # say why a frame inside the kept range was not staged.
+        reading["one_stage_exception"] = bool(
+            reading["plain"]
+            and plan["stage_count"] > 1
+            and plan["kept_fraction"] >= PLAIN_ONE_STAGE_MIN_KEPT
+            and all(s["side_ratio"] <= PLAIN_ONE_STAGE_MAX_SIDE
+                    for s in large.values()))
+    except Exception as exc:
+        reading["error"] = f"{type(exc).__name__}: {exc}"
+    return reading
+
+
 def _generate_qwen_once(source, preset_key, mode_key, prompt, seed, steps,
                         ultrawide_7680, progress, model=None,
                         cancel_event=None, stages=None, state_out=None,
@@ -5160,10 +5321,17 @@ def generate_qwen_one(source, preset_key, mode_key, prompt, seed, steps,
 
     The explicit v1 test route is left exactly as it was: a test
     whose results were quietly re-rolled would prove nothing.  On
-    the v2 routes the first attempt is the old path unchanged, and
-    only a flagged frame (see _qwen_repetition_assessment) earns up
-    to two extra whole-candidate attempts at deterministic derived
-    seeds, keeping the least-banded.  A user seed is the base seed
+    the v2 routes, a background measured plain beside every large
+    extension gets the plain Scene sentence from the first attempt
+    (training route, trigger-only prompt), and a plain frame
+    already inside the training kept-fraction range is generated
+    in one stage instead of compounding an invented band across
+    stages (1.6.4; see _qwen_plain_background).  Everything else
+    is the old path, and only a flagged frame (see
+    _qwen_repetition_assessment) earns up to two extra
+    whole-candidate attempts at deterministic derived seeds,
+    keeping the least-banded -- a backstop, not the fix.  A user
+    seed is the base seed
     it already was -- candidates and stages derived from it before
     this check existed -- so the same seed still reruns the same
     attempts and keeps the same frame; the actual attempt and stage
@@ -5179,8 +5347,21 @@ def generate_qwen_one(source, preset_key, mode_key, prompt, seed, steps,
             source, preset_key, mode_key, prompt, seed, steps,
             ultrawide_7680, progress, model=model,
             cancel_event=cancel_event, stages=stages, state_out=state_out)
+    # Measured before generating, on the source alone.  Only the
+    # training route with no user words gets the Scene sentence;
+    # the Original route already describes plain continuation at
+    # length and a custom Scene is the user's.  An explicit stage
+    # override (tests) is never second-guessed.
+    plain = _qwen_plain_background(source, preset_key, mode_key, variant)
+    scene_first = bool(plain["plain"] and variant == "training"
+                       and prompt == QWEN_TRIGGER)
+    if plain.get("one_stage_exception") and stages is None:
+        stages = 1
+    plain["scene_first_attempt"] = scene_first
     attempts, best = [], None
-    attempt_seed, attempt_prompt = seed, prompt
+    attempt_seed = seed
+    attempt_prompt = (prompt + " " + REPETITION_QC_SCENE
+                      if scene_first else prompt)
     for attempt in range(REPETITION_QC_MAX_RETRIES + 1):
         captured = {} if state_out is not None else None
         frame, info = _generate_qwen_once(
@@ -5214,18 +5395,20 @@ def generate_qwen_one(source, preset_key, mode_key, prompt, seed, steps,
         _check_cancelled(cancel_event)
         retry = attempt + 1
         attempt_seed = _seed_offset(seed, retry * REPETITION_QC_SEED_STEP)
-        # The measured-plain scene words only where no words of the
-        # user's are in the prompt: the Original route already says
+        # The measured-plain scene words only where the whole frame
+        # measured plain (one busy large side must not be flattened
+        # by a whole-picture sentence) and no words of the user's
+        # are in the prompt: the Original route already says
         # plain continuation at length, and a custom Scene is theirs.
         attempt_prompt = (prompt + " " + REPETITION_QC_SCENE
-                          if variant == "training" and prompt == QWEN_TRIGGER
-                          else prompt)
+                          if plain["plain"] and variant == "training"
+                          and prompt == QWEN_TRIGGER else prompt)
         count = len(info.get("qwen_stages") or ()) or info.get("passes") or 1
         progress(
             "Qwen repeated soft bands in the generated plain background, "
             f"so PanGen is trying again with a different seed"
             + (" and a plain-background scene description"
-               if attempt_prompt != prompt else "")
+               if attempt_prompt != prompt and not scene_first else "")
             + f" (retry {retry} of {REPETITION_QC_MAX_RETRIES}). That is "
             "another full generation, so this photo takes longer.",
             {"passes_total": count, "pass_current": 0,
@@ -5242,12 +5425,17 @@ def generate_qwen_one(source, preset_key, mode_key, prompt, seed, steps,
         info["passes"] = info["outpaint_passes"] = stage_count * len(attempts)
     info["repetition_qc"] = {
         "checked": not any(a.get("check_error") for a in attempts),
-        "method": ("near-plain photo beside a large generated side, "
-                   "soft generated side, and repeated bands in its "
+        "method": ("plain background measured beside every large "
+                   "extension gets a plain Scene description from "
+                   "the first attempt and, inside the training "
+                   "kept-fraction range, one stage instead of "
+                   "compounding stages; a finished frame beside a "
+                   "near-plain photo with repeated bands in its "
                    "median colour profile (same-kind, strong "
                    "oscillation, edge-truncated, or band plus pane "
-                   "shadow); at most two extra whole-candidate "
+                   "shadow) earns at most two extra whole-candidate "
                    "attempts, least-banded kept"),
+        "plain_background": plain,
         "stage_count": stage_count,
         "attempts_run": len(attempts),
         "retries_used": len(attempts) - 1,
@@ -7715,7 +7903,7 @@ def model_packs_status(comfy_dir=None, packs=None, profile=None):
         "message": ("" if available else
                     "install.json does not point at a ComfyUI folder this "
                     "app can see, so model files cannot be listed or "
-                    "downloaded here. Run PanGen-Setup-1.6.3.exe first."),
+                    "downloaded here. Run PanGen-Setup-1.6.4.exe first."),
         "packs": result,
     }
 
@@ -8498,7 +8686,7 @@ def start_model_download(key, licence_accepted=False, comfy_dir=None,
     comfy = _comfy_dir(comfy_dir)
     if not comfy or not comfy.is_dir():
         raise ValueError("install.json does not point at a ComfyUI folder "
-                         "this app can see. Run PanGen-Setup-1.6.3.exe "
+                         "this app can see. Run PanGen-Setup-1.6.4.exe "
                          "first.")
     if pack.get("profiles") and profile not in pack["profiles"]:
         raise ValueError(f"{pack['label']} is for the "
@@ -8597,7 +8785,7 @@ def resolve_mask_model(requested=None, profile=None, cfg=None):
                 "Masked edit needs FLUX.1 Fill, and no FLUX Fill model "
                 "is installed. FLUX.2 Klein and Qwen cannot do a painted "
                 f'mask in this app. Download or resume "{toggle}" in Models, or '
-                f'run PanGen-Setup-1.6.3.exe again and turn on '
+                f'run PanGen-Setup-1.6.4.exe again and turn on '
                 f'"{toggle}".')
     comfy = _comfy_dir(cfg=cfg)
     if comfy and comfy.is_dir():
@@ -9119,7 +9307,7 @@ def require_upscale_model(key=None, cfg=None):
             f"({model['file']} is {status['state']} in ComfyUI "
             f"models/upscale_models), so AI upscale cannot run. "
             f'Download "{UPSCALE_INSTALLER_TOGGLE}" in Models, or run '
-            f"PanGen-Setup-1.6.3.exe again and turn on "
+            f"PanGen-Setup-1.6.4.exe again and turn on "
             f'"{UPSCALE_INSTALLER_TOGGLE}".')
     return model
 
@@ -9133,7 +9321,7 @@ def require_background_model(cfg=None):
         raise ValueError(
             "install.json does not point at a ComfyUI folder this app "
             f'can see, so the "{BACKGROUND_INSTALLER_TOGGLE}" model '
-            "cannot be found. Run PanGen-Setup-1.6.3.exe first.")
+            "cannot be found. Run PanGen-Setup-1.6.4.exe first.")
     if not status["installed"]:
         raise ValueError(
             f'"{BACKGROUND_INSTALLER_TOGGLE}" is not installed '
@@ -9141,7 +9329,7 @@ def require_background_model(cfg=None):
             f"models/{BACKGROUND_MODEL_FOLDER}), so the AI cutout "
             f'cannot run. Download "{BACKGROUND_INSTALLER_TOGGLE}" in '
             "Models (about 224 MB, plus the CPU onnxruntime package), "
-            "or run PanGen-Setup-1.6.3.exe again and turn on "
+            "or run PanGen-Setup-1.6.4.exe again and turn on "
             f'"{BACKGROUND_INSTALLER_TOGGLE}". The solid-background '
             "flood fill works without it.")
     return Path(status["path"])
@@ -9281,7 +9469,7 @@ def _job_worker(job_id, payload):
                 f'"{model["installer_toggle"]}" is not installed, so '
                 f'Make wallpaper cannot run. Download '
                 f'"{model["installer_toggle"]}" in Models, or run '
-                f'PanGen-Setup-1.6.3.exe again and turn it on there.')
+                f'PanGen-Setup-1.6.4.exe again and turn it on there.')
         mode_key = resolve_mode_key(
             preset_key, payload.get("resolution") or payload.get("mode"),
             engine=model.get("engine", "flux"))
@@ -10600,7 +10788,7 @@ def _ui_info():
     if models and all(m["installed"] is False for m in models):
         warnings.append(
             'Extend has no wallpaper model. Run '
-            'PanGen-Setup-1.6.3.exe again and turn on '
+            'PanGen-Setup-1.6.4.exe again and turn on '
             + ('"Qwen 2.1 Outpaint" or "FLUX.1 Fill Q6_K".'
                if ACTIVE_PROFILE == "16gb" else '"FLUX.1 Fill Q3_K_S".'))
     return {"ok": True, "app": "PanGen", "profile": ACTIVE_PROFILE,
