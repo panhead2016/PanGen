@@ -60,7 +60,7 @@ public sealed class InstallerForm : Form
     private readonly Label _detail = Theme.Label("", 9.5f, muted: true);
     private readonly ProgressBar _bar = new() { Minimum = 0, Maximum = 1000 };
     private readonly TextBox _logBox = new();
-    private readonly Button _primary = new PanPlayButton("Install", "skillet") { BackColor = PanPaint.Primary, ForeColor = Color.White, MinimumSize = new Size(190, 48), Size = new Size(190, 48) };
+    private readonly Button _primary = new PanPlayButton("Install", "skillet") { Primary = true };
     private readonly Button _secondary = Theme.Button("Close");
     private readonly System.Windows.Forms.Timer _folderTimer = new() { Interval = 500 };
 
@@ -77,6 +77,9 @@ public sealed class InstallerForm : Form
     private string? _progressGeometry;
     private string? _profileRestoredFor;
     private bool _packsTouched;
+    private string? _installedTickedFor;
+    private readonly Button _allModels = Theme.Button("All models");
+    private Panel _allRow = null!;
     // The install Setup registered last time (1.5.1), read once.
     // Its version is only ever claimed for that exact folder.
     private readonly RegisteredInstall? _registered = Install.Registered();
@@ -175,6 +178,12 @@ public sealed class InstallerForm : Form
                         height = Math.Max(browseSize.Height, Ui.FieldHeight(_folder));
                         _browse.SetBounds(width - browseSize.Width, 0, browseSize.Width, height);
                         _folder.SetBounds(0, 0, Math.Max(S(160), width - browseSize.Width - S(12)), height);
+                    }
+                    else if (c == _allRow)
+                    {
+                        var size = Ui.ButtonSize(_allModels, width);
+                        height = size.Height;
+                        _allModels.SetBounds(0, 0, Math.Min(size.Width, width), height);
                     }
                     else if (c == _fluxRow)
                     {
@@ -283,6 +292,27 @@ public sealed class InstallerForm : Form
         Add(Theme.Label("3 — Models (only what you need)", 13f, bold: true));
         Add(Theme.Label("Only what you tick is downloaded. Run Setup again any time to add more — finished files are skipped.",
             9.5f, muted: true));
+        _allModels.Click += (_, _) =>
+        {
+            // Every pack in one click, all FLUX.1 quantizations
+            // included -- even ones this profile would not offer by
+            // default. Licences are never ticked for you: the licence
+            // boxes below are shown and the first unticked one is
+            // scrolled to and focused.
+            _packsTouched = true;
+            foreach (var c in _packs.Values) { c.Enabled = true; c.Checked = true; }
+            RefreshTotal();
+            var licence = new[] { _fluxLicence, _qwenLicence, _upscaleLicence }
+                .FirstOrDefault(c => c.Visible && !c.Checked);
+            if (licence != null)
+            {
+                _options.ScrollControlIntoView(_licenceHead);
+                licence.Focus();
+            }
+        };
+        _allRow = new BufferedPanel { Name = "allModelsRow" };
+        _allRow.Controls.Add(_allModels);
+        Add(_allRow);
 
         void PackBox(Pack p, string text)
         {
@@ -409,6 +439,21 @@ public sealed class InstallerForm : Form
                 ? _registered.DisplayVersion : null,
             savedProfile, comfy != null,
             root != "" && File.Exists(Path.Combine(root, "install.json")));
+        // Remember his ticks: packs already installed in this folder
+        // start ticked, once per folder, so an update never asks him
+        // to re-tick Q6/Q8/Q3 one by one. Union only -- defaults and
+        // anything ticked by hand stay ticked.
+        if (comfy != null && root != "" && _installedTickedFor != root)
+        {
+            _installedTickedFor = root;
+            try
+            {
+                foreach (var pack in UpdateModels.Detected(comfy))
+                    if (_packs.TryGetValue(pack, out var box))
+                    { box.Enabled = true; box.Checked = true; }
+            }
+            catch { /* detection is a courtesy, never a gate */ }
+        }
         _folderRefused = verdict.Refused;
         _folderNote.Text = verdict.Text + (comfy != null || savedProfile != null
             ? " Existing install found — your models, history, output and settings stay exactly where they are."
