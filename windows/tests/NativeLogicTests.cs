@@ -1093,7 +1093,7 @@ static class NativeLogicTests
             ["label"] = toggle + " — detail", ["engine"] = engine,
             ["installed"] = installed,
         };
-        var timModels = Wire(new JsonArray
+        var twelveGbModels = Wire(new JsonArray
         {
             Model("q3_k_s", "FLUX.1 Fill Q3_K_S", false),
             Model("q6_k", "FLUX.1 Fill Q6_K", false),
@@ -1106,17 +1106,17 @@ static class NativeLogicTests
             Model("q3_k_s", "FLUX.1 Fill Q3_K_S", false),
         });
         Check(new[] { "extend", "mask_edit", "edit", "create", "upscale", "background", "logo" }
-                  .All(k => NativeModelGuidance.For(k, k, engaged: false, false, timModels) == null)
-              && NativeModelGuidance.For(null, "extend", engaged: false, false, timModels) == null,
+                  .All(k => NativeModelGuidance.For(k, k, engaged: false, false, twelveGbModels) == null)
+              && NativeModelGuidance.For(null, "extend", engaged: false, false, twelveGbModels) == null,
               "a fresh window nags about no model, default wallpaper task included");
-        Check(NativeModelGuidance.For("upscale", "upscale", true, false, timModels) == null
-              && NativeModelGuidance.For("background", "background", true, false, timModels) == null
-              && NativeModelGuidance.For("upscale", "extend", true, false, timModels) == null,
+        Check(NativeModelGuidance.For("upscale", "upscale", true, false, twelveGbModels) == null
+              && NativeModelGuidance.For("background", "background", true, false, twelveGbModels) == null
+              && NativeModelGuidance.For("upscale", "extend", true, false, twelveGbModels) == null,
               "the 12 GB PC's Upscale and Remove background never hear about wallpaper or Klein models");
-        var timWallpaper = NativeModelGuidance.For("extend", "extend", true, true, timModels)!;
-        Check(timWallpaper.Toggle == "FLUX.1 Fill Q3_K_S"
-              && timWallpaper.Text.Contains("\"FLUX.1 Fill Q3_K_S\" in Models")
-              && !timWallpaper.Text.Contains("Q6_K"),
+        var twelveGbWallpaper = NativeModelGuidance.For("extend", "extend", true, true, twelveGbModels)!;
+        Check(twelveGbWallpaper.Toggle == "FLUX.1 Fill Q3_K_S"
+              && twelveGbWallpaper.Text.Contains("\"FLUX.1 Fill Q3_K_S\" in Models")
+              && !twelveGbWallpaper.Text.Contains("Q6_K"),
               "12GB wallpaper guidance names the light Fill only, never the quant that spills");
         var bigWallpaper = NativeModelGuidance.For(null, "extend", true, true, bigModels)!;
         Check(bigWallpaper.Text.Contains("\"Qwen 2.1 Outpaint\" or \"FLUX.1 Fill Q6_K\""),
@@ -1129,21 +1129,21 @@ static class NativeLogicTests
         Check(NativeModelGuidance.For("extend", "extend", true, true, qwenOnly) == null
               && NativeModelGuidance.For("mask_edit", "mask_edit", true, true, qwenOnly)!.Toggle
                      == "FLUX.1 Fill Q6_K"
-              && NativeModelGuidance.For(null, "mask_edit", true, true, timModels)!.Text
+              && NativeModelGuidance.For(null, "mask_edit", true, true, twelveGbModels)!.Text
                      .Contains("Klein cannot do a painted mask")
-              && !NativeModelGuidance.For(null, "mask_edit", true, true, timModels)!.Text.Contains("Qwen"),
+              && !NativeModelGuidance.For(null, "mask_edit", true, true, twelveGbModels)!.Text.Contains("Qwen"),
               "Qwen satisfies wallpaper but not a painted mask; a refused mask route still explains");
-        Check(NativeModelGuidance.For("edit", "edit", true, false, timModels)!.Toggle
+        Check(NativeModelGuidance.For("edit", "edit", true, false, twelveGbModels)!.Toggle
                   == NativeModelGuidance.KleinToggle
-              && NativeModelGuidance.For("create", "create", true, false, timModels) != null
-              && NativeModelGuidance.For("edit", "edit", true, true, timModels) == null
-              && NativeModelGuidance.For("edit", "edit", true, null, timModels) == null,
+              && NativeModelGuidance.For("create", "create", true, false, twelveGbModels) != null
+              && NativeModelGuidance.For("edit", "edit", true, true, twelveGbModels) == null
+              && NativeModelGuidance.For("edit", "edit", true, null, twelveGbModels) == null,
               "Edit and Create name Klein only when it is known missing");
-        Check(NativeModelGuidance.For("logo", "logo", true, false, timModels)!.Text
+        Check(NativeModelGuidance.For("logo", "logo", true, false, twelveGbModels)!.Text
                   .Contains("so Just the logo cannot run yet")
-              && NativeModelGuidance.For(null, "logo", true, false, timModels) != null
-              && NativeModelGuidance.For("logo", "logo", true, true, timModels) == null
-              && NativeModelGuidance.For("logo", "logo", true, null, timModels) == null,
+              && NativeModelGuidance.For(null, "logo", true, false, twelveGbModels) != null
+              && NativeModelGuidance.For("logo", "logo", true, true, twelveGbModels) == null
+              && NativeModelGuidance.For("logo", "logo", true, null, twelveGbModels) == null,
               "Just the logo names missing Klein in its own sentence, refused route included");
         var unknownModels = Wire(new JsonArray { Model("q3_k_s", "FLUX.1 Fill Q3_K_S", null) });
         Check(NativeModelGuidance.For("extend", "extend", true, true, unknownModels) == null
@@ -1151,14 +1151,14 @@ static class NativeLogicTests
               && NativeModelGuidance.For("extend", "extend", true, true, new JsonArray()) == null
               && NativeModelGuidance.For("extend", "extend", true, true, null) == null,
               "unknown model state never nags and never locks panhead2016 out on a guess");
-        Check(NativeModelGuidance.For("extend", "auto", true, true, timModels) != null
-              && NativeModelGuidance.For("edit", "auto", true, false, timModels) != null
-              && NativeModelGuidance.For(null, "auto", true, false, timModels) == null,
+        Check(NativeModelGuidance.For("extend", "auto", true, true, twelveGbModels) != null
+              && NativeModelGuidance.For("edit", "auto", true, false, twelveGbModels) != null
+              && NativeModelGuidance.For(null, "auto", true, false, twelveGbModels) == null,
               "Auto is judged by the route the backend chose; a refused Auto guesses nothing");
-        Check(NativeModelGuidance.Append("Make wallpaper", timWallpaper)
-                  == "Make wallpaper\r\n\r\n" + timWallpaper.Text
+        Check(NativeModelGuidance.Append("Make wallpaper", twelveGbWallpaper)
+                  == "Make wallpaper\r\n\r\n" + twelveGbWallpaper.Text
               && NativeModelGuidance.Append(
-                     "\"FLUX.1 Fill Q3_K_S\" is not installed (file missing).", timWallpaper)
+                     "\"FLUX.1 Fill Q3_K_S\" is not installed (file missing).", twelveGbWallpaper)
                      == "\"FLUX.1 Fill Q3_K_S\" is not installed (file missing)."
               && NativeModelGuidance.Append("plain", null) == "plain",
               "guidance joins the route note once; a backend error naming the toggle stands alone");
@@ -1230,12 +1230,12 @@ static class NativeLogicTests
               "known work is waited for; only a pre-handshake backend has no work to report");
 
         // ---- whose process is it -----------------------------------------
-        const string installRoot = @"C:\Users\panhead2016\PanGen";
-        const string ownPython = @"C:\Users\panhead2016\PanGen\python_embeded\python.exe";
+        const string installRoot = @"C:\Users\Pan Head\PanGen";
+        const string ownPython = @"C:\Users\Pan Head\PanGen\python_embeded\python.exe";
         NativeProcessIdentity Proc(int pid, string? name, string? exe, string? cmd) =>
             new(pid, name, exe, cmd);
         var backend = Proc(10, "python", ownPython,
-            "\"" + ownPython + "\" -s \"C:\\Users\\panhead2016 panhead2016\\PanGen\\app\\wallpaper_app.py\"");
+            "\"" + ownPython + "\" -s \"C:\\Users\\Pan Head\\PanGen\\app\\wallpaper_app.py\"");
         Check(NativeProcessOwnership.IsBackend(backend, installRoot)
               && NativeProcessOwnership.IsBackend(
                      backend with { ExePath = @"D:\Python312\python.exe" }, installRoot)
@@ -1246,7 +1246,7 @@ static class NativeLogicTests
               && !NativeProcessOwnership.IsBackend(backend with
                  {
                      CommandLine = "\"" + ownPython
-                         + "\" -s \"C:\\Users\\panhead2016 panhead2016\\PanGen\\app\\..\\..\\Other\\app\\wallpaper_app.py\"",
+                         + "\" -s \"C:\\Users\\Pan Head\\PanGen\\app\\..\\..\\Other\\app\\wallpaper_app.py\"",
                  }, installRoot),
               "backend proof is this folder's exact script, spaces and dot-dot included");
         Check(!NativeProcessOwnership.IsBackend(backend with { CommandLine = null }, installRoot)
@@ -1258,7 +1258,7 @@ static class NativeLogicTests
                      Proc(78, "python", null, null), installRoot, trackedPid: 77),
               "no command line proves nothing; the tracked PID this launch started does");
         var comfy = Proc(11, "python", ownPython,
-            "\"" + ownPython + "\" -s \"C:\\Users\\panhead2016 panhead2016\\PanGen\\ComfyUI_windows_portable\\ComfyUI\\main.py\""
+            "\"" + ownPython + "\" -s \"C:\\Users\\Pan Head\\PanGen\\ComfyUI_windows_portable\\ComfyUI\\main.py\""
             + " --listen 127.0.0.1 --port 8188");
         var oldComfy = Proc(12, "python", ownPython,
             "\"" + ownPython + "\" -s main.py --listen 127.0.0.1 --port 8188");

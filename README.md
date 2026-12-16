@@ -1,4 +1,4 @@
-# PanGen 1.4
+# PanGen 1.5
 
 > **Downloads:** grab `PanGen-Setup` from [Releases](https://github.com/panhead2016/PanGen/releases). Full history is in [CHANGELOG.md](CHANGELOG.md). Early source snapshots weren't kept, so the code here is the current source; the releases preserve the patch notes and the packages that survived. No licence is granted for the PanGen code itself; third-party models and software keep their own licences (see Licences below) and are not owned or relicenced by panhead2016. Models download separately and are never bundled.
 
@@ -17,7 +17,7 @@ labelled in the app instead of hidden.
 
 ## The program
 
-Run **`PanGen-Setup-1.4.exe`** to install or add models, then start
+Run **`PanGen-Setup-1.5.exe`** to install or add models, then start
 **`PanGen.exe`**. It is **its own native Windows app** — a real
 program window, with no browser, no web page, and no browser engine
 inside it. Behind the scenes it starts ComfyUI (minimised, so its log is
@@ -33,7 +33,7 @@ if something is left behind by a crash. The backend serves JSON and image files 
 there is no page at its address to open.
 
 PanGen was called Local Generator before 2026-12-14. Point
-**PanGen-Setup-1.4.exe** at the same folder (an old AppData install is also
+**PanGen-Setup-1.5.exe** at the same folder (an old AppData install is also
 detected and reused in place): `install.json`, ComfyUI, models,
 downloads, output and `app-data/` (history, saved prompts, batch queue)
 all stay where they are and finished models are skipped at exact size.
@@ -55,6 +55,33 @@ in folder, result cards, and batch ZIP all use each result's recorded folder.
 A missing or unwritable chosen folder is reported plainly and PanGen writes
 nowhere else until you change it or reset. The uninstaller never deletes a
 custom output folder.
+
+**Updates (1.5):** once per launch, after the main window is open and
+usable, PanGen makes one unauthenticated request to the public
+[panhead2016/PanGen](https://github.com/panhead2016/PanGen) latest-release
+endpoint and pops up only if a newer release is out — never in Setup or
+the uninstaller, never blocking opening, and silent on startup when
+offline, rate-limited, or already current. The popup shows the versions,
+the release title and a short cut of the notes, with **Update now**,
+**Later** (ask again next launch), **Skip this version** (only that one;
+a still-newer release asks again) and the full notes on GitHub. Update now
+refuses while a generation, batch or model download is running, downloads
+exactly `PanGen-Setup-<version>.exe` from that repo's own release address
+(every redirect hop judged), and runs it only after its exact size and
+SHA-256 match GitHub's API — no digest, no run. Setup's update mode
+(`--update "<folder>"`) waits for PanGen to close, replaces the program in
+that same folder only, detects the model packs already there and touches
+none of them, and reopens PanGen. ComfyUI, models and partial downloads,
+output, the chosen output folder, History, saved prompts, batch queue and
+`install.json` are kept; a ZIP install updates the same way and gains no
+shortcuts or registry entry it did not have. **Help & limits → About** has
+**Check for updates** (always answers, ignores Skip) and the startup tick;
+both settings live in `app-data/update-settings.json`. Privacy: the check
+is one ordinary GitHub request — IP address and PanGen's version in the
+User-Agent, no token, no identifiers, no telemetry. Setup is unsigned, so
+SmartScreen may warn the first time a downloaded Setup runs. 1.5 is the
+first version with the updater, so 1.4 will not pop up for 1.5; from 1.5
+onward it will.
 
 Setup has model toggles, including **"FLUX.2 Klein 4B Edit + Create"**,
 **"Qwen 2.1 Outpaint"**, and **"FLUX.1 Fill Q6_K/Q8_0/Q3_K_S"**. The models
@@ -496,7 +523,7 @@ Removing a record or clearing the list never deletes an output PNG. A
 missing JSON file reads as empty; a corrupt one is first preserved beside
 it as a content-hashed `.corrupt-*.bak` backup that later writes do not
 overwrite. Output PNGs, sidecars and JSON writes are atomic, and new
-sidecars/History entries carry PanGen 1.4; old entries keep their recorded version.
+sidecars/History entries carry PanGen 1.5; old entries keep their recorded version.
 
 **Saved prompts** (`app-data/presets.json`) keep a name, the prompt, and
 the full current settings. Saving the same name replaces it; Apply and
@@ -535,7 +562,8 @@ catalog files under ComfyUI `models/`, keeps shared files another
 installed pack still needs and names them, and never touches `output/` or
 `app-data/`. The catalog is one dict (`MODEL_PACKS`), which is how the
 upscale and background-removal packs arrived: one entry each, not new UI. This download is
-the only time the app contacts the network, and only when you press it.
+one of the only times the app contacts the network, and only when you
+press it; the other is the update check below.
 
 **Set as wallpaper** uses Windows `SystemParametersInfoW`. That API is
 unreliable with PNG, so a high-quality JPEG copy goes in
@@ -579,7 +607,7 @@ canvases are guarded, solid-background flood fill votes on the whole border
 instead of trusting a subject in one corner, and background cancellation is
 checked before saving. The loopback backend rejects foreign browser origins
 and non-loopback hosts, serves only strict non-hidden output PNGs (no
-traversal or symlinks), and `/health` reports version 1.4, build hash,
+traversal or symlinks), and `/health` reports version 1.5, build hash,
 profile and startup/current config fingerprints.
 
 ## Licences
@@ -600,7 +628,7 @@ profile and startup/current config fingerprints.
   candidates to 1, and close and reopen PanGen after an OOM. On 8 GB, watch system
   RAM too; heavy disk swapping means close everything else.
 - **A model is missing:** open **Models** in the app and download the pack
-  there, or run `PanGen-Setup-1.4.exe` again and turn on the exact
+  there, or run `PanGen-Setup-1.5.exe` again and turn on the exact
   toggle the error names. Either way partials resume and finished files
   are skipped at exact size. If a newly downloaded model does not appear
   in the chooser, close and reopen PanGen; a newly installed
@@ -669,7 +697,7 @@ The local backend is smoke-tested over real HTTP, including that its root
 address answers JSON rather than a page and that `/ui-info` gives the
 native window the profile, model chooser, preset sizes and create plans.
 
-PanGen tests also cover all three Qwen route contracts and workflow JSON, portrait/landscape/square geometry across presets, partial/shared model state, ComfyUI queue/timeout fakes, 5,000-row/corrupt History, HTTP origin/output/thumbnail guards, seeds, flood fill, mask guards, atomic writes and 16-bit grayscale. Just the logo tests cover key-colour choice, the optional prompt, explicit-only routing, key cleanup with counters, fake BiRefNet, missing/erroring BiRefNet flood fallback, trim keeping every visible pixel, cancel between stages, attempts/seeds/OOM retry, validation before Klein, batch failure isolation, custom folder/History/ZIP/Delete, intermediate naming, and presets/settings. Training prompt's quality evidence is the real-GPU 1.0 hard tests that promoted it; 1.4 itself (including Just the logo on a real 12 GB 3060) and the v1 route still need their own real Windows/GPU check.
+PanGen tests also cover all three Qwen route contracts and workflow JSON, portrait/landscape/square geometry across presets, partial/shared model state, ComfyUI queue/timeout fakes, 5,000-row/corrupt History, HTTP origin/output/thumbnail guards, seeds, flood fill, mask guards, atomic writes and 16-bit grayscale. Just the logo tests cover key-colour choice, the optional prompt, explicit-only routing, key cleanup with counters, fake BiRefNet, missing/erroring BiRefNet flood fallback, trim keeping every visible pixel, cancel between stages, attempts/seeds/OOM retry, validation before Klein, batch failure isolation, custom folder/History/ZIP/Delete, intermediate naming, and presets/settings. Training prompt's quality evidence is the real-GPU 1.0 hard tests that promoted it; Updater tests cover numeric version comparison (1.10 over 1.9), draft/prerelease/malformed releases, missing Setup or digest, redirect hosts, size and SHA-256 refusal, skip/settings, notes excerpts and the update command line against an in-process fake — no test release was published. 1.5 itself (including a real update handoff, Just the logo on a real 12 GB 3060) and the v1 route still need their own real Windows/GPU check.
 
 Not yet verified on Windows: the native window itself (built on Linux,
 never run on a real PC yet) — its layout at real display scaling, the

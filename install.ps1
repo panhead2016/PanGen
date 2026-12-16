@@ -1,4 +1,4 @@
-# PanGen 1.4 installer
+# PanGen 1.5 installer
 # Downloads official ComfyUI portable (Nvidia) and only the model files for
 # the modes chosen below. Nothing is uploaded anywhere.
 $ErrorActionPreference = "Stop"
@@ -45,7 +45,7 @@ function Test-DownloadComplete {
         [long]$MinimumBytes
     )
     if (Test-Path "$Destination.lgdownload.json") {
-        throw "A segmented download of this file is already in progress from Setup or Models, and this older script cannot safely continue it. Run PanGen-Setup-1.4.exe (same folder and choices) or use Models in the app - the partial resumes there: $Destination"
+        throw "A segmented download of this file is already in progress from Setup or Models, and this older script cannot safely continue it. Run PanGen-Setup-1.5.exe (same folder and choices) or use Models in the app - the partial resumes there: $Destination"
     }
     if (-not (Test-Path $Destination)) { return $false }
     $Local = (Get-Item $Destination).Length
@@ -189,7 +189,7 @@ function Download-FilesParallel {
     }
 }
 
-Write-Host "PanGen 1.4 - one-time setup" -ForegroundColor Green
+Write-Host "PanGen 1.5 - one-time setup" -ForegroundColor Green
 Write-Host "PanGen is its own native Windows app; ComfyUI and a local backend"
 Write-Host "run behind the scenes, and the models download separately below."
 Write-Host "You need a current Nvidia driver. Disk needed depends on the GPU profile below."
@@ -430,7 +430,7 @@ $Config | ConvertTo-Json | Set-Content -Path (Join-Path $Root "install.json") -E
 New-Item -ItemType Directory -Force -Path (Join-Path $Root "output") | Out-Null
 
 Write-Host ""
-Write-Host "PanGen 1.4 setup finished." -ForegroundColor Green
+Write-Host "PanGen 1.5 setup finished." -ForegroundColor Green
 Write-Host "Next: start 'PanGen.exe' (or 'Start PanGen.bat')."
 Write-Host "It is a native Windows app, not a browser page. The exe is not code-signed,"
 Write-Host "so Windows SmartScreen may warn the first time: More info, then Run anyway."

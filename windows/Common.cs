@@ -406,7 +406,7 @@ public static class Install
             k.SetValue("DisplayName", Logic.AppName);
             k.SetValue("DisplayIcon", exe);
             k.SetValue("DisplayVersion", Logic.Version);
-            k.SetValue("Publisher", "panhead2016 panhead2016");
+            k.SetValue("Publisher", "Panhead Industries");
             k.SetValue("InstallLocation", root);
             k.SetValue("UninstallString", $"\"{exe}\" --uninstall");
             k.SetValue("NoModify", 1); k.SetValue("NoRepair", 1);
@@ -414,6 +414,28 @@ public static class Install
             Registry.CurrentUser.DeleteSubKeyTree(OldUninstallKey, throwOnMissingSubKey: false);
         }
         catch { /* Start Menu uninstall shortcut still works */ }
+    }
+
+    /// Update mode's half of RegisterUninstall: an Apps entry that
+    /// already points at this folder learns the new version, and
+    /// nothing else happens.  A ZIP install that never registered
+    /// stays unregistered, and an entry pointing at a different
+    /// install is never stolen by updating this one.
+    public static void RefreshUninstallRegistration(string root)
+    {
+        try
+        {
+            using var k = Registry.CurrentUser.OpenSubKey(UninstallKey);
+            if (k == null) return;
+            string? location = k.GetValue("InstallLocation") as string;
+            if (!string.IsNullOrWhiteSpace(location)
+                && !string.Equals(Path.GetFullPath(location).TrimEnd('\\'),
+                    Path.GetFullPath(root).TrimEnd('\\'),
+                    StringComparison.OrdinalIgnoreCase))
+                return;
+        }
+        catch { return; }
+        RegisterUninstall(root);
     }
 
     public static void UnregisterUninstall()

@@ -7,9 +7,9 @@ A panhead2016 production from Panhead Industries. All rights reserved, and sever
 - **0.1–0.24** are retroactive numbers for the development builds made before PanGen had proper version numbers.
 - Each separately packaged and delivered rebuild gets its own 0.x number, including builds that turned out broken and separately delivered hotfixes. Plans, research, and unbuilt ideas do not get version numbers.
 - **1.0** was the first numbered release.
-- **1.1, 1.2, 1.3, 1.4…** are smaller releases and bugfixes.
+- **1.1, 1.2, 1.3, 1.4, 1.5…** are smaller releases and bugfixes.
 - **2.0** will be the next major release.
-- These notes end at **PanGen 1.4**.
+- These notes end at **PanGen 1.5**.
 
 Model weights have always downloaded separately rather than being bundled with the program. Outputs are PNG.
 
@@ -455,6 +455,25 @@ The two-step logo job becomes one press. What used to mean asking Klein to isola
 ### QA and honest limits
 - Reproduced first: the new terminal-progress check failed against the 1.3 code exactly as reported, then passed. Automated tests cover failed, cancelled, stopped and done snapshots (indeterminate and sampler), backend freezing and late-update refusal, download elapsed, and the window's gate; the failed state was rendered and inspected.
 - No real Windows/GPU proof yet: the exact failure that prompted this has not been rerun on a real PC, so one deliberate failure there is the real check.
+
+## 1.5 — PanGen checks GitHub itself
+**December 15, 2026**
+
+The skillet can fetch its own updates now. One honest limit first, because it matters for this exact release: **1.5 is the first version with the updater, so 1.4 will not pop up for 1.5.** Install 1.5 by hand this once; from 1.5 onward, PanGen tells you itself.
+
+### Added
+- Once per launch, after the main window is open and usable, PanGen makes one unauthenticated request to the public panhead2016/PanGen repo on GitHub and asks what the latest release is. Opening PanGen never waits on the internet, Setup and the uninstaller never check, and only a genuinely newer release appears. Offline, a slow or rate-limiting GitHub, malformed answers, drafts, prereleases, the same version and older ones are all silence on startup, with one line in the log. Versions compare numerically, so 1.10 really is newer than 1.9.
+- A proper PanGen popup, not a system message box: the new version and yours, the release title, and a short readable cut of the notes with the checksum table left out. **Full release notes** opens the GitHub release page, **Later** asks again next launch, and **Skip this version** skips only that one — a still-newer release pops up again. Nothing nags twice in one session.
+- **Update now** downloads exactly that release's `PanGen-Setup-<version>.exe`, from that repo's own GitHub release address with every redirect hop judged, showing real bytes and a Cancel button. It runs only after the exact size and SHA-256 match GitHub's API. No Setup file, no digest, a foreign address or a mismatch means a plain refusal and the release page instead — PanGen never guesses at an executable and never runs one unverified.
+- Setup learned an update mode. The verified Setup runs from a temp folder, waits for PanGen to close (closing stops its backend and ComfyUI, so nothing is locked), replaces the program in that same folder and only that folder, and reopens PanGen. The model packs already there are detected and left exactly as they are — finished files, partial downloads and download state untouched, no model server even asked, and no licence ticks to redo. ComfyUI, output, your chosen output folder, History, saved prompts, the batch queue, settings and `install.json` are all kept. A ZIP install updates the same way and gains no shortcuts or registry entry it did not already have.
+- A running generation, batch or model download is never stopped for an update: Update now says what is running and to finish or cancel it first. **Help & limits → About** has **Check for updates**, which always answers — up to date included — and ignores Skip, plus the **Check for updates when PanGen opens** tick, on by default. Both settings live per install in `app-data/update-settings.json`, so same-folder updates keep them.
+- Privacy, briefly: the check is one ordinary GitHub request carrying your IP address and PanGen's version. No token, no account, no identifiers, no telemetry, nothing about your photos or this install. Your photos still never leave this PC, and the cloud still gets no snacks.
+- Version 1.5 everywhere current work is recorded, including Windows metadata 1.5.0.0; the backend build-hash handshake remains. The Apps entry's publisher is Panhead Industries.
+
+### QA and honest limits
+- Automated tests cover numeric version comparison, draft, prerelease and malformed releases, missing Setup and missing digest, foreign download and redirect addresses, exact-size and SHA-256 refusal, cancelled downloads leaving nothing behind, Skip and the startup tick, notes excerpts without checksum tables, model-pack detection, and the exact update command line, all against an in-process fake GitHub. The real public API's shape was checked with one request. No fake test release was published, and there is no setting or environment variable that can point the updater at another server.
+- The popup and About's update controls were rendered and inspected. No real Windows proof yet: a genuine newer release has not yet been downloaded, handed to Setup and relaunched on a real PC, because that needs the next release to exist. Setup is not code-signed, so Windows SmartScreen may warn the first time a downloaded Setup runs — More info, then Run anyway. PanGen does not try to talk Windows out of that warning.
+- A release that ever needs a new model file will still get it the normal way, in Models or Setup by hand with its licence ticks, never silently behind an update.
 
 ---
 

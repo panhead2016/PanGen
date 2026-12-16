@@ -23,7 +23,7 @@ public static class Logic
     /// the versioned deliverable names in build.sh are pinned to it
     /// by the tests.  This never replaces the backend build-hash
     /// handshake, which is what proves the code on disk is running.
-    public const string Version = "1.4";
+    public const string Version = "1.5";
     public const string DisplayName = AppName + " " + Version;
     public const string SetupFileName = "PanGen-Setup-" + Version + ".exe";
     /// The name before 2026-12-14, for migration only: detecting an
@@ -74,6 +74,10 @@ public static class Logic
         {
             if (a.Equals("--uninstall", StringComparison.OrdinalIgnoreCase)) return RunMode.Uninstaller;
             if (a.Equals("--install", StringComparison.OrdinalIgnoreCase)) return RunMode.Installer;
+            // Setup's update mode (1.5), whatever the exe is called:
+            // the app launches the verified Setup from temp with the
+            // exact folder it was running from.
+            if (a.Equals("--update", StringComparison.OrdinalIgnoreCase)) return RunMode.Installer;
         }
         var name = Path.GetFileNameWithoutExtension(exePath ?? "");
         if (name.IndexOf("Setup", StringComparison.OrdinalIgnoreCase) >= 0) return RunMode.Installer;

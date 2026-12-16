@@ -60,9 +60,9 @@ COMFY_URL = os.environ.get("COMFYUI_URL", "http://127.0.0.1:8188").rstrip("/")
 HOST = "127.0.0.1"
 PORT = int(os.environ.get("WALLPAPER_APP_PORT", "8765"))
 # The one backend version.  The native program carries the same release
-# as Windows metadata 1.4.0.0; BACKEND_BUILD below still distinguishes
+# as Windows metadata 1.5.0.0; BACKEND_BUILD below still distinguishes
 # stale code within a version, because a version string alone cannot.
-VERSION = "1.4"
+VERSION = "1.5"
 
 # This file's hash, taken once at import.  The launcher hashes the
 # installed app/wallpaper_app.py on disk and compares, so a backend left
@@ -741,7 +741,7 @@ def resolve_wallpaper_model(requested=None, profile=None, cfg=None):
         raise ValueError(
             f'"{option["label"]}" is not installed{detail}. '
             f'Download or resume "{option["installer_toggle"]}" in Models, or '
-            f"run PanGen-Setup-1.4.exe again and turn it on there. "
+            f"run PanGen-Setup-1.5.exe again and turn it on there. "
             f"Installed wallpaper models: {installed}.")
     return option
 
@@ -868,7 +868,7 @@ def require_klein(cfg=None):
         raise ValueError(
             f'"{KLEIN_INSTALLER_TOGGLE}" is not installed, so Edit and '
             f"Create cannot run.{detail} Download or resume it in Models, "
-            f"or run PanGen-Setup-1.4.exe again and turn on "
+            f"or run PanGen-Setup-1.5.exe again and turn on "
             f'"{KLEIN_INSTALLER_TOGGLE}".')
     return True
 
@@ -5794,7 +5794,7 @@ def model_packs_status(comfy_dir=None, packs=None, profile=None):
         "message": ("" if available else
                     "install.json does not point at a ComfyUI folder this "
                     "app can see, so model files cannot be listed or "
-                    "downloaded here. Run PanGen-Setup-1.4.exe first."),
+                    "downloaded here. Run PanGen-Setup-1.5.exe first."),
         "packs": result,
     }
 
@@ -6550,7 +6550,7 @@ def start_model_download(key, licence_accepted=False, comfy_dir=None,
     comfy = _comfy_dir(comfy_dir)
     if not comfy or not comfy.is_dir():
         raise ValueError("install.json does not point at a ComfyUI folder "
-                         "this app can see. Run PanGen-Setup-1.4.exe "
+                         "this app can see. Run PanGen-Setup-1.5.exe "
                          "first.")
     if pack.get("profiles") and profile not in pack["profiles"]:
         raise ValueError(f"{pack['label']} is for the "
@@ -6645,7 +6645,7 @@ def resolve_mask_model(requested=None, profile=None, cfg=None):
                 "Masked edit needs FLUX.1 Fill, and no FLUX Fill model "
                 "is installed. FLUX.2 Klein and Qwen cannot do a painted "
                 f'mask in this app. Download or resume "{toggle}" in Models, or '
-                f'run PanGen-Setup-1.4.exe again and turn on '
+                f'run PanGen-Setup-1.5.exe again and turn on '
                 f'"{toggle}".')
     comfy = _comfy_dir(cfg=cfg)
     if comfy and comfy.is_dir():
@@ -6954,7 +6954,7 @@ def require_upscale_model(key=None, cfg=None):
             f"({model['file']} is {status['state']} in ComfyUI "
             f"models/upscale_models), so AI upscale cannot run. "
             f'Download "{UPSCALE_INSTALLER_TOGGLE}" in Models, or run '
-            f"PanGen-Setup-1.4.exe again and turn on "
+            f"PanGen-Setup-1.5.exe again and turn on "
             f'"{UPSCALE_INSTALLER_TOGGLE}".')
     return model
 
@@ -6968,7 +6968,7 @@ def require_background_model(cfg=None):
         raise ValueError(
             "install.json does not point at a ComfyUI folder this app "
             f'can see, so the "{BACKGROUND_INSTALLER_TOGGLE}" model '
-            "cannot be found. Run PanGen-Setup-1.4.exe first.")
+            "cannot be found. Run PanGen-Setup-1.5.exe first.")
     if not status["installed"]:
         raise ValueError(
             f'"{BACKGROUND_INSTALLER_TOGGLE}" is not installed '
@@ -6976,7 +6976,7 @@ def require_background_model(cfg=None):
             f"models/{BACKGROUND_MODEL_FOLDER}), so the AI cutout "
             f'cannot run. Download "{BACKGROUND_INSTALLER_TOGGLE}" in '
             "Models (about 224 MB, plus the CPU onnxruntime package), "
-            "or run PanGen-Setup-1.4.exe again and turn on "
+            "or run PanGen-Setup-1.5.exe again and turn on "
             f'"{BACKGROUND_INSTALLER_TOGGLE}". The solid-background '
             "flood fill works without it.")
     return Path(status["path"])
@@ -7114,7 +7114,7 @@ def _job_worker(job_id, payload):
                 f'"{model["installer_toggle"]}" is not installed, so '
                 f'Make wallpaper cannot run. Download '
                 f'"{model["installer_toggle"]}" in Models, or run '
-                f'PanGen-Setup-1.4.exe again and turn it on there.')
+                f'PanGen-Setup-1.5.exe again and turn it on there.')
         mode_key = resolve_mode_key(
             preset_key, payload.get("resolution") or payload.get("mode"),
             engine=model.get("engine", "flux"))
@@ -8227,7 +8227,7 @@ def _ui_info():
     if models and all(m["installed"] is False for m in models):
         warnings.append(
             'Extend has no wallpaper model. Run '
-            'PanGen-Setup-1.4.exe again and turn on '
+            'PanGen-Setup-1.5.exe again and turn on '
             + ('"Qwen 2.1 Outpaint" or "FLUX.1 Fill Q6_K".'
                if ACTIVE_PROFILE == "16gb" else '"FLUX.1 Fill Q3_K_S".'))
     return {"ok": True, "app": "PanGen", "profile": ACTIVE_PROFILE,

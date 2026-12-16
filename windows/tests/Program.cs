@@ -821,19 +821,19 @@ Check(Logic.ChooseInstallDir("exe", true, "old", true, "new", true) == "exe"
           && src.Contains("NativeRerun.FinishedText(finished.Rerun, finished.Summary,")
           && src.Contains("There is no history yet, so there is nothing to "),
           "rerun controls: prompt and seed filled, Generate sticky and named, picker, batch warning, running and finished messages");
-    // PanGen 1.4: one version, everywhere, and no development-build
+    // PanGen 1.5: one version, everywhere, and no development-build
     // name in user-facing copy.  Metadata and deliverables pinned.
-    Check(Logic.Version == "1.4" && Logic.DisplayName == "PanGen 1.4"
-          && Logic.SetupFileName == "PanGen-Setup-1.4.exe"
-          && csproj.Contains("<AssemblyVersion>1.4.0.0</AssemblyVersion>")
-          && csproj.Contains("<FileVersion>1.4.0.0</FileVersion>")
-          && csproj.Contains("<InformationalVersion>1.4</InformationalVersion>")
+    Check(Logic.Version == "1.5" && Logic.DisplayName == "PanGen 1.5"
+          && Logic.SetupFileName == "PanGen-Setup-1.5.exe"
+          && csproj.Contains("<AssemblyVersion>1.5.0.0</AssemblyVersion>")
+          && csproj.Contains("<FileVersion>1.5.0.0</FileVersion>")
+          && csproj.Contains("<InformationalVersion>1.5</InformationalVersion>")
           && src.Contains("Text = Logic.DisplayName;")
           && src.Contains("Logic.DisplayName + \" Setup\"")
           && src.Contains("\"Uninstall \" + Logic.DisplayName")
           && src.Contains("DisplayVersion\", Logic.Version")
           && !src.Contains("PanGen v8") && !src.Contains("v8 "),
-          "PanGen 1.4 in window, Setup, uninstaller, Apps entry and exe metadata");
+          "PanGen 1.5 in window, Setup, uninstaller, Apps entry and exe metadata");
     Check(src.Contains("Panhead Industries. All rights reserved, and several lefts too.")
           && src.Contains("No pans were harmed.")
           && src.Contains("third-party models and software stay their owners'")
@@ -859,9 +859,11 @@ Check(Logic.ChooseInstallDir("exe", true, "old", true, "new", true) == "exe"
               && notes.Contains("1.1 — TRAINING PROMPT TAKES THE WHEEL")
               && notes.Contains("1.2 — CHOOSE YOUR OUTPUT FOLDER")
               && notes.Contains("1.3 — JUST THE LOGO")
-              && notes.Contains("1.4 — THE BAR STOPS WHEN THE JOB DOES") && !notes.Contains("**")
+              && notes.Contains("1.4 — THE BAR STOPS WHEN THE JOB DOES")
+              && notes.Contains("1.5 — PANGEN CHECKS GITHUB ITSELF")
+              && changelog.Contains("1.4 will not pop up for 1.5") && !notes.Contains("**")
               && changelog.Contains("panhead2016"),
-              "Patch notes tab embeds the one changelog, 0.1 through 1.4, clean text, no actual name");
+              "Patch notes tab embeds the one changelog, 0.1 through 1.5, clean text, no actual name");
     }
     Check(src.Contains("_jobGate.Begin()") && src.Contains("_jobGate.Finish()")
           && src.Contains("RenderTerminal(\"error\", e.Message, last)")
@@ -869,6 +871,27 @@ Check(Logic.ChooseInstallDir("exe", true, "old", true, "new", true) == "exe"
           && src.Contains("downloadStatus == \"running\"")
           && src.Contains("bool spin = indeterminate && !done && !failed;"),
           "1.4: generation gate, terminal endings, downloads stripe only while running");
+    // 1.5 updater, the WinForms half the Linux tests cannot run:
+    // after the window is usable and never awaited, a native popup
+    // with the three choices, the same busy judge as closing, the
+    // exact handoff arguments, and no server backdoor anywhere.
+    Check(src.Contains("_ = _updates.CheckOnStartupAsync();")
+          && src.Contains("class UpdateDialog : Form")
+          && src.Contains("\"Update now\"") && src.Contains("\"Later\"")
+          && src.Contains("\"Skip this version\"") && src.Contains("\"Full release notes\"")
+          && src.Contains("\"Check for updates\"")
+          && src.Contains("Check for updates when PanGen opens")
+          && src.Contains("You're up to date")
+          && src.Contains("RunningWorkAsync(closing: false)")
+          && src.Contains("RunningWorkAsync(closing: true)")
+          && src.Contains("class UpdateSetupForm : Form")
+          && src.Contains("\"--wait-pid\"") && src.Contains("\"--update\"")
+          && src.Contains("RefreshUninstallRegistration")
+          && src.Contains("api.github.com/repos/")
+          && !src.Contains("PANGEN_UPDATE") && !src.Contains("GetEnvironmentVariable(\"PAN")
+          && !src.Contains("Authorization")
+          && src.Contains("panhead2016/PanGen"),
+          "1.5 updater: background check, native popup, busy judge, Setup handoff, no token or backdoor");
     Check(src.Contains("if (_running || _generateStarting) return;")
           && src.Contains("MutationBlock")
           && src.Contains("Local\\PanGenSetup")
@@ -933,6 +956,9 @@ Check(Logic.ChooseInstallDir("exe", true, "old", true, "new", true) == "exe"
 
 // The native window's WinForms-free logic (NativeLogicTests.cs).
 NativeLogicTests.Run(Check);
+
+// The 1.5 updater against an in-process fake GitHub (UpdateTests.cs).
+await UpdateTests.RunAsync(Check);
 
 Console.WriteLine($"\n{passed} checks passed.");
 return 0;

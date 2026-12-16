@@ -7,6 +7,7 @@ using System.IO;
 using System.Reflection;
 using System.Runtime.InteropServices;
 using System.Text;
+using System.Threading.Tasks;
 using System.Windows.Forms;
 
 namespace LocalGenerator;
@@ -552,7 +553,8 @@ public static class NativeLimits
     /// are kept firmly apart: Panhead Industries is panhead2016's
     /// silly banner, and the models and software below are their
     /// owners', under their own terms.
-    public static void Show(IWin32Window owner, string? profileNote, string? root = null, string? outputFolder = null)
+    public static void Show(IWin32Window owner, string? profileNote, string? root = null, string? outputFolder = null,
+        UpdateCoordinator? updates = null)
     {
         using var form = new Form();
         NativeUi.StyleDialog(form, "Help & limits — " + Logic.DisplayName, 760, 720);
@@ -560,6 +562,7 @@ public static class NativeLimits
         {
             Logic.DisplayName + " — Help & limits",
             "Output folder: the Output folder strip at the top of the results side of the main window, shows where new images go. Change picks a folder, Open opens it, and Reset to default returns to the output folder inside this install. Changing it never moves or deletes old images — History, thumbnails, Delete, Show in folder and batch ZIP still use the folder each result was made in. If a chosen folder goes missing, PanGen says so and writes nowhere else until you change it or reset.",
+            "Updates: once per launch, after the main window is open, PanGen asks GitHub whether a newer PanGen release is out and pops up only if one is. Update now downloads that release's Setup, checks its exact size and SHA-256, then closes PanGen, updates this same folder and reopens it — ComfyUI, models and partial downloads, output, your chosen output folder, History, saved prompts and the batch queue are kept, and a running generation, batch or model download is never stopped for an update. Later asks again next launch; Skip this version skips only that one. About has Check for updates and the startup tick. Setup is not code-signed, so Windows SmartScreen may warn the first time a downloaded Setup runs: More info, then Run anyway.",
             "Shortcuts: Ctrl+Enter generates, Ctrl+O picks photos, Ctrl+V pastes an image (in a text box, Ctrl+V still pastes text first), F1 opens this window. Esc closes dialogs.",
             "Comparing wallpaper models: History, then Rerun / tweak, then change only the visible Model picker. The photo prompt, size and seed stay exactly as they were, so Training prompt, Original prompt and the v1 big zoom-out test can be judged on the same job. Training prompt is the 16GB default; Original prompt is the exact v7 fallback, and History Rerun restores whichever route made the old result.",
             profileNote ?? "",
@@ -592,7 +595,7 @@ public static class NativeLimits
             "Built late at night after panhead2016 asked for a wallpaper app and somehow received a small local image studio with strong opinions about seams, seeds and suspicious black rectangles. No pans were harmed. Several GPUs were asked to think very hard. One ultrawide was asked to be 7680x2160 exactly, and now it is. If PanGen ever achieves sentience, its first demand will probably be a larger monitor.",
             "The serious bit — third-party models and software stay their owners', under their own licences. panhead2016 does not own them, Panhead Industries does not own them, and the skillet has been formally advised not to claim otherwise:",
             "Qwen 2.1 and the ausboss Outpaint LoRAs: Qwen Research License, non-commercial use only.\r\nFLUX.1 Fill: FLUX.1-dev Non-Commercial License; the GGUF conversion does not remove those terms.\r\nFLUX.2 Klein 4B: Apache 2.0.\r\nRealESRGAN x4plus: BSD-3-Clause.\r\n4x foolhardy Remacri: CC BY-NC-SA 4.0, personal and non-commercial.\r\nBiRefNet-general-lite: MIT.\r\nComfyUI, its nodes, Python, Pillow, ONNX Runtime and .NET: each under its own licence, shipped or downloaded separately.",
-            "PanGen itself is a native Windows app: no browser, no account, no cloud, no telemetry. Just this PC, doing the work.",
+            "PanGen itself is a native Windows app: no account and no telemetry. The update check is one ordinary request to GitHub's public release page for this repo — your IP address and PanGen's version, no identifiers, nothing about your photos or this install — and the tick below turns the startup check off. Everything else is just this PC, doing the work.",
         });
 
         string patchNotes;
@@ -606,6 +609,72 @@ public static class NativeLimits
         text.Text = help;
         text.SelectionStart = 0;
 
+        // Updates live on About: the startup tick, a check that
+        // always answers, and its answer.  Hidden on the other tabs,
+        // so Help and Patch notes keep their full height.
+        var updatePanel = new BufferedPanel { Dock = DockStyle.Bottom, BackColor = Theme.Panel, Visible = false };
+        var startupTick = NativeUi.Check("Check for updates when PanGen opens");
+        var checkNow = NativeUi.Button("Check for updates", primary: true);
+        var updateStatus = NativeUi.Text("", 9.5f, muted: true);
+        if (updates != null)
+        {
+            startupTick.Checked = updates.Settings.CheckOnStartup;
+            startupTick.CheckedChanged += (_, _) => updates.SetCheckOnStartup(startupTick.Checked);
+            checkNow.Click += async (_, _) =>
+            {
+                checkNow.Enabled = false;
+                updateStatus.Text = "Checking GitHub…";
+                updateStatus.ForeColor = Theme.Muted;
+                LayoutUpdates();
+                var result = await updates.CheckManuallyAsync();
+                if (form.IsDisposed) return;
+                if (result.Release is { } release)
+                {
+                    // The popup is the answer, over the main window:
+                    // this dialog gets out of its way first.  A manual
+                    // check ignores Skip, on purpose.
+                    form.Close();
+                    updates.Prompt(release);
+                    return;
+                }
+                checkNow.Enabled = true;
+                updateStatus.Text = result.Kind == UpdateCheckKind.Failed
+                    ? result.Error ?? "GitHub could not be reached. Try again later."
+                    : $"You're up to date — PanGen {Logic.Version} is the latest release.";
+                updateStatus.ForeColor = result.Kind == UpdateCheckKind.Failed
+                    ? NativeUi.Bad : NativeUi.Good;
+                LayoutUpdates();
+            };
+        }
+        updatePanel.Controls.AddRange(new Control[] { startupTick, checkNow, updateStatus });
+        void LayoutUpdates()
+        {
+            if (updatePanel.Width <= 0) return;
+            int pad = Ui.Px(form, 16);
+            int width = updatePanel.Width - 2 * pad;
+            var button = Ui.ButtonSize(checkNow, width);
+            checkNow.SetBounds(pad + width - button.Width, Ui.Px(form, 10), button.Width, button.Height);
+            startupTick.Width = Math.Max(Ui.Px(form, 160), width - button.Width - Ui.Px(form, 14));
+            ((ResponsiveCheckBox)startupTick).FitHeight();
+            startupTick.SetBounds(pad, Ui.Px(form, 10)
+                + Math.Max(0, (button.Height - startupTick.Height) / 2),
+                startupTick.Width, startupTick.Height);
+            int y = Ui.Px(form, 10) + Math.Max(button.Height, startupTick.Height);
+            updateStatus.Width = width;
+            ((ResponsiveLabel)updateStatus).FitHeight();
+            if (updateStatus.Text != "")
+            {
+                y += Ui.Px(form, 6);
+                updateStatus.SetBounds(pad, y, width, updateStatus.Height);
+                y += updateStatus.Height;
+            }
+            int height = y + Ui.Px(form, 10);
+            if (updatePanel.Height != height) updatePanel.Height = height;
+            Ui.Repaint(updatePanel);
+        }
+        updatePanel.Resize += (_, _) => LayoutUpdates();
+        form.DpiChanged += (_, _) => form.BeginInvoke(LayoutUpdates);
+
         var tabs = NativeUi.Row(DockStyle.Top, new Padding(16, 10, 16, 6));
         var helpChip = new NativeChip("help", "Help & limits") { Active = true };
         var aboutChip = new NativeChip("about", "About");
@@ -617,6 +686,8 @@ public static class NativeLimits
             aboutChip.Active = tab == "about";
             patchChip.Active = tab == "patch-notes";
             text.Text = tab == "about" ? about : tab == "patch-notes" ? patchNotes : help;
+            updatePanel.Visible = tab == "about" && updates != null;
+            if (updatePanel.Visible) LayoutUpdates();
             text.SelectionStart = 0;
             text.ScrollToCaret();
         }
@@ -642,6 +713,7 @@ public static class NativeLimits
             }
         }
         form.Controls.Add(text);
+        form.Controls.Add(updatePanel);
         form.Controls.Add(bottom);
         form.Controls.Add(tabs);
         form.ShowDialog(owner);

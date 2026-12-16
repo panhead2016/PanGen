@@ -20,7 +20,7 @@ $UnetDir = Join-Path $Config.comfy_dir "models\unet"
 $DiffusionDir = Join-Path $Config.comfy_dir "models\diffusion_models"
 New-Item -ItemType Directory -Force -Path $UnetDir, $DiffusionDir | Out-Null
 $Destination = Join-Path $UnetDir $File
-if (Test-Path "$Destination.lgdownload.json") { throw "A segmented download of this file is already in progress from Setup or Models, and this older script cannot safely continue it. Run PanGen-Setup-1.4.exe (same folder and choices) or use Models in the app - the partial resumes there." }
+if (Test-Path "$Destination.lgdownload.json") { throw "A segmented download of this file is already in progress from Setup or Models, and this older script cannot safely continue it. Run PanGen-Setup-1.5.exe (same folder and choices) or use Models in the app - the partial resumes there." }
 Write-Host "Downloading or resuming $File (12.7 GB)..."
 & curl.exe --fail --location --retry 5 --retry-delay 5 --continue-at - --output $Destination $Url
 if ($LASTEXITCODE -ne 0) { throw "Download failed (curl exit $LASTEXITCODE). Run this again to resume." }

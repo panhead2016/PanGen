@@ -45,6 +45,7 @@ public sealed class NativeMainForm : Form
     private readonly string _root;
     private readonly FileLog _log;
     private readonly NativeApi _api;
+    private readonly UpdateCoordinator _updates;
     private NativeUiInfo _info = NativeUiInfo.Mirrored("16gb");
     private JsonArray _models = new();
     private bool? _kleinInstalled;
@@ -200,6 +201,7 @@ public sealed class NativeMainForm : Form
     public NativeMainForm(string root, FileLog log)
     {
         _root = root; _log = log; _api = new NativeApi(log);
+        _updates = new UpdateCoordinator(this, root, log, UpdateBusyAsync, CloseForUpdate);
         _restored = NativeUiStateStore.Load(root);
         // No state is a fresh install: the backend default needs no
         // migration.  A 1.0 state has no marker and starts false.
@@ -256,7 +258,7 @@ public sealed class NativeMainForm : Form
             d.ShowDialog(this);
         };
         var limits = NativeUi.Button("Help & limits");
-        limits.Click += (_, _) => NativeLimits.Show(this, _info.ProfileNote, _root, _outputFolder);
+        limits.Click += (_, _) => NativeLimits.Show(this, _info.ProfileNote, _root, _outputFolder, _updates);
         headerButtons.Controls.AddRange(new Control[] { history, presets, models, limits });
         _header.Controls.Add(headerButtons);
 
@@ -676,7 +678,7 @@ public sealed class NativeMainForm : Form
             if (e.KeyCode == Keys.F1)
             {
                 e.Handled = true;
-                NativeLimits.Show(this, _info.ProfileNote, _root, _outputFolder);
+                NativeLimits.Show(this, _info.ProfileNote, _root, _outputFolder, _updates);
                 return;
             }
             if (e.Control && e.KeyCode == Keys.Enter && _go.Enabled)
@@ -727,6 +729,10 @@ public sealed class NativeMainForm : Form
         {
             LayoutAll();
             await InitialiseAsync();
+            // Only now, with the window shown and usable, and never
+            // awaited: one background GitHub check per launch (1.5).
+            // Opening PanGen can never wait on the internet.
+            _ = _updates.CheckOnStartupAsync();
         };
         // A hand-placed row whose child changed (Generate becomes
         // "Generate 12 photos", Cancel appears, Clear image appears)
@@ -2043,7 +2049,12 @@ public sealed class NativeMainForm : Form
         catch { return (null, false); }   // a dead backend is not work running
     }
 
-    private async Task<string?> ClosePromptAsync()
+    /// What is running right now, in plain lines, or null when idle.
+    /// One judge for two questions -- may PanGen close, and may an
+    /// update start -- so the updater can never be told "idle" by a
+    /// check that forgot a model download.  `closing` only changes
+    /// what the lines promise about the work.
+    private async Task<string?> RunningWorkAsync(bool closing)
     {
         bool download = false, timedOut = false;
         if (_downloadJob != null)
@@ -2069,11 +2080,11 @@ public sealed class NativeMainForm : Form
         if (!_running && !download && active <= 0 && !timedOut) return null;
         var lines = new List<string>();
         if (_batchRunning)
-            lines.Add("A batch is running. The queue is saved and finished photos are kept; "
-                + "the photo in progress will run again when you resume.");
+            lines.Add("A batch is running. The queue is saved and finished photos are kept"
+                + (closing ? "; the photo in progress will run again when you resume." : "."));
         else if (_running)
-            lines.Add("A generation is running. Finished files are kept, "
-                + "but this generation will not finish.");
+            lines.Add("A generation is running."
+                + (closing ? " Finished files are kept, but this generation will not finish." : ""));
         if (download)
             lines.Add("A model download is running. Partial files are kept "
                 + "and it resumes in Models.");
@@ -2084,9 +2095,33 @@ public sealed class NativeMainForm : Form
             lines.Add("PanGen's backend says work is still running "
                 + "(a generation or a model download). Saved queues, finished files "
                 + "and partial downloads all resume.");
-        return string.Join("\n\n", lines)
-            + "\n\nClose PanGen and stop it? Closing also stops PanGen's backend "
-            + "and ComfyUI, so the next launch starts them again.";
+        return string.Join("\n\n", lines);
+    }
+
+    private async Task<string?> ClosePromptAsync() =>
+        await RunningWorkAsync(closing: true) is { } work
+            ? work + "\n\nClose PanGen and stop it? Closing also stops PanGen's backend "
+              + "and ComfyUI, so the next launch starts them again."
+            : null;
+
+    /// The updater's busy judge (1.5): a generation starting counts
+    /// too, before _running exists to say so.
+    private async Task<string?> UpdateBusyAsync() =>
+        _generateStarting ? "A generation is starting."
+            : await RunningWorkAsync(closing: false);
+
+    /// The verified Setup is running and waiting for this process:
+    /// save everything, start nothing new, and close.  The launcher
+    /// then stops PanGen's backend and ComfyUI and releases the
+    /// single-instance mutex, which is what Setup is waiting for.
+    private void CloseForUpdate()
+    {
+        _cancelAll = true;
+        _cancelCurrent = true;
+        PersistBatch();
+        SaveUiState();
+        _closeApproved = true;
+        Close();
     }
 
     private async Task CloseWhenReadyAsync()

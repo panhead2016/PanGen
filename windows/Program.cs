@@ -7,7 +7,9 @@ namespace LocalGenerator;
 
 // One binary, three jobs, decided by filename / argument (Logic.ModeFor):
 //   "PanGen.exe"             the program launcher
-//   "PanGen-Setup-1.4.exe"   the GUI installer  (or --install)
+//   "PanGen-Setup-1.5.exe"   the GUI installer  (or --install)
+//   --update "<folder>"      Setup's update mode: that install only,
+//                            program only, then PanGen reopens
 //   --uninstall              the uninstaller
 // Setup copies itself into the install folder as "PanGen.exe",
 // so the installed program and the installer can never drift apart.
@@ -70,7 +72,16 @@ internal static class Program
                             MessageBoxButtons.OK, MessageBoxIcon.Information);
                         return 0;
                     }
-                    try { Application.Run(new InstallerForm()); }
+                    try
+                    {
+                        // One Setup mutex for both shapes, and it is
+                        // not the app's single-instance mutex: the
+                        // closing PanGen, this Setup and the relaunched
+                        // PanGen can never block one another.
+                        Application.Run(UpdateRequest.Parse(args) is { } update
+                            ? new UpdateSetupForm(update)
+                            : new InstallerForm());
+                    }
                     finally { try { setup.ReleaseMutex(); } catch { } }
                     return 0;
                 }

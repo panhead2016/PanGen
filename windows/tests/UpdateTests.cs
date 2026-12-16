@@ -1,0 +1,318 @@
+using System;
+using System.Collections.Generic;
+using System.IO;
+using System.Linq;
+using System.Net;
+using System.Net.Http;
+using System.Security.Cryptography;
+using System.Text;
+using System.Threading;
+using System.Threading.Tasks;
+using LocalGenerator;
+
+// UpdateLogic.cs on Linux, against an in-process fake GitHub: the
+// same handler seam Downloads.cs tests use, so the production URL
+// stays a constant and no test release is ever published.  The JSON
+// shape mirrors the real public API answer checked 2026-12-15
+// (tag_name v1.4, Setup asset with a "sha256:..." digest).
+static class UpdateTests
+{
+    private sealed class FakeGitHub : HttpMessageHandler
+    {
+        public Func<HttpRequestMessage, CancellationToken, Task<HttpResponseMessage>> Reply = null!;
+        public readonly List<(string Url, string UserAgent, bool Authorised)> Requests = new();
+
+        protected override Task<HttpResponseMessage> SendAsync(
+            HttpRequestMessage request, CancellationToken ct)
+        {
+            Requests.Add((request.RequestUri!.ToString(),
+                request.Headers.UserAgent.ToString(),
+                request.Headers.Authorization != null));
+            ct.ThrowIfCancellationRequested();
+            return Reply(request, ct);
+        }
+    }
+
+    private static HttpResponseMessage Json(string body, HttpStatusCode code = HttpStatusCode.OK) =>
+        new(code) { Content = new StringContent(body, Encoding.UTF8, "application/json") };
+
+    private static string ReleaseJson(string tag = "v1.6", bool draft = false,
+        bool prerelease = false, string? assets = null, string body = "### Added\\n- A thing.") =>
+        $$"""
+        {"tag_name":"{{tag}}","name":"PanGen {{tag[1..]}} — A thing","draft":{{(draft ? "true" : "false")}},
+         "prerelease":{{(prerelease ? "true" : "false")}},
+         "html_url":"https://github.com/panhead2016/PanGen/releases/tag/{{tag}}",
+         "body":"{{body}}","assets":[{{assets ?? ""}}]}
+        """;
+
+    private static string Asset(string name, long size, string? digest, string? url = null) =>
+        $$"""{"name":"{{name}}","size":{{size}},"state":"uploaded","digest":{{(digest == null ? "null" : $"\"{digest}\"")}},"browser_download_url":"{{url ?? $"https://github.com/panhead2016/PanGen/releases/download/v1.6/{name}"}}"}""";
+
+    public static async Task RunAsync(Action<bool, string> Check)
+    {
+        PanVersion V(string s) { PanVersion.TryParse(s, out var v); return v; }
+
+        // ---- versions: numeric, never text ----------------------------
+        Check(V("1.4") < V("1.5") && V("1.5") < V("1.10") && V("1.9") < V("1.10")
+              && V("1.10") < V("2.0") && V("v1.5") == V("1.5") && V("1.5") == V("1.5.0")
+              && V("1.5.1") > V("1.5") && V("2.0") > V("1.99"),
+              "versions compare numerically: 1.4 < 1.5 < 1.9 < 1.10 < 2.0");
+        Check(V("v1.10").ToString() == "1.10" && V("V2.0").ToString() == "2.0"
+              && new[] { "", "1", "1.x", "1.5-beta", "v1.5.2.3", "latest", "1.5 ", null }
+                  .Count(s => PanVersion.TryParse(s, out _)) == 1,
+              "tag spelling kept (1.10, never 1.1); malformed tags refused");
+        Check(UpdateRules.ShouldPrompt(V("1.6"), V("1.5"), null)
+              && !UpdateRules.ShouldPrompt(V("1.6"), V("1.5"), "1.6")
+              && UpdateRules.ShouldPrompt(V("1.7"), V("1.5"), "1.6")
+              && !UpdateRules.ShouldPrompt(V("1.5"), V("1.5"), null)
+              && !UpdateRules.ShouldPrompt(V("1.4"), V("1.5"), null)
+              && UpdateRules.ShouldPrompt(V("1.6"), V("1.5"), "garbage"),
+              "Skip suppresses only that version; a still-newer release pops again");
+
+        // ---- release parsing -------------------------------------------
+        byte[] setup = Encoding.UTF8.GetBytes("a pretend Setup, bytes and all. " + new string('x', 5000));
+        string sha = Convert.ToHexString(SHA256.HashData(setup)).ToLowerInvariant();
+        string assets = Asset("PanGen-1.6.zip", 123, "sha256:" + new string('a', 64))
+            + "," + Asset("PanGen-Setup-1.6.exe", setup.Length, "sha256:" + sha);
+        var release = UpdateClient.ParseRelease(ReleaseJson(assets: assets))!;
+        Check(release.VersionText == "1.6" && release.Title.Contains("A thing")
+              && release.SetupAsset is { } a && a.Size == setup.Length && a.Sha256 == sha
+              && release.PageUrl == "https://github.com/panhead2016/PanGen/releases/tag/v1.6",
+              "real API shape: tag, title, exact Setup asset, sha256 digest");
+        Check(UpdateClient.ParseRelease(ReleaseJson(draft: true)) == null
+              && UpdateClient.ParseRelease(ReleaseJson(prerelease: true)) == null
+              && UpdateClient.ParseRelease(ReleaseJson(tag: "nightly")) == null,
+              "draft, prerelease and unparseable tags are not updates");
+        Check(UpdateClient.ParseRelease(ReleaseJson(assets:
+                  Asset("PanGen-Setup.exe", 10, "sha256:" + sha) + ","
+                  + Asset("Other-Setup-1.6.exe", 10, "sha256:" + sha) + ","
+                  + Asset("PanGen-Setup-1.60.exe", 10, "sha256:" + sha)))!.SetupAsset == null
+              && UpdateClient.ParseRelease(ReleaseJson(assets:
+                  Asset("PanGen-Setup-1.6.exe", 10, null)))!.SetupAsset!.Sha256 == null
+              && UpdateClient.Sha256Of("sha256:" + sha.ToUpperInvariant()) == sha
+              && UpdateClient.Sha256Of("md5:" + sha) == null
+              && UpdateClient.Sha256Of("sha256:short") == null,
+              "Setup by exact name only; a digest is sha256 plus 64 hex or nothing");
+        Check(UpdateRules.PageUrl("https://evil.example/panhead2016/PanGen/releases/tag/v1.6", "v1.6")
+                  == "https://github.com/panhead2016/PanGen/releases/tag/v1.6"
+              && UpdateRules.IsReleaseDownloadUrl(
+                  "https://github.com/panhead2016/PanGen/releases/download/v1.6/PanGen-Setup-1.6.exe")
+              && !UpdateRules.IsReleaseDownloadUrl(
+                  "https://github.com/someone-else/PanGen/releases/download/v1.6/PanGen-Setup-1.6.exe")
+              && !UpdateRules.IsReleaseDownloadUrl(
+                  "http://github.com/panhead2016/PanGen/releases/download/v1.6/PanGen-Setup-1.6.exe"),
+              "release page and download must be this repo, on github.com, over HTTPS");
+
+        // ---- notes excerpt ---------------------------------------------
+        string excerpt = UpdateText.Excerpt(
+            "**December 15, 2026**\n\n### Added\n- A **proper** popup with `code` and "
+            + "[a link](https://example.com).\n- Second thing.\n\n```\nsecret code\n```\n\n"
+            + "---\n\n### Downloads\n\n| File | SHA-256 |\n|---|---|\n| `PanGen-Setup-1.6.exe` | `"
+            + sha + "` |\n");
+        Check(excerpt.Contains("Added") && excerpt.Contains("•  A proper popup with code and a link.")
+              && !excerpt.Contains("**") && !excerpt.Contains("`") && !excerpt.Contains("|")
+              && !excerpt.Contains(sha) && !excerpt.Contains("Downloads")
+              && !excerpt.Contains("secret code") && !excerpt.Contains("example.com"),
+              "excerpt: readable notes, no markdown, checksum table or code fence");
+        string longNotes = UpdateText.Excerpt("### Added\n" + string.Join("\n",
+            Enumerable.Range(0, 80).Select(i => $"- Thing number {i} with several words in it.")));
+        Check(longNotes.Length <= UpdateText.ExcerptLimit + 4 && longNotes.EndsWith("…")
+              && UpdateText.Excerpt(null) == "" && UpdateText.Excerpt("  \n\n") == "",
+              "excerpt truncates cleanly; empty notes stay empty");
+
+        // ---- settings, arguments, models --------------------------------
+        string root = Path.Combine(Path.GetTempPath(), "pangen-update-tests-" + Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(root);
+        try
+        {
+            var fresh = UpdateSettingsStore.Load(root);
+            Check(fresh.CheckOnStartup && fresh.SkippedVersion == null
+                  && UpdateSettingsStore.Save(root,
+                      new UpdateSettings { CheckOnStartup = false, SkippedVersion = "1.6" })
+                  && UpdateSettingsStore.Load(root) is { CheckOnStartup: false, SkippedVersion: "1.6" }
+                  && UpdateSettingsStore.PathFor(root).EndsWith(
+                      Path.Combine("app-data", "update-settings.json")),
+                  "settings: on by default, tick and skip persist per install in app-data");
+            File.WriteAllText(UpdateSettingsStore.PathFor(root), "{ not json");
+            Check(UpdateSettingsStore.Load(root) is { CheckOnStartup: true, SkippedVersion: null },
+                  "a corrupt settings file means defaults, never a broken launch");
+
+            Check(UpdateRequest.Parse(new[] { "--update", @"C:\PanGen Folder", "--wait-pid", "4242" })
+                      is { InstallDir: @"C:\PanGen Folder", WaitPid: 4242 }
+                  && UpdateRequest.Parse(new[] { "--install" }) == null
+                  && UpdateRequest.Parse(new[] { "--update" }) is { InstallDir: "" }
+                  && Logic.ModeFor(@"C:\temp\anything.exe", new[] { "--update", @"C:\PanGen" })
+                      == RunMode.Installer,
+                  "update command line: exact folder and pid; --update is always Setup");
+
+            string comfy = Path.Combine(root, "ComfyUI");
+            var q6 = Catalog.ModelsFor(new[] { Pack.FillQ6 }, comfy);
+            var detected = UpdateModels.Detected(comfy,
+                path => q6.Any(i => i.Destination == path));
+            Check(detected.SequenceEqual(new[] { Pack.FillQ6 })
+                  && UpdateModels.Detected(comfy, _ => false).Count == 0
+                  && UpdateModels.Detected(comfy, _ => true).Count == Enum.GetValues<Pack>().Length,
+                  "model detection: shared FLUX encoders never make Q8/Q3 look installed");
+
+            // ---- the check, against the fake ---------------------------
+            async Task<(UpdateCheckResult Result, FakeGitHub Fake)> CheckWith(
+                Func<HttpRequestMessage, CancellationToken, Task<HttpResponseMessage>> reply,
+                string current = "1.5", TimeSpan? timeout = null)
+            {
+                var fake = new FakeGitHub { Reply = reply };
+                return (await new UpdateClient(fake, timeout).CheckAsync(current), fake);
+            }
+            var (available, fake) = await CheckWith((_, _) =>
+                Task.FromResult(Json(ReleaseJson(assets: assets))));
+            Check(available.Kind == UpdateCheckKind.Available
+                  && available.Release!.VersionText == "1.6"
+                  && fake.Requests.Count == 1
+                  && fake.Requests[0].Url
+                      == "https://api.github.com/repos/panhead2016/PanGen/releases/latest"
+                  && fake.Requests[0].UserAgent.Contains("PanGen/" + Logic.Version)
+                  && !fake.Requests[0].Authorised,
+                  "one unauthenticated request to the hardcoded latest endpoint, version in the User-Agent");
+            Check((await CheckWith((_, _) => Task.FromResult(Json(ReleaseJson(tag: "v1.5"))))).Result.Kind
+                      == UpdateCheckKind.UpToDate
+                  && (await CheckWith((_, _) => Task.FromResult(Json(ReleaseJson(tag: "v1.4"))))).Result.Kind
+                      == UpdateCheckKind.UpToDate
+                  && (await CheckWith((_, _) => Task.FromResult(Json(ReleaseJson(prerelease: true))))).Result.Kind
+                      == UpdateCheckKind.UpToDate,
+                  "same, older and prerelease: up to date, no popup");
+            var limited = (await CheckWith((_, _) =>
+                Task.FromResult(Json("{}", HttpStatusCode.Forbidden)))).Result;
+            var malformed = (await CheckWith((_, _) =>
+                Task.FromResult(Json("{ definitely not json")))).Result;
+            var offline = (await CheckWith((_, _) =>
+                throw new HttpRequestException("No such host is known."))).Result;
+            var slow = (await CheckWith(async (_, ct) =>
+            {
+                await Task.Delay(TimeSpan.FromSeconds(30), ct);
+                return Json(ReleaseJson());
+            }, timeout: TimeSpan.FromMilliseconds(100))).Result;
+            Check(limited.Kind == UpdateCheckKind.Failed && limited.Error!.Contains("rate-limiting")
+                  && malformed.Kind == UpdateCheckKind.Failed
+                  && offline.Kind == UpdateCheckKind.Failed && offline.Error!.Contains("internet")
+                  && slow.Kind == UpdateCheckKind.Failed && slow.Error!.Contains("in time"),
+                  "403, malformed JSON, offline and timeout are plain failures, never exceptions");
+
+            // ---- the download ------------------------------------------
+            async Task<string> DownloadWith(UpdateRelease rel,
+                Func<HttpRequestMessage, CancellationToken, Task<HttpResponseMessage>> reply,
+                string folder, Action<long, long>? progress = null, CancellationToken ct = default) =>
+                await new UpdateClient(new FakeGitHub { Reply = reply })
+                    .DownloadSetupAsync(rel, folder, progress, ct);
+            async Task<string> Refused(UpdateRelease rel,
+                Func<HttpRequestMessage, CancellationToken, Task<HttpResponseMessage>> reply,
+                string folder)
+            {
+                try { await DownloadWith(rel, reply, folder); return ""; }
+                catch (UpdateException e) { return e.Message; }
+            }
+
+            string good = Path.Combine(root, "good");
+            long reported = 0;
+            string downloaded = await DownloadWith(release, (request, _) =>
+            {
+                if (request.RequestUri!.Host == "github.com")
+                {
+                    var redirect = new HttpResponseMessage(HttpStatusCode.Found);
+                    redirect.Headers.Location = new Uri(
+                        "https://release-assets.githubusercontent.com/github-production-release-asset/1/2?sig=x");
+                    return Task.FromResult(redirect);
+                }
+                return Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK)
+                    { Content = new ByteArrayContent(setup) });
+            }, good, (done, _) => reported = done);
+            Check(File.ReadAllBytes(downloaded).SequenceEqual(setup)
+                  && Path.GetFileName(downloaded) == "PanGen-Setup-1.6.exe"
+                  && reported == setup.Length
+                  && Directory.GetFiles(good).Length == 1,
+                  "download: GitHub CDN redirect followed, real progress, size and SHA-256 proven");
+
+            string bad = Path.Combine(root, "bad");
+            string mismatch = await Refused(release, (_, _) => Task.FromResult(
+                new HttpResponseMessage(HttpStatusCode.OK)
+                { Content = new ByteArrayContent(setup.Select(b => (byte)(b ^ 1)).ToArray()) }), bad);
+            string oversized = await Refused(release, (_, _) => Task.FromResult(
+                new HttpResponseMessage(HttpStatusCode.OK)
+                { Content = new ByteArrayContent(setup.Concat(new byte[] { 1 }).ToArray()) }), bad);
+            string foreignHop = await Refused(release, (_, _) =>
+            {
+                var redirect = new HttpResponseMessage(HttpStatusCode.Found);
+                redirect.Headers.Location = new Uri("https://evil.example/PanGen-Setup-1.6.exe");
+                return Task.FromResult(redirect);
+            }, bad);
+            Check(mismatch.Contains("SHA-256") && oversized.Contains("larger")
+                  && foreignHop.Contains("evil.example")
+                  && (!Directory.Exists(bad) || Directory.GetFiles(bad).Length == 0),
+                  "hash mismatch, oversized body and a foreign redirect: thrown away, nothing left");
+
+            var noSetup = UpdateClient.ParseRelease(ReleaseJson(assets:
+                Asset("PanGen-1.6.zip", 10, "sha256:" + sha)))!;
+            var noDigest = UpdateClient.ParseRelease(ReleaseJson(assets:
+                Asset("PanGen-Setup-1.6.exe", setup.Length, null)))!;
+            var foreign = UpdateClient.ParseRelease(ReleaseJson(assets:
+                Asset("PanGen-Setup-1.6.exe", setup.Length, "sha256:" + sha,
+                    "https://evil.example/PanGen-Setup-1.6.exe")))!;
+            Func<HttpRequestMessage, CancellationToken, Task<HttpResponseMessage>> never =
+                (_, _) => throw new Exception("the network must not be touched");
+            Check((await Refused(noSetup, never, bad)).Contains("does not include")
+                  && (await Refused(noDigest, never, bad)).Contains("unverified")
+                  && (await Refused(foreign, never, bad)).Contains("refused"),
+                  "missing Setup, missing digest, foreign address: refused before any request");
+
+            // Cancelled halfway through the body: no partial, no exe.
+            string cancelledFolder = Path.Combine(root, "cancelled");
+            using var cts = new CancellationTokenSource();
+            bool cancelled = false;
+            try
+            {
+                await DownloadWith(release, (_, _) => Task.FromResult(
+                    new HttpResponseMessage(HttpStatusCode.OK)
+                    { Content = new StreamContent(new Trickle(setup, cts)) }),
+                    cancelledFolder, ct: cts.Token);
+            }
+            catch (OperationCanceledException) { cancelled = true; }
+            Check(cancelled && Directory.GetFiles(cancelledFolder).Length == 0,
+                  "a cancelled download leaves neither a partial nor an exe");
+        }
+        finally
+        {
+            try { Directory.Delete(root, recursive: true); } catch { }
+        }
+    }
+
+    /// Serves one chunk, then cancels the download it is feeding.
+    private sealed class Trickle : Stream
+    {
+        private readonly byte[] _data;
+        private readonly CancellationTokenSource _cts;
+        private int _at;
+        public Trickle(byte[] data, CancellationTokenSource cts) { _data = data; _cts = cts; }
+        public override bool CanRead => true;
+        public override bool CanSeek => false;
+        public override bool CanWrite => false;
+        public override long Length => _data.Length;
+        public override long Position { get => _at; set => throw new NotSupportedException(); }
+        public override void Flush() { }
+        public override int Read(byte[] buffer, int offset, int count) =>
+            ReadAsync(buffer.AsMemory(offset, count)).AsTask().GetAwaiter().GetResult();
+        public override ValueTask<int> ReadAsync(Memory<byte> buffer,
+            CancellationToken ct = default)
+        {
+            if (_at > 0)
+            {
+                _cts.Cancel();
+                ct.ThrowIfCancellationRequested();
+            }
+            int n = Math.Min(64, Math.Min(buffer.Length, _data.Length - _at));
+            _data.AsMemory(_at, n).CopyTo(buffer);
+            _at += n;
+            return ValueTask.FromResult(n);
+        }
+        public override long Seek(long offset, SeekOrigin origin) => throw new NotSupportedException();
+        public override void SetLength(long value) => throw new NotSupportedException();
+        public override void Write(byte[] buffer, int offset, int count) => throw new NotSupportedException();
+    }
+}

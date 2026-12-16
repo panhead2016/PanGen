@@ -777,3 +777,349 @@ public sealed class InstallerForm : Form
         Log($"Installed {Logic.DisplayName} to {root} ({profile}, {Logic.InstallMode(wallpaper, logo)}).");
     }
 }
+
+/// Setup's update mode (1.5): --update "&lt;install folder&gt;", with
+/// --wait-pid when the app itself handed over.  Future Setups inherit
+/// this, so it is deliberately boring: the folder is the one PanGen
+/// was running from and cannot be changed here, the closing PanGen is
+/// waited for (closing stops its backend and ComfyUI and releases the
+/// single-instance mutex, so nothing is locked and the relaunch
+/// cannot collide), the model packs already there are detected and
+/// left exactly as they are, and only the program is replaced -- the
+/// payload, then PanGen.exe staged beside itself and moved over in
+/// one step.  install.json is not rewritten, shortcuts already point
+/// at the same exe, an Apps entry is refreshed only if one already
+/// points here, and PanGen reopens itself at the end.
+///
+/// A ZIP install updates the same way, because it is the same folder
+/// shape: PanGen.exe, install.json, ComfyUI, app-data.  It gains no
+/// shortcuts and no registry entry it did not already have.
+///
+/// Models are never re-downloaded, re-checked against a server or
+/// "helpfully" completed here.  A release that ever needs a new model
+/// file gets it the normal way -- Models in the app, or Setup run by
+/// hand with its licence ticks -- never silently behind an update.
+public sealed class UpdateSetupForm : Form
+{
+    private enum State { Updating, Finished, Failed }
+
+    private readonly UpdateRequest _request;
+    private State _state = State.Updating;
+    private CancellationTokenSource? _cts;
+    private FileLog? _fileLog;
+    private string _root = "";
+    private bool _started;
+
+    private readonly PanMark _mark = new();
+    private readonly Label _title = Theme.Label("Updating " + Logic.AppName, 17f, bold: true);
+    private readonly Label _folder;
+    private readonly Label _status = Theme.Label("Starting…", 11f, bold: true);
+    private readonly NativeProgressBar _bar = new();
+    private readonly Label _detail = Theme.Label("", 9.5f, muted: true);
+    private readonly TextBox _logBox = new();
+    private readonly RowPanel _buttons = new() { AlignRight = true };
+    private readonly Button _primary = Theme.Button("Launch " + Logic.AppName, primary: true);
+    private readonly Button _secondary = Theme.Button("Cancel");
+    private int S(int logical) => Ui.Px(this, logical);
+
+    public UpdateSetupForm(UpdateRequest request)
+    {
+        _request = request;
+        Theme.Style(this);
+        Text = Logic.DisplayName + " Setup";
+        Ui.Window(this, 680, 540, 480, 380);
+        _folder = Theme.Label(
+            string.IsNullOrWhiteSpace(request.InstallDir)
+                ? "No install folder was given."
+                : "This folder, and only this folder: "
+                  + NativeOutputFolder.Shorten(request.InstallDir, 72),
+            9.5f, muted: true);
+        new ToolTip().SetToolTip(_folder, request.InstallDir);
+        _logBox.Multiline = true; _logBox.ReadOnly = true;
+        _logBox.ScrollBars = ScrollBars.Vertical;
+        _logBox.BackColor = Theme.Panel; _logBox.ForeColor = Theme.Muted;
+        _logBox.BorderStyle = BorderStyle.FixedSingle;
+        _logBox.Font = new Font("Consolas", 9f);
+        Theme.DarkScrollbars(_logBox);
+        _primary.Visible = false;
+        _primary.Click += async (_, _) =>
+        {
+            if (_state == State.Failed) await RunAsync();
+            else Launch();
+        };
+        _secondary.Click += (_, _) =>
+        {
+            if (_state == State.Updating) _cts?.Cancel();
+            else Close();
+        };
+        _buttons.Controls.AddRange(new Control[] { _secondary, _primary });
+        Controls.AddRange(new Control[]
+            { _mark, _title, _folder, _status, _bar, _detail, _logBox, _buttons });
+        Resize += (_, _) => LayoutUpdate();
+        DpiChanged += (_, _) => BeginInvoke(LayoutUpdate);
+        FormClosing += (_, e) =>
+        {
+            // The X mid-update means cancel, not vanish while files
+            // are being written; the terminal screen says what state
+            // the folder is in, then Close really closes.
+            if (_state != State.Updating || !_started) return;
+            e.Cancel = true;
+            _cts?.Cancel();
+        };
+        Shown += async (_, _) =>
+        {
+            LayoutUpdate();
+            if (_started) return;
+            _started = true;
+            await RunAsync();
+        };
+        LayoutUpdate();
+    }
+
+    private void LayoutUpdate()
+    {
+        if (ClientSize.Width <= 0) return;
+        int margin = S(28);
+        int width = ClientSize.Width - 2 * margin;
+        int footer = _buttons.LayoutAt(width);
+        _buttons.SetBounds(margin, ClientSize.Height - margin + S(8) - footer, width, footer);
+        int mark = S(44);
+        _mark.SetBounds(margin, S(24), mark, mark);
+        int x = margin + mark + S(14);
+        int headWidth = ClientSize.Width - x - margin;
+        _title.Width = headWidth; ((ResponsiveLabel)_title).FitHeight();
+        _title.SetBounds(x, S(22), headWidth, _title.Height);
+        _folder.Width = headWidth; ((ResponsiveLabel)_folder).FitHeight();
+        _folder.SetBounds(x, _title.Bottom + S(3), headWidth, _folder.Height);
+        int y = Math.Max(_mark.Bottom, _folder.Bottom) + S(20);
+        _status.Width = width; ((ResponsiveLabel)_status).FitHeight();
+        _status.SetBounds(margin, y, width, _status.Height); y += _status.Height + S(10);
+        _bar.SetBounds(margin, y, width, S(12)); y += S(20);
+        _detail.Width = width; ((ResponsiveLabel)_detail).FitHeight();
+        if (_detail.Text != "")
+        {
+            _detail.SetBounds(margin, y, width, _detail.Height);
+            y += _detail.Height + S(12);
+        }
+        _logBox.SetBounds(margin, y, width,
+            Math.Max(S(70), _buttons.Top - S(14) - y));
+        Ui.Repaint(this);
+    }
+
+    private void Log(string line)
+    {
+        _fileLog?.Write(line);
+        if (IsDisposed) return;
+        BeginInvoke(() => { if (!IsDisposed) _logBox.AppendText(line + Environment.NewLine); });
+    }
+
+    private void Phase(string status, string detail = "")
+    {
+        Log("=== " + status + " ===");
+        if (IsDisposed) return;
+        BeginInvoke(() =>
+        {
+            if (IsDisposed || _state != State.Updating) return;
+            _status.Text = status;
+            _detail.Text = detail;
+            LayoutUpdate();
+        });
+    }
+
+    private async Task RunAsync()
+    {
+        _state = State.Updating;
+        _cts = new CancellationTokenSource();
+        _primary.Visible = false;
+        _secondary.Text = "Cancel"; _secondary.Enabled = true;
+        _status.Text = "Starting…"; _detail.Text = "";
+        _bar.Set(null, indeterminate: true);
+        LayoutUpdate();
+        try
+        {
+            await UpdateAsync(_cts.Token);
+            _state = State.Finished;
+            _status.Text = Logic.DisplayName + " is installed.";
+            _detail.Text = "Models, output, History and settings were kept. Reopening PanGen…";
+            _bar.Set(100, indeterminate: false, done: true);
+            _primary.Text = "Launch " + Logic.AppName; _primary.Visible = true;
+            _secondary.Text = "Close";
+            AcceptButton = _primary;
+            LayoutUpdate();
+            // Clean and safe to reopen by itself: the old process is
+            // gone, its mutex with it, and Setup's own mutex never
+            // blocks the app.  If the launch itself fails, the button
+            // above is still here.
+            Launch();
+        }
+        catch (Exception e)
+        {
+            bool cancelled = e is OperationCanceledException;
+            Log(cancelled ? "Update cancelled." : "ERROR: " + e.Message);
+            _state = State.Failed;
+            _status.Text = cancelled ? "Update cancelled." : "The update hit a problem.";
+            _detail.Text = cancelled
+                ? "Nothing was deleted. Retry, or close this and start PanGen as it was."
+                : e.Message;
+            _bar.Freeze(failed: !cancelled);   // terminal is terminal (1.4)
+            _primary.Text = "Retry"; _primary.Visible = true;
+            _secondary.Text = "Close"; _secondary.Enabled = true;
+            AcceptButton = _primary;
+            LayoutUpdate();
+            _primary.Focus();
+        }
+        finally
+        {
+            _cts?.Dispose();
+            _cts = null;
+        }
+    }
+
+    private void Launch()
+    {
+        try
+        {
+            Process.Start(new ProcessStartInfo(Path.Combine(_root, Logic.AppName + ".exe"))
+            { UseShellExecute = true, WorkingDirectory = _root });
+            Close();
+        }
+        catch (Exception e)
+        {
+            _detail.Text = "The update finished, but PanGen could not be reopened from here ("
+                + e.Message + "). Start it from its shortcut or this folder.";
+            LayoutUpdate();
+        }
+    }
+
+    private async Task UpdateAsync(CancellationToken ct)
+    {
+        if (string.IsNullOrWhiteSpace(_request.InstallDir))
+            throw new IOException("Setup was asked to update, but no install folder was given. "
+                + "Run Setup normally and point it at your PanGen folder.");
+        string root = Path.GetFullPath(_request.InstallDir.Trim());
+        _root = root;
+        if (!File.Exists(Path.Combine(root, "install.json")))
+            throw new IOException("That folder is not a PanGen install (no install.json), so "
+                + "update mode will not touch it. Run Setup normally to install there.");
+        string target = Path.Combine(root, Logic.AppName + ".exe");
+        if (string.Equals(Path.GetFullPath(target), Path.GetFullPath(Paths.ExePath),
+                StringComparison.OrdinalIgnoreCase))
+            throw new IOException("Setup cannot replace the exe it is itself running as. "
+                + "Run the downloaded " + Logic.SetupFileName + " instead.");
+        _fileLog = new FileLog(root, "setup.log");
+        Log($"Updating {root} to {Logic.DisplayName} (program only).");
+
+        if (_request.WaitPid is { } pid && pid != Environment.ProcessId)
+        {
+            Phase("Waiting for PanGen to close…",
+                "Closing stops its backend and ComfyUI, so its files unlock.");
+            var deadline = DateTime.UtcNow + TimeSpan.FromMinutes(2);
+            while (PanGenStillRunning(pid))
+            {
+                ct.ThrowIfCancellationRequested();
+                if (DateTime.UtcNow >= deadline)
+                    throw new IOException("PanGen is still open after two minutes, so its files "
+                        + "are still locked. Close PanGen, then press Retry. "
+                        + "Your models, output and app-data are untouched.");
+                await Task.Delay(250, ct);
+            }
+        }
+        if (File.Exists(target))
+        {
+            try { using var _ = File.Open(target, FileMode.Open, FileAccess.ReadWrite, FileShare.None); }
+            catch (Exception e) when (e is IOException or UnauthorizedAccessException)
+            {
+                throw new IOException("PanGen is open in that folder. Close PanGen — closing "
+                    + "stops its backend and ComfyUI — then press Retry. "
+                    + "Your models, output and app-data are kept.");
+            }
+        }
+        // A proven backend left behind is stopped the same way normal
+        // Setup stops one, waiting for known jobs rather than killing
+        // work blindly; an unproven process on the port is left for
+        // the launcher's handshake to judge.
+        var processes = new PanGenProcesses(root, Log);
+        if (!await processes.StopBackendAsync(s => Phase(s), waitForJobs: true, ct))
+            Log("The process on PanGen's backend port was left running; "
+                + "the launcher's version handshake will judge it on Launch.");
+
+        var cfg = Install.ReadJson(root);
+        string? comfy = Install.Str(cfg, "comfy_dir");
+        if (comfy == null || !File.Exists(Path.Combine(comfy, "main.py")))
+            comfy = Install.FindComfyDir(root);
+        if (comfy == null)
+            throw new IOException("ComfyUI could not be found in that folder, so this is not a "
+                + "program-only update any more. Run Setup normally, point it at the same "
+                + "folder, and it will repair the install with finished downloads skipped.");
+        string? python = Install.Str(cfg, "python");
+        if (python == null || !File.Exists(python)) python = Install.FindPython(comfy);
+        if (python == null)
+            throw new IOException("ComfyUI's embedded Python could not be found next to ComfyUI. "
+                + "Run Setup normally, point it at the same folder, and it will repair the install.");
+        var packs = UpdateModels.Detected(comfy);
+        string profile = Install.Str(cfg, "profile") ?? "unknown";
+        Log($"Install: {profile} profile, ComfyUI at {comfy}.");
+        Log(packs.Count == 0
+            ? "No model packs detected; none will be downloaded by an update."
+            : "Models detected and left exactly as they are: "
+              + string.Join(", ", packs.Select(UpdateModels.Name))
+              + ". Finished files and partial downloads untouched.");
+        Phase("Checking this install…",
+            packs.Count == 0
+                ? "No models to touch. Only the program is replaced."
+                : "Models kept: " + string.Join(", ", packs.Select(UpdateModels.Name)) + ".");
+
+        // Pillow is the one core package, checked before any program
+        // file changes: an import that works is left alone, and a
+        // repair that fails aborts with the old PanGen still whole.
+        if (await Install.RunAsync(python, new[] { "-s", "-c", "import PIL" },
+                comfy, _ => { }, ct) != 0)
+        {
+            Phase("Installing Pillow…");
+            if (await Install.RunAsync(python, new[] { "-s", "-m", "pip", "install", "Pillow" },
+                    comfy, Log, ct) != 0)
+                throw new IOException("Installing Pillow failed, so the update stopped before "
+                    + "changing the program. See logs\\setup.log.");
+        }
+        ct.ThrowIfCancellationRequested();
+
+        Phase("Installing the program…");
+        // Stage the new exe beside the old one first and prove its
+        // size, so the swap itself is one move on the same volume
+        // rather than a long copy over a working program.
+        string staged = target + ".update-" + Guid.NewGuid().ToString("N");
+        try
+        {
+            File.Copy(Paths.ExePath, staged);
+            if (new FileInfo(staged).Length != new FileInfo(Paths.ExePath).Length)
+                throw new IOException("The new PanGen.exe did not copy completely, so the "
+                    + "update stopped. The old program is still there.");
+            ct.ThrowIfCancellationRequested();
+            foreach (string f in Install.ExtractPayload(root)) Log("  " + f);
+            File.Move(staged, target, overwrite: true);
+        }
+        finally
+        {
+            try { if (File.Exists(staged)) File.Delete(staged); } catch { }
+        }
+        Install.RemoveOldLaunchers(root, Log);
+        Directory.CreateDirectory(Path.Combine(root, "output"));
+        Install.RefreshUninstallRegistration(root);
+        Log($"Updated to {Logic.DisplayName}. install.json, ComfyUI, models, downloads, "
+            + "output and app-data were not rewritten.");
+    }
+
+    /// Is that exact PanGen still alive?  A recycled pid belonging to
+    /// something else is not PanGen, and must not make Setup wait.
+    private static bool PanGenStillRunning(int pid)
+    {
+        try
+        {
+            using var process = Process.GetProcessById(pid);
+            return !process.HasExited
+                && (process.ProcessName.Equals(Logic.AppName, StringComparison.OrdinalIgnoreCase)
+                    || process.ProcessName.Equals(Logic.OldAppName, StringComparison.OrdinalIgnoreCase));
+        }
+        catch { return false; }
+    }
+}
