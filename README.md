@@ -44,7 +44,10 @@ and are not the stable download.
    you cancel or close it. You can add more packs later in **Models**
    inside the app, or by running Setup again. FLUX.1 Fill (Paint an
    area) is unticked by default because it is big and licence-gated —
-   tick it only if you want painted-mask edits.
+   tick it only if you want painted-mask edits. The **All models**
+   button ticks every pack at once (all FLUX.1 quantizations included);
+   licence boxes still need your own tick, and packs already installed
+   start ticked when you run Setup again.
 4. **Open PanGen.** It is its own program window. Behind the scenes it
    starts ComfyUI (minimised) and a small local backend, so the first
    launch and first generation are slower while models load. Closing
