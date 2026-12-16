@@ -657,7 +657,7 @@ public sealed class NativeMainForm : Form
         _leftScroll.Controls.Add(_composer);
 
         // ---- actions ------------------------------------------------------
-        _go = new PanPlayButton("Generate", "skillet"); _go.BackColor = PanPaint.Primary; _go.ForeColor = Color.White;
+        _go = new PanPlayButton("Generate", "skillet") { Primary = true };
         _go.Font = Theme.Font(12f, bold: true);
         _go.Padding = new Padding(38, 11, 38, 11);
         _go.Click += async (_, _) => await GenerateAsync(onlyFailed: false);
