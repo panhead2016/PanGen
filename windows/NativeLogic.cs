@@ -34,17 +34,17 @@ public sealed class NativeSettings
     public int? UpscaleWidth { get; set; }
     public string UpscaleModel { get; set; } = "realesrgan";
     public string BackgroundMethod { get; set; } = "ai";
-    /// Just the logo: crop the empty transparent margins off the
+    /// Cut out a logo: crop the empty transparent margins off the
     /// finished PNG.  On by default, and an old settings file with
     /// no trim_logo key therefore loads exactly that way.
     public bool TrimLogo { get; set; } = true;
-    /// Edit / Just the logo / Create models, each its own pick and
+    /// Edit / Cut out a logo / Create models, each its own pick and
     /// never the wallpaper Model.  Null is a real value: nobody
     /// picked explicitly, so the backend's dynamic default decides
     /// (and a pack downloaded later can change it).  A string is an
     /// explicit pick, respected even when its files are missing.
     /// The three picks are never shared: choosing Qwen for Create
-    /// says nothing about Edit or Just the logo, or the reverse.
+    /// says nothing about Edit or Cut out a logo, or the reverse.
     public string? EditModel { get; set; }
     public string? LogoModel { get; set; }
     public string? CreateModel { get; set; }
@@ -205,7 +205,7 @@ public static class NativeEditModel
                "Checking the profile and installed models…");
 
     /// Only the pick this work can actually run, made concrete.
-    /// Edit pins Edit, Just the logo pins Logo, Create pins Create,
+    /// Edit pins Edit, Cut out a logo pins Logo, Create pins Create,
     /// and Auto pins whichever of Edit/Create the refreshed route
     /// landed on (or Edit when no route is known yet, when Edit is
     /// still a possible landing; Create is pinned only once the
@@ -250,7 +250,7 @@ public static class NativeEditModel
     }
 
     /// A saved prompt or queue written before these picks existed
-    /// ran Klein for Edit, Just the logo and Create, exactly -- an
+    /// ran Klein for Edit, Cut out a logo and Create, exactly -- an
     /// absent field there is history, not a dynamic default waiting
     /// to become Qwen.  (Old UI state is the opposite: absent stays
     /// dynamic, so launch restore never calls this.)  Auto gets
@@ -473,12 +473,12 @@ public static class NativeCatalog
 ///  - Create accepts the shapes, the fixed frames or Auto (= Square);
 ///    Original is refused, and an input image is ignored outright.
 ///  - Edit, Paint an area and Remove background are always the
-///    original size, Just the logo starts from that frame (trimming
+///    original size, Cut out a logo starts from that frame (trimming
 ///    the empty transparent margins is what may make the final PNG
 ///    smaller), and Upscale keeps the image's own shape -- the
 ///    backend only notes a picked frame as ignored -- so neither task
 ///    gets a size picker; OutputFor supplies the honest value.  Auto
-///    never routes to Just the logo: it is a mode panhead2016's dad picks
+///    never routes to Cut out a logo: it is a mode panhead2016's dad picks
 ///    on purpose, not a guess from prompt wording.
 ///  - Auto keeps the whole old catalog in Advanced, Original and the
 ///    shapes included, because which of them applies depends on
@@ -509,7 +509,7 @@ public static class NativeTasks
     /// The four tasks on the main screen, in screen order.  Auto is not
     /// one of them; it is tucked in Advanced.
     public static readonly string[] PrimaryTasks = { "wallpaper", "edit", "create", "upscale" };
-    /// Edit modes in screen order: a 2x2 grid, with Just the logo
+    /// Edit modes in screen order: a 2x2 grid, with Cut out a logo
     /// beside Whole image on the top row where a dad dropping a
     /// pinball screenshot finds it without hunting, and the two
     /// older tools under them.
@@ -575,19 +575,19 @@ public static class NativeTasks
 
     public static string TaskLabel(string task) => Task(task) switch
     {
-        "wallpaper" => "Make wallpaper",
-        "edit" => "Edit image",
-        "create" => "Create image",
+        "wallpaper" => "Wallpaper",
+        "edit" => "Edit",
+        "create" => "Create",
         "upscale" => "Upscale",
         _ => "Auto",
     };
 
     public static string EditModeLabel(string? editMode) => Key(editMode) switch
     {
-        "logo" => "Just the logo",
+        "logo" => "Cut out a logo",
         "mask_edit" => "Paint an area",
         "background" => "Remove background",
-        _ => "Whole image",
+        _ => "Change something",
     };
 
     /// Prefill the background prompt into an empty box only.  Anything
@@ -608,7 +608,7 @@ public static class NativeTasks
     };
 
     /// Whether Generate must refuse a blank prompt box for a route
-    /// the backend already decided.  Just the logo is deliberately
+    /// the backend already decided.  Cut out a logo is deliberately
     /// not here: its box is extra instructions, and leaving it blank
     /// is the whole one-press point.  Extend's blank box is the
     /// background-only run, and the deterministic tools have no
@@ -868,7 +868,7 @@ public static class NativeModelGuidance
                 // sentence is all that is known.
                 string what = kind switch
                 {
-                    "logo" => "Just the logo",
+                    "logo" => "Cut out a logo",
                     "create" => "Create",
                     _ => "Edit",
                 };
@@ -1267,9 +1267,9 @@ public sealed class NativeUiInfo
             Profile = prof,
             Presets = presets, CreatePlans = plans, FromServer = false,
             ProfileNote = prof == "12gb"
-                ? "12GB profile: Klein's text encoder runs on CPU, edits generate at about 1 MP (Safe 0.6 MP), and Create generates bigger than 8GB (1248 square, 1632x912 landscape) with tiled VAE and no --lowvram. Optional Qwen Edit (17.29 GB, unticked) does smarter Edit, Just the logo and Create at about 1 MP, slow and not yet run in PanGen on a real 3060; no Qwen wallpaper. Extend is FLUX.1 Fill Q3_K_S (Q6_K at 9.86 GB would spill on 12GB) with CPU text encoders and tiled VAE: iPhone 896x1952, iPad 1152x1536, ultrawide 2496x704, Mac 1632x1056, 16:9 frames 1760x992, all native. This is NOT full-res generation; the real photo is still composited back at final size. Untested on a real 3060 12GB yet."
+                ? "12GB profile: Klein's text encoder runs on CPU, edits generate at about 1 MP (Safe 0.6 MP), and Create generates bigger than 8GB (1248 square, 1632x912 landscape) with tiled VAE and no --lowvram. Optional Qwen Edit (17.29 GB, unticked) does smarter Edit, Cut out a logo and Create at about 1 MP, slow and not yet run in PanGen on a real 3060; no Qwen wallpaper. Extend is FLUX.1 Fill Q3_K_S (Q6_K at 9.86 GB would spill on 12GB) with CPU text encoders and tiled VAE: iPhone 896x1952, iPad 1152x1536, ultrawide 2496x704, Mac 1632x1056, 16:9 frames 1760x992, all native. This is NOT full-res generation; the real photo is still composited back at final size. Untested on a real 3060 12GB yet."
                 : gb16
-                ? "16GB+ profile: Qwen Extend generates the whole scene at about 1.75 MP a stage (Safe about 1 MP), staging automatically when a frame is too extreme for one pass. FLUX Fill Standard is full/working resolution built strip by strip — iPhone 1328x2864, iPad 1328x1760, ultrawide 3760x1056, Mac 3024x1968, 3840x2160, 2560x1440, 1920x1088 — and can be very slow. Direct 7680x2160 generation is never claimed. Edit and Just the logo default to the same Qwen pack when installed (no new download), with Klein (fast) beside it."
+                ? "16GB+ profile: Qwen Extend generates the whole scene at about 1.75 MP a stage (Safe about 1 MP), staging automatically when a frame is too extreme for one pass. FLUX Fill Standard is full/working resolution built strip by strip — iPhone 1328x2864, iPad 1328x1760, ultrawide 3760x1056, Mac 3024x1968, 3840x2160, 2560x1440, 1920x1088 — and can be very slow. Direct 7680x2160 generation is never claimed. Edit and Cut out a logo default to the same Qwen pack when installed (no new download), with Klein (fast) beside it."
                 : "8GB profile: Klein is the edit model (Qwen is not offered: its text encoder alone is 9.35 GB); Klein's text encoder runs on CPU and edits generate at about 1 MP (Safe 0.6 MP), so expect slower runs and keep system RAM free. Extend is FLUX.1 Fill Q3_K_S with CPU text encoders and tiled VAE: iPhone 768x1664, iPad 960x1280, ultrawide 2048x576, Mac 1360x880, 16:9 frames 1456x816, all native. This is NOT full-res generation; the real photo is still composited back at final size.",
         };
     }
@@ -1277,7 +1277,7 @@ public sealed class NativeUiInfo
 
 public static class NativePayload
 {
-    /// The tool knobs a route or job body carries.  Just the logo is
+    /// The tool knobs a route or job body carries.  Cut out a logo is
     /// the one shape that differs, and on purpose: it sends
     /// trim_logo and no background_method at all, because which
     /// background removal runs after stage 1 is the backend's call,
@@ -1331,7 +1331,7 @@ public static class NativePayload
 
     /// The shared half of a /unified body.  steps is omitted entirely when
     /// blank (auto), never sent as null -- the workers test presence.
-    /// A Just the logo job also settles the knobs that do not apply to
+    /// A Cut out a logo job also settles the knobs that do not apply to
     /// it before anything is sent: the best-effort transparent
     /// companion (the final PNG already is the transparent one), the
     /// 7680 Extend resize and also-make frames are off in the body and
@@ -1485,7 +1485,7 @@ public static class NativeText
         bool indeterminate = NativeJson.Bool(q, "indeterminate") == true;
         string phase = NativeJson.Str(q, "phase") ?? "";
         // The phases a sampler can still be on its way in.  Anything
-        // else -- Just the logo's background removal, a BiRefNet run
+        // else -- Cut out a logo's background removal, a BiRefNet run
         // -- has no sampler steps coming, however many the finished
         // stage had.
         bool sampling = phase is "" or "starting" or "planned" or "generating";
@@ -1506,7 +1506,7 @@ public static class NativeText
                 ? "Phase " + phase
                 : $"Candidate {NativeJson.Int(q, "candidate")} of {NativeJson.Int(q, "candidates")}",
         };
-        // A stage with no sampler steps to count (Just the logo's
+        // A stage with no sampler steps to count (Cut out a logo's
         // background removal, say) still belongs to one candidate
         // of several, and the phase alone never said which.
         if (indeterminate && NativeJson.Int(q, "candidates") is { } many and > 1)
@@ -1547,7 +1547,7 @@ public static class NativeText
         JsonObject? Model(string? key) => models?.OfType<JsonObject>()
             .FirstOrDefault(m => NativeJson.Str(m, "key") == key);
         var chosen = Model(s.Model);
-        // Whole image and Just the logo read the backend's own
+        // Whole image and Cut out a logo read the backend's own
         // edit_plan whole -- model, budget, native estimate, grid
         // and fixed steps -- so this window mirrors no geometry at
         // all.  A route with no plan can only be an older backend,
@@ -1938,7 +1938,7 @@ public static class NativeDelete
 
     /// Every output name one delete really removed: the card's own
     /// file, plus whatever companions the backend reports -- a
-    /// best-effort transparent version, a Just the logo Klein
+    /// best-effort transparent version, a Cut out a logo Klein
     /// intermediate, or a plain list of deleted files.  Read
     /// generically, because the window's job is only to stop
     /// pointing at missing PNGs, whichever name the backend gave
@@ -2250,7 +2250,7 @@ public static class NativeRerun
         // prompt actually sent carries the theme, style and
         // background, so that is the one Create can rerun.  Everything
         // else keeps the user's prompt, never the backend's dressed-up
-        // copy -- Just the logo above all, where the box holds only his
+        // copy -- Cut out a logo above all, where the box holds only his
         // extra instructions and blank is a real answer.
         string prompt = route == "logo" && !justLogo
                 && NativeJson.Str(entry, "prompt_sent") is { } sent
@@ -2293,13 +2293,13 @@ public static class NativeRerun
         var s = rerun.Settings;
         string task = rerun.Route switch
         {
-            "extend" => "Make wallpaper",
-            "logo" => "Just the logo",
+            "extend" => "Wallpaper",
+            "logo" => "Cut out a logo",
             "mask_edit" => "Paint an area",
             "background" => "Remove background",
             "upscale" => "Upscale",
-            "create" => "Create image",
-            _ => "Edit image",
+            "create" => "Create",
+            _ => "Edit",
         };
         string size = rerun.Route switch
         {
@@ -2519,14 +2519,14 @@ public static class NativeJobResume
 /// or seed.  The route filter is the backend route, never a guess --
 /// with one entry-level exception, because "logo" has meant two
 /// jobs: the pre-unified Logo screen (a Create, wide/tall shapes and
-/// all) and Just the logo.  IsJustLogo tells them apart from what
+/// all) and Cut out a logo.  IsJustLogo tells them apart from what
 /// the entry itself recorded, so an old created logo stays under
 /// Created and reruns as Create, and a new one never does.
 public static class NativeHistoryFilter
 {
     private static string Key(string? value) => (value ?? "").Trim().ToLowerInvariant();
 
-    /// A Just the logo entry, as the backend records one: route
+    /// A Cut out a logo entry, as the backend records one: route
     /// "logo" with the logo action and trim choice in its settings,
     /// the "logo" output token, and its stage-1 intermediate.  Any one
     /// of those marks it; a legacy Logo entry has none of them (its
@@ -2553,9 +2553,9 @@ public static class NativeHistoryFilter
         var other => other == "" ? "Result" : other,
     };
 
-    /// The label one entry is shown under, Just the logo included.
+    /// The label one entry is shown under, Cut out a logo included.
     public static string EntryLabel(JsonObject entry) =>
-        IsJustLogo(entry) ? "Just the logo" : RouteLabel(NativeJson.Str(entry, "route"));
+        IsJustLogo(entry) ? "Cut out a logo" : RouteLabel(NativeJson.Str(entry, "route"));
 
     /// What stands in for a blank prompt, by job: a logo run with no
     /// extra instructions was not "background only", and neither was
@@ -2698,7 +2698,7 @@ public static class NativeHistoryRestore
         a.Intersect(b).Any();
 
     /// The card kind one history entry is shown as, from what the
-    /// entry itself recorded: Just the logo told apart from the
+    /// entry itself recorded: Cut out a logo told apart from the
     /// legacy Logo screen exactly as the History filter does it,
     /// the pre-unified screens as Create, and a route this window
     /// does not know as a plain Result rather than a guessed edit.
@@ -2876,6 +2876,9 @@ public sealed class NativeUiState
     public bool Maximized { get; set; }
     /// False only in a 1.0 ui-state file, which predates the field.
     public bool TrainingPromptDefaultMigrated { get; set; }
+    public bool? Animations { get; set; }
+    public bool? CompletionSound { get; set; }
+    public bool? BestQuality { get; set; }
 }
 
 public static class NativeUiStateStore

@@ -1677,6 +1677,16 @@ public sealed class NativeCard : Panel
     /// session, so the Earlier results heading can go when the
     /// last of them is trimmed or deleted.
     public bool Restored { get; set; }
+    public string TitleText = "";
+    public string MetaText = "";
+    public string FileName = "";
+    public string Kind = "";
+    public bool IsNew;
+    public bool Favorite;
+    public System.Text.Json.Nodes.JsonObject? Result;
+    public object? Before;
+    public System.Collections.Generic.List<(string Text, System.Func<System.Threading.Tasks.Task> Work, bool Danger)> Actions = new();
+    public NativeImagePreview? Picture;
 
     public NativeCard()
     {
@@ -1687,14 +1697,32 @@ public sealed class NativeCard : Panel
         Padding = new Padding(16);
     }
 
+    private bool _hover;
+    protected override void OnMouseEnter(EventArgs e) { _hover = true; Invalidate(); base.OnMouseEnter(e); }
+    protected override void OnMouseLeave(EventArgs e) { _hover = false; Invalidate(); base.OnMouseLeave(e); }
     protected override void OnPaint(PaintEventArgs e)
     {
         var g = e.Graphics;
         g.SmoothingMode = SmoothingMode.AntiAlias;
         PanPaint.FillBackdrop(g, this);
-        PanPaint.Surface(g, ClientRectangle, PanPaint.Scale(this, 14f),
-            BackColor.A > 0 ? BackColor : Theme.Panel, Theme.Line,
-            Math.Max(1f, PanPaint.Scale(this, 1f)));
+        int lift = PanMotion.Enabled && _hover ? PanPaint.Px(this, 2) : 0;
+        PanPaint.Surface(g, new Rectangle(0,-lift,Width,Height), PanPaint.Scale(this, 14f),
+            BackColor.A > 0 ? BackColor : Theme.Panel,
+            IsNew ? Theme.Accent : _hover ? PanPaint.HoverLine : Theme.Line,
+            Math.Max(1f, PanPaint.Scale(this, IsNew ? 2.5f : 1f)));
+        if (IsNew)
+        {
+            using var f = Theme.Font(8.5f, bold: true);
+            var r = new Rectangle(PanPaint.Px(this,8), PanPaint.Px(this,8)-lift, PanPaint.Px(this,44), PanPaint.Px(this,22));
+            PanPaint.Surface(g, r, r.Height/2f, PanPaint.Primary, null);
+            TextRenderer.DrawText(g, "NEW", f, r, Color.White, TextFormatFlags.HorizontalCenter|TextFormatFlags.VerticalCenter|TextFormatFlags.NoPrefix);
+        }
+        if (Favorite)
+        {
+            using var f = Theme.Font(13f, bold: true);
+            TextRenderer.DrawText(g, "⭐", f, new Rectangle(Width-PanPaint.Px(this,34), PanPaint.Px(this,4)-lift, PanPaint.Px(this,30), PanPaint.Px(this,28)),
+                Color.Gold, TextFormatFlags.HorizontalCenter|TextFormatFlags.NoPrefix);
+        }
     }
 }
 

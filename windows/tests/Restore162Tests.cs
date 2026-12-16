@@ -112,7 +112,7 @@ public static class Restore162Tests
               && NativeHistoryRestore.IdentityKeys(new JsonObject()).Length == 0,
               "1.6.2 restore: resumed arrival matches its restored card by id or name, others do not");
 
-        // Kinds, from the record: Just the logo is not the legacy
+        // Kinds, from the record: Cut out a logo is not the legacy
         // Logo screen, and an unknown route is a plain Result.
         var logo = Entry("logo.png", "logo");
         logo["output"] = "logo"; logo["intermediate_file"] = "logo-klein.png";

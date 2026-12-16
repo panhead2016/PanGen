@@ -42,7 +42,7 @@ def _install(root, *names, partial=()):
 
 class CatalogTests(unittest.TestCase):
     def test_version_and_12gb_pack_exact(self):
-        self.assertEqual(w.VERSION, "1.6.5")
+        self.assertEqual(w.VERSION, "2.0")
         pack = w.MODEL_PACKS["qwen_edit"]
         self.assertEqual(pack["label"], "Qwen 2.1 Edit (12GB)")
         self.assertEqual(pack["profiles"], ["12gb"])
@@ -58,7 +58,7 @@ class CatalogTests(unittest.TestCase):
             self.assertIn(words, pack["description"])
         outpaint = w.MODEL_PACKS["qwen_outpaint"]
         self.assertEqual(outpaint["label"], "Qwen 2.1 Outpaint")
-        self.assertIn("Edit and Just the logo", outpaint["description"])
+        self.assertIn("Edit and Cut out a logo", outpaint["description"])
         self.assertEqual([f["shared"] for f in outpaint["files"]],
                          [True, True, True, False, False])
 

@@ -49,7 +49,7 @@ class PanGen11Tests(unittest.TestCase):
         return root, {"comfy_dir": str(root)}
 
     def test_default_labels_stable_ids_and_fallbacks(self):
-        self.assertEqual(w.VERSION, "1.6.5")
+        self.assertEqual(w.VERSION, "2.0")
         self.assertEqual(w.DEFAULT_WALLPAPER_MODEL["16gb"],
                          "qwen_v2_training_prompt")
         self.assertEqual(w.WALLPAPER_MODEL_ORDER["16gb"][:3],
@@ -143,11 +143,11 @@ class PanGen11Tests(unittest.TestCase):
         sidecar = json.loads(
             w._sidecar_file(result["result_id"]).read_text())
         self.assertEqual((sidecar["version"], sidecar["model_key"]),
-                         ("1.6.5", "qwen_v2_training_prompt"))
+                         ("2.0", "qwen_v2_training_prompt"))
         entry = w.load_history()[0]
         self.assertEqual((entry["version"], entry["model_key"],
                           entry["settings"]["model"]),
-                         ("1.6.5", "qwen_v2_training_prompt",
+                         ("2.0", "qwen_v2_training_prompt",
                           "qwen_v2_training_prompt"))
 
     def test_old_history_version_and_route_are_not_rewritten(self):
@@ -162,7 +162,7 @@ class PanGen11Tests(unittest.TestCase):
                           "model_key": "qwen_v2_training_prompt"},
                          {}, data_dir=data)
         entries = json.loads((data / "history.json").read_text())
-        self.assertEqual(entries[0]["version"], "1.6.5")
+        self.assertEqual(entries[0]["version"], "2.0")
         self.assertEqual(entries[1], old)
 
     def test_about_copy_has_no_actual_name(self):

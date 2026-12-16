@@ -7,9 +7,9 @@ A panhead2016 production from Panhead Industries. All rights reserved, and sever
 - **0.1–0.24** are retroactive numbers for the development builds made before PanGen had proper version numbers.
 - Each separately packaged and delivered rebuild gets its own 0.x number, including builds that turned out broken and separately delivered hotfixes. Plans, research, and unbuilt ideas do not get version numbers.
 - **1.0** was the first numbered release.
-- **1.1, 1.2, 1.3, 1.4, 1.5, 1.5.1, 1.6, 1.6.1, 1.6.2, 1.6.3, 1.6.4, 1.6.5…** are smaller releases and bugfixes. An AMD **1.6-beta.1** pre-release also exists; stable 1.6 was Qwen Edit, 1.6.1 fixed the upscale, 1.6.2 restores the results pane and adds a plain-background repetition check, 1.6.3 fixes that check's missed band shape, 1.6.4 changes the plain-background method itself, 1.6.5 adds Qwen Create, and the next AMD beta will be **1.7-beta**.
-- **2.0** will be the next major release.
-- These notes end at **PanGen 1.6.5**.
+- **1.1, 1.2, 1.3, 1.4, 1.5, 1.5.1, 1.6, 1.6.1, 1.6.2, 1.6.3, 1.6.4, 1.6.5…** are smaller releases and bugfixes. An AMD **1.6-beta.1** pre-release also exists; stable 1.6 was Qwen Edit, 1.6.1 fixed the upscale, 1.6.2 restores the results pane and adds a plain-background repetition check, 1.6.3 fixes that check's missed band shape, 1.6.4 changes the plain-background method itself, 1.6.5 adds Qwen Create, **2.0** is the sidebar/grid rework, and the existing AMD **1.7-beta.1** pre-release stays as-is (not renumbered).
+- **2.0** is the current major release.
+- These notes end at **PanGen 2.0**.
 
 Model weights have always downloaded separately rather than being bundled with the program. Outputs are PNG.
 
@@ -593,5 +593,24 @@ Create image is no longer Klein-only. It gets the same visible Qwen / Klein (fas
 - **Qwen Create has not been run in PanGen on a real GPU yet** — quality, speed and VRAM on 16 GB, and the reduced 12 GB route, are unproven until tested. No claim of perfect. The proof is a Create on a real card judged beside Klein at the same prompt and seed, plus a fixed-frame size check.
 
 ---
+
+## 2.0 — The sidebar, the grid, and the wiggling skillet
+**December 16, 2026**
+
+People were confused by the buttons, so the whole window was reworked around concepts panhead2016 picked: sidebar plus results grid, plain names, and playful hover animations. No generation, model or prompt changes beyond UI routing — the 1.6.4 plain-background method, Qwen Edit/Create, PNG-only output and full-resolution upscale state are untouched.
+
+### Changed
+- **Sidebar**: Wallpaper / Edit / Create / Upscale on the left, History / Saved prompts / Models / Help & limits / Settings at the bottom. Icons animate on hover — the Settings gear spins, the History clock winds back, the Models box bounces, the Generate skillet wiggles; buttons lift and press, result tiles lift and tilt. **Settings** toggles animations and the completion sound (sound on by default).
+- **Best quality** is one on/off switch instead of model names on the main screen: on is Qwen, off is fast Klein, and PanGen picks per task. Forcing a specific model lives in **More options** (renamed from Details & advanced). 8/12 GB defaults stay honest and a missing model still refuses plainly with no silent substitution.
+- **Results grid**: small previews fill the right side. Generate creates a progress tile in the grid immediately (batch shows queued tiles and counts, Pause stays); a finished image pops in top-left with a **NEW** badge and outline, a toast, a taskbar flash and an optional ding, so completion is impossible to miss. Click a preview and a detail panel slides in (grid stays) with Upscale, Open folder, Before/after, Make another size and Delete.
+- **Upscale on everything**: every finished image gets Upscale in its detail panel and right-click menu — ultrawide one-click 7680x2160, others 2x/4x (7680 wide where sensible) — using the 1.6.1 full-resolution state, plain fallback disclosed.
+- **Plain names**: Edit choices are Change something / **Cut out a logo** (renamed from Just the logo everywhere user-facing; internal ids and old History still work) / Remove background / Paint an area. Create is words plus Square/Tall/Wide. First open shows “Make your first wallpaper” instead of a wall of buttons, without hiding restored results.
+- **Drop anywhere**: dragging over the window glows it with a wiggling skillet and the current task/size/quality. Right-click a result for Upscale, Make another size, Edit this, Favorite, Open folder, Copy image and Delete. ⭐ Favorites and search filter the grid (and History keeps its filters, Cut out a logo included), Ctrl+V pastes a photo, Spacebar opens the selected preview big.
+- **Installer redesign**: dark charcoal-navy, skillet welcome, three steps with progress dots — 1 Where it lives (existing install card: your models & history stay, or pick a folder), 2 Graphics card auto-detected with plain names, 3 Models with sizes and only what's needed ticked — then install progress and a big Launch PanGen skillet button. All safety preserved: install-detection priority, same-folder preservation, downgrade/beta refusal, segmented resumable downloads, terminal progress gate, uninstaller never deletes user data.
+- Everything else stays: batch/resume, History search/rerun/delete, latest-60 restore, output folder strip, Models/storage, updater, silly About/patch notes, closing stops the backend, terminal progress, exact drop text “Drop an image or a whole folder here”.
+- Version 2.0 everywhere, including Windows metadata 2.0.0. AMD 1.7-beta.1 and Mac betas are untouched and need a deliberate port of this UI later; they were not renumbered.
+
+### QA and honest limits
+- QA counts and Wine renders are recorded in the release notes for this build; Wine is not real Windows. Hover animation feel, taskbar flash/ding, drag-over glow, detail-panel slide, grid scrolling with 60 restored tiles, and the installer steps still need a real Windows check. No claim of perfect.
 
 © Panhead Industries. All rights reserved, and several lefts too. No pans were harmed. Third-party models and software remain their owners', under their own licences.

@@ -5,7 +5,7 @@ The invisible local backend for the native Windows app.  It answers only
 that program on 127.0.0.1 (JSON and image files, never a webpage, and it
 never opens anything itself) and sends workflows to a local ComfyUI
 instance.  Qwen-Image 2.1 (16GB, and an optional 12GB pack) or FLUX.2 Klein
-handles reference edits and Just the logo; Klein alone does text-to-image
+handles reference edits and Cut out a logo; Klein alone does text-to-image
 creation, and Qwen 2.1 Outpaint or FLUX.1 Fill handles specialised extension,
 where the whole source photo is fitted without cropping and composited
 back over its exact final-frame rectangle afterwards.  FLUX.1 Fill also
@@ -61,9 +61,9 @@ COMFY_URL = os.environ.get("COMFYUI_URL", "http://127.0.0.1:8188").rstrip("/")
 HOST = "127.0.0.1"
 PORT = int(os.environ.get("WALLPAPER_APP_PORT", "8765"))
 # The one backend version.  The native program carries the same release
-# as Windows metadata 1.6.5.0; BACKEND_BUILD below still distinguishes
+# as Windows metadata 2.0.0; BACKEND_BUILD below still distinguishes
 # stale code within a version, because a version string alone cannot.
-VERSION = "1.6.5"
+VERSION = "2.0"
 
 # This file's hash, taken once at import.  The launcher hashes the
 # installed app/wallpaper_app.py on disk and compares, so a backend left
@@ -506,7 +506,7 @@ BACKGROUND_MODEL_FOLDER = "background_removal"  # under ComfyUI models/
 BACKGROUND_MODEL_URL = ("https://github.com/danielgatis/rembg/releases/"
                         "download/v0.0.0/" + BACKGROUND_MODEL_FILE)
 TOOL_ACTIONS = ("mask_edit", "upscale", "background", "logo")
-# "Just the logo" (1.3): Klein isolates the logo on one of the key
+# "Cut out a logo" (1.3): Klein isolates the logo on one of the key
 # colours the cleanup below already supports, then that background is
 # removed in the same job.  Trimming keeps this much fully transparent
 # padding around the visible logo, clamped to the canvas.
@@ -747,7 +747,7 @@ def resolve_wallpaper_model(requested=None, profile=None, cfg=None):
         raise ValueError(
             f'"{option["label"]}" is not installed{detail}. '
             f'Download or resume "{option["installer_toggle"]}" in Models, or '
-            f"run PanGen-Setup-1.6.5.exe again and turn it on there. "
+            f"run PanGen-Setup-2.0.exe again and turn it on there. "
             f"Installed wallpaper models: {installed}.")
     return option
 
@@ -924,12 +924,12 @@ def require_klein(cfg=None):
             f"picked for Klein, and Create, cannot run.{detail} "
             "Qwen Edit is unaffected when its own pack is installed. "
             "Download or resume Klein in Models, "
-            f"or run PanGen-Setup-1.6.5.exe again and turn on "
+            f"or run PanGen-Setup-2.0.exe again and turn on "
             f'"{KLEIN_INSTALLER_TOGGLE}".')
     return True
 
 # ---------------------------------------------------------------------------
-# Edit / Just the logo models (1.6).  The backend owns this catalog
+# Edit / Cut out a logo models (1.6).  The backend owns this catalog
 # whole -- keys, labels, installed state, packs, licences, sizes and
 # steps -- so the window never mirrors the geometry or guesses which
 # model a dynamic default means.  Qwen is the base Qwen-Image 2.1
@@ -1113,7 +1113,7 @@ def _edit_model_note(model_key, profile, installed=None):
              "Not installed yet: optional 17.29 GB pack in Models. "
              if installed is False else "Optional 17.29 GB pack. ")
     return ("Smarter instructions and text, slower. " + state +
-            "Edit, Just the logo and Create only, about 1 MP; 32 GB RAM "
+            "Edit, Cut out a logo and Create only, about 1 MP; 32 GB RAM "
             "tested, 16 GB untested, and not yet run in PanGen on a "
             "real 3060. The whole frame is regenerated.")
 
@@ -1258,9 +1258,9 @@ def resolve_create_model(requested=None, profile=None, cfg=None):
 def default_edit_model_key(kind="edit", profile=None, cfg=None, models=None):
     """The dynamic default for a pick nobody made explicitly.
 
-    16GB: Qwen for Whole image and Just the logo when the trio is
+    16GB: Qwen for Whole image and Cut out a logo when the trio is
     really installed, else Klein.  12GB: Klein stays the Whole-image
-    default (fast, proven), but Just the logo defaults to Qwen once
+    default (fast, proven), but Cut out a logo defaults to Qwen once
     the optional pack is installed -- lettering is exactly what it
     was downloaded for.  8GB: Klein, the only row there is.  Only a
     proven True counts as installed here; unknown never promotes
@@ -1314,7 +1314,7 @@ def resolve_edit_model(requested=None, kind="edit", profile=None, cfg=None):
         raise ValueError(
             f'"Qwen" is not installed{detail}. Download or resume '
             f'"{option["pack_label"]}" in Models, or run '
-            f"PanGen-Setup-1.6.5.exe again and turn it on there. "
+            f"PanGen-Setup-2.0.exe again and turn it on there. "
             "PanGen will not quietly use Klein instead.")
     return option
 
@@ -1387,7 +1387,7 @@ def preset_from_prompt(prompt=""):
 
 
 def _trim_logo_option(value=None):
-    """Just the logo trims by default; only a real bool says otherwise."""
+    """Cut out a logo trims by default; only a real bool says otherwise."""
     if value is None:
         return True
     if not isinstance(value, bool):
@@ -1511,7 +1511,7 @@ def decide_route(has_image, action="auto", output="auto", prompt="",
     if action in TOOL_ACTIONS:
         labels = {"mask_edit": "Paint area", "upscale": "Upscale",
                   "background": "Remove background",
-                  "logo": "Just the logo"}
+                  "logo": "Cut out a logo"}
         if not has_image:
             raise ValueError(f"Add an image first — {labels[action]} "
                              "needs one.")
@@ -1629,7 +1629,7 @@ def decide_route(has_image, action="auto", output="auto", prompt="",
                     "edit_model_key": model["key"],
                     "edit_model_label": model["label"],
                     "logo_model_key": model["key"], "edit_plan": plan,
-                    "note": ("Just the logo, one press, two stages — "
+                    "note": ("Cut out a logo, one press, two stages — "
                              + (f"1 of 2 Qwen isolates the main logo "
                                 f"({plan['steps']} steps, slower, better "
                                 "with lettering) " if qwen else
@@ -2477,7 +2477,7 @@ def choose_logo_key_colour(image):
 
 
 def logo_extraction_prompt(key_kind, extra=""):
-    """The built-in Klein prompt for Just the logo, plus the user's own
+    """The built-in Klein prompt for Cut out a logo, plus the user's own
     optional instructions verbatim when they typed any."""
     label, hex_colour, _colour = LOGO_KEY_COLOURS[key_kind]
     prompt = (
@@ -2504,7 +2504,7 @@ def logo_extraction_prompt(key_kind, extra=""):
 
 
 def qwen_logo_extraction_prompt(key_kind, extra=""):
-    """Qwen's Just the logo prompt: fidelity first, same place, same size.
+    """Qwen's Cut out a logo prompt: fidelity first, same place, same size.
 
     Unlike Klein's centre-and-margin wording, Qwen is told to keep the
     logo exactly where and how big it already is -- the least change
@@ -5909,7 +5909,7 @@ def unique_output_name(name, output_dir=None, avoid_names=(), also_folders=()):
 
     def family(candidate):
         # A result and both companions it can ever have: the advanced
-        # transparent copy and Just the logo's opaque Klein
+        # transparent copy and Cut out a logo's opaque Klein
         # intermediate.  None of the three may already be known,
         # reserved or on disk, and all three are reserved together, so
         # an intermediate can never collide with -- or be reused as --
@@ -6154,7 +6154,7 @@ def safe_output_files(names, output_dir=None, data_dir=None, default_dir=None):
 def write_batch_zip(names, destination, output_dir=None, data_dir=None,
                     default_dir=None):
     """Zip the listed batch PNGs plus their JSON sidecars, wherever
-    History recorded each one.  A Just the logo result brings its
+    History recorded each one.  A Cut out a logo result brings its
     recorded opaque Klein intermediate too -- recorded names only, a
     strict basename sitting directly in the final's own folder, never
     a same-named file elsewhere.  Written to a temp file on disk, so
@@ -7059,7 +7059,7 @@ def record_history(info, payload=None, data_dir=None):
     if info.get("kind") == "create" and info.get("create_model_key"):
         settings["create_model"] = info["create_model_key"]
     if info.get("output") == "logo":
-        # Just the logo, not the legacy text-to-image logo (whose
+        # Cut out a logo, not the legacy text-to-image logo (whose
         # output is a shape): Rerun restores the explicit action and
         # the trim choice that actually ran, whatever the composer
         # happened to send beside them.
@@ -7222,7 +7222,7 @@ def delete_result(name, entry_id=None, output_dir=None, data_dir=None):
     the output folder -- never a source photo, a model, a dotfile, a
     path, or a symlink out of output/.  Its app-data sidecar and cached
     thumbnail go with it, and so do a transparent companion and a
-    Just the logo Klein intermediate recorded on the same history
+    Cut out a logo Klein intermediate recorded on the same history
     entry (leaving either would strand a file no history row points
     at), unless another entry owns that file as its own result.  A
     file already gone still loses its history row.
@@ -7641,7 +7641,7 @@ MODEL_PACKS = {
     "qwen_outpaint": {
         "label": "Qwen 2.1 Outpaint",
         "description": ("Recommended 16GB Qwen pack, about 17.6 GB: "
-                        "Edit and Just the logo from the base model, plus "
+                        "Edit and Cut out a logo from the base model, plus "
                         "Extend with Qwen v2 staged ausboss Outpaint LoRA "
                         "v2 by default, the Qwen v2 · Original fallback, "
                         "and the older v1 big zoom-out (test). Core "
@@ -7677,7 +7677,7 @@ MODEL_PACKS = {
     },
     "qwen_edit": {
         "label": "Qwen 2.1 Edit (12GB)",
-        "description": ("Optional smarter Edit, Just the logo and Create on 12GB, "
+        "description": ("Optional smarter Edit, Cut out a logo and Create on 12GB, "
                         "17.29 GB: the base Qwen trio only, no outpaint "
                         "LoRA and no wallpaper. About 1 MP, slow, measured "
                         "on real RTX 3060 12GB cards in ComfyUI with 32 GB "
@@ -7718,7 +7718,7 @@ MODEL_PACKS = {
         "the ComfyUI-GGUF node."),
     "flux2_klein_4b": {
         "label": KLEIN_INSTALLER_TOGGLE,
-        "description": ("Fast Edit, Just the logo and Create (Paint an area needs FLUX.1 Fill), about 12.5 GB. Core ComfyUI "
+        "description": ("Fast Edit, Cut out a logo and Create (Paint an area needs FLUX.1 Fill), about 12.5 GB. Core ComfyUI "
                         "nodes only."),
         "licence": {"name": "Apache 2.0", "text": "Open licence.",
                     "url": "https://huggingface.co/black-forest-labs/FLUX.2-klein-4B",
@@ -8105,7 +8105,7 @@ def model_packs_status(comfy_dir=None, packs=None, profile=None):
         "message": ("" if available else
                     "install.json does not point at a ComfyUI folder this "
                     "app can see, so model files cannot be listed or "
-                    "downloaded here. Run PanGen-Setup-1.6.5.exe first."),
+                    "downloaded here. Run PanGen-Setup-2.0.exe first."),
         "packs": result,
     }
 
@@ -8888,7 +8888,7 @@ def start_model_download(key, licence_accepted=False, comfy_dir=None,
     comfy = _comfy_dir(comfy_dir)
     if not comfy or not comfy.is_dir():
         raise ValueError("install.json does not point at a ComfyUI folder "
-                         "this app can see. Run PanGen-Setup-1.6.5.exe "
+                         "this app can see. Run PanGen-Setup-2.0.exe "
                          "first.")
     if pack.get("profiles") and profile not in pack["profiles"]:
         raise ValueError(f"{pack['label']} is for the "
@@ -8987,7 +8987,7 @@ def resolve_mask_model(requested=None, profile=None, cfg=None):
                 "Masked edit needs FLUX.1 Fill, and no FLUX Fill model "
                 "is installed. FLUX.2 Klein and Qwen cannot do a painted "
                 f'mask in this app. Download or resume "{toggle}" in Models, or '
-                f'run PanGen-Setup-1.6.5.exe again and turn on '
+                f'run PanGen-Setup-2.0.exe again and turn on '
                 f'"{toggle}".')
     comfy = _comfy_dir(cfg=cfg)
     if comfy and comfy.is_dir():
@@ -9509,7 +9509,7 @@ def require_upscale_model(key=None, cfg=None):
             f"({model['file']} is {status['state']} in ComfyUI "
             f"models/upscale_models), so AI upscale cannot run. "
             f'Download "{UPSCALE_INSTALLER_TOGGLE}" in Models, or run '
-            f"PanGen-Setup-1.6.5.exe again and turn on "
+            f"PanGen-Setup-2.0.exe again and turn on "
             f'"{UPSCALE_INSTALLER_TOGGLE}".')
     return model
 
@@ -9523,7 +9523,7 @@ def require_background_model(cfg=None):
         raise ValueError(
             "install.json does not point at a ComfyUI folder this app "
             f'can see, so the "{BACKGROUND_INSTALLER_TOGGLE}" model '
-            "cannot be found. Run PanGen-Setup-1.6.5.exe first.")
+            "cannot be found. Run PanGen-Setup-2.0.exe first.")
     if not status["installed"]:
         raise ValueError(
             f'"{BACKGROUND_INSTALLER_TOGGLE}" is not installed '
@@ -9531,7 +9531,7 @@ def require_background_model(cfg=None):
             f"models/{BACKGROUND_MODEL_FOLDER}), so the AI cutout "
             f'cannot run. Download "{BACKGROUND_INSTALLER_TOGGLE}" in '
             "Models (about 224 MB, plus the CPU onnxruntime package), "
-            "or run PanGen-Setup-1.6.5.exe again and turn on "
+            "or run PanGen-Setup-2.0.exe again and turn on "
             f'"{BACKGROUND_INSTALLER_TOGGLE}". The solid-background '
             "flood fill works without it.")
     return Path(status["path"])
@@ -9540,7 +9540,7 @@ def require_background_model(cfg=None):
 def _installed_background_model(cfg=None):
     """The installed BiRefNet file, or None -- never a refusal.
 
-    Just the logo checks this before Klein runs: a missing or partial
+    Cut out a logo checks this before Klein runs: a missing or partial
     pack is a disclosed key-cleanup / flood-fill fallback in the route
     note and the result, not a failure discovered after a GPU pass.
     The same catalog status Models uses decides, so a still-downloading
@@ -9671,7 +9671,7 @@ def _job_worker(job_id, payload):
                 f'"{model["installer_toggle"]}" is not installed, so '
                 f'Make wallpaper cannot run. Download '
                 f'"{model["installer_toggle"]}" in Models, or run '
-                f'PanGen-Setup-1.6.5.exe again and turn it on there.')
+                f'PanGen-Setup-2.0.exe again and turn it on there.')
         mode_key = resolve_mode_key(
             preset_key, payload.get("resolution") or payload.get("mode"),
             engine=model.get("engine", "flux"))
@@ -9800,7 +9800,7 @@ def _job_worker(job_id, payload):
 
 
 def _klein_worker(job_id,payload,kind):
-    # Create runs here too (1.6.5): Klein, or Qwen text-to-image
+    # Create runs here too (2.0): Klein, or Qwen text-to-image
     # when picked/defaulted -- one worker so attempts, seeds, OOM
     # Safe retry, exact final sizing and History behave identically
     # whichever model made the picture.  The legacy Logo/General
@@ -10412,13 +10412,13 @@ def _upscale_worker(job_id, payload):
 def _cut_out_background(opened, method, cancel_event=None, notify=None,
                         model_path=None):
     """The one Remove background cutout, shared by that tool and stage
-    2 of Just the logo, so the two can never drift apart.
+    2 of Cut out a logo, so the two can never drift apart.
 
     A confident key screen outranks everything: the AI matte keeps the
     screen's outline around and between letters and the flood fill
     never reaches a counter, so both would hand back the fringe the
     cleanup exists to remove.  ``method`` is the tool's own "ai" /
-    "solid", or "auto" for Just the logo: BiRefNet when the preflight
+    "solid", or "auto" for Cut out a logo: BiRefNet when the preflight
     found it installed, otherwise the solid flood fill, truthfully
     labelled a fallback.  An installed BiRefNet that errors in "auto"
     (a missing onnxruntime, say) also falls back to the flood fill --
@@ -10591,7 +10591,7 @@ def _background_worker(job_id, payload):
 
 
 def _logo_worker(job_id, payload):
-    """Just the logo: Qwen or Klein isolation, then background removal.
+    """Cut out a logo: Qwen or Klein isolation, then background removal.
 
     Everything that can refuse does so before stage 1 runs -- the
     picked model installed, the image, its size, seed, trim choice and the output
@@ -10618,7 +10618,7 @@ def _logo_worker(job_id, payload):
         if not extra.strip():
             extra = ""  # optional: blank is the normal one-press run
         trim = _trim_logo_option(payload.get("trim_logo"))
-        opened = _payload_image(payload, "Just the logo")
+        opened = _payload_image(payload, "Cut out a logo")
         original_size = opened.size
         source, flattened = flatten_on_white(opened)
         plan = edit_model_plan(model["key"], "logo", ACTIVE_PROFILE,
@@ -10651,7 +10651,7 @@ def _logo_worker(job_id, payload):
 
             def stage1_label():
                 estimate = plan["native_estimate"]
-                return (f"Just the logo candidate {attempt + 1} of "
+                return (f"Cut out a logo candidate {attempt + 1} of "
                         f"{attempts}, seed {this_seed}. 1 of 2 — {short} "
                         f"isolating the logo on a {key_colour['label']} "
                         "screen at "
@@ -10730,7 +10730,7 @@ def _logo_worker(job_id, payload):
             save_output_png(image, out_dir / intermediate)
             state.update(pass_current=2, stage_current=2, step=0,
                          step_progress=False, phase="removing background")
-            stage2 = (f"Just the logo candidate {attempt + 1} of "
+            stage2 = (f"Cut out a logo candidate {attempt + 1} of "
                       f"{attempts}, seed {this_seed}. 2 of 2 — removing "
                       "background. ")
             tracker.update(stage2 + f"Checking what {short} painted...",
@@ -10983,7 +10983,7 @@ def _ui_info():
                 "generates bigger than 8GB (1248 square, 1632x912 "
                 "landscape) with tiled VAE and no --lowvram. "
                 "Optional Qwen Edit (17.29 GB, unticked) does smarter "
-                "Edit and Just the logo at about 1 MP, slow and not yet "
+                "Edit and Cut out a logo at about 1 MP, slow and not yet "
                 "run in PanGen on a real 3060; no Qwen wallpaper. "
                 "Extend is FLUX.1 Fill Q3_K_S (Q6_K at 9.86 GB would "
                 "spill on 12GB) with CPU text "
@@ -11014,7 +11014,7 @@ def _ui_info():
                 "strip — iPhone 1328x2864, iPad 1328x1760, ultrawide "
                 "3760x1056, Mac 3024x1968, 3840x2160, 2560x1440, "
                 "1920x1088 — and can be very slow. Direct 7680x2160 "
-                "generation is never claimed. Edit and Just the logo "
+                "generation is never claimed. Edit and Cut out a logo "
                 "default to the same Qwen pack when installed (no new "
                 "download), with Klein (fast) beside it.")
     warnings = []
@@ -11026,7 +11026,7 @@ def _ui_info():
     if models and all(m["installed"] is False for m in models):
         warnings.append(
             'Extend has no wallpaper model. Run '
-            'PanGen-Setup-1.6.5.exe again and turn on '
+            'PanGen-Setup-2.0.exe again and turn on '
             + ('"Qwen 2.1 Outpaint" or "FLUX.1 Fill Q6_K".'
                if ACTIVE_PROFILE == "16gb" else '"FLUX.1 Fill Q3_K_S".'))
     return {"ok": True, "app": "PanGen", "profile": ACTIVE_PROFILE,

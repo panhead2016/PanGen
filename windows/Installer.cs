@@ -60,7 +60,7 @@ public sealed class InstallerForm : Form
     private readonly Label _detail = Theme.Label("", 9.5f, muted: true);
     private readonly ProgressBar _bar = new() { Minimum = 0, Maximum = 1000 };
     private readonly TextBox _logBox = new();
-    private readonly Button _primary = Theme.Button("Install", primary: true);
+    private readonly Button _primary = new PanPlayButton("Install", "skillet") { BackColor = PanPaint.Primary, ForeColor = Color.White, MinimumSize = new Size(190, 48), Size = new Size(190, 48) };
     private readonly Button _secondary = Theme.Button("Close");
     private readonly System.Windows.Forms.Timer _folderTimer = new() { Interval = 500 };
 
@@ -244,11 +244,12 @@ public sealed class InstallerForm : Form
 
     private void BuildOptions()
     {
-        Add(Theme.Label(Logic.DisplayName, 22f, bold: true));
+        Add(Theme.Label("🍳  Welcome to " + Logic.DisplayName, 22f, bold: true));
         Add(Theme.Label("Wallpapers, logo editing and image creation that run entirely on this PC. " +
                         "Nothing is uploaded anywhere. You need a current Nvidia driver.", 10f, muted: true));
+        Add(Theme.Label("●  Where it lives      ●  Graphics card      ●  Models", 10f, bold: true));
 
-        Add(Theme.Label("Install folder", 11f, bold: true));
+        Add(Theme.Label("1 — Where it lives", 13f, bold: true));
         _folderRow = new BufferedPanel();
         var row = _folderRow;
         _folder.BackColor = Theme.Panel; _folder.ForeColor = Theme.Text;
@@ -266,20 +267,20 @@ public sealed class InstallerForm : Form
         Add(row);
         Add(_folderNote);
 
-        Add(Theme.Label("Graphics card", 11f, bold: true));
+        Add(Theme.Label("2 — Graphics card (auto-detected)", 13f, bold: true));
         _gpuNote.Text = Logic.GpuProfileNote(_gpu.Name, _gpu.VramMib,
             Logic.ProfileForVram(_gpu.VramMib));
         Add(_gpuNote);
         _profile.Items.AddRange(new object[]
         {
-            "16 GB profile — Qwen wallpapers and Edit, full-resolution iPhone/iPad attempts",
-            "12 GB profile — larger Klein and FLUX Q3_K_S sizes, optional Qwen Edit, no Qwen wallpaper",
-            "8 GB profile — Klein Edit (no Qwen), CPU text encoders, tiled VAE (32 GB RAM recommended)",
+            "16 GB card — Best quality (Qwen wallpapers and Edit)",
+            "12 GB card — Fast Edit/Create, optional Best Edit, no Qwen wallpaper",
+            "8 GB card — Fast only (32 GB RAM recommended)",
         });
         _profile.SelectedIndexChanged += (_, _) => { if (!_applying) ApplyProfileDefaults(Profile); };
         Add(_profile);
 
-        Add(Theme.Label("Models", 11f, bold: true));
+        Add(Theme.Label("3 — Models (only what you need)", 13f, bold: true));
         Add(Theme.Label("Only what you tick is downloaded. Run Setup again any time to add more — finished files are skipped.",
             9.5f, muted: true));
 
@@ -294,9 +295,9 @@ public sealed class InstallerForm : Form
             _packs[p] = c; Add(c, 4);
         }
         PackBox(Pack.Qwen, "Qwen 2.1 Outpaint — wallpapers + smarter Edit, 16 GB only   ·   ~17.6 GB\r\n" +
-                           "Edit and Just the logo from the base model, plus Qwen v2 wallpapers by default, the Qwen v2 · Original fallback and Qwen v1 · Big zoom-out (test). Qwen Research License (non-commercial).");
+                           "Edit and Cut out a logo from the base model, plus Qwen v2 wallpapers by default, the Qwen v2 · Original fallback and Qwen v1 · Big zoom-out (test). Qwen Research License (non-commercial).");
         PackBox(Pack.QwenEdit, "Qwen 2.1 Edit (12GB) — optional, unticked   ·   17.29 GB\r\n" +
-                               "Smarter Edit and Just the logo only, about 1 MP and slow; no Qwen wallpaper. Measured on real RTX 3060 12 GB cards with 32 GB RAM (16 GB RAM untested), not yet run in PanGen on a real GPU. Qwen Research License (non-commercial).");
+                               "Smarter Edit and Cut out a logo only, about 1 MP and slow; no Qwen wallpaper. Measured on real RTX 3060 12 GB cards with 32 GB RAM (16 GB RAM untested), not yet run in PanGen on a real GPU. Qwen Research License (non-commercial).");
         PackBox(Pack.Klein, "FLUX.2 Klein 4B — fast Edit + Create, recommended   ·   ~12.5 GB\r\n" +
                             "Fast edits, screenshots and logos, and Create. Apache 2.0, no licence gate.");
         PackBox(Pack.FillQ6, "FLUX.1 Fill Q6_K — required for masked/brush edits (16 GB; may spill on 12 GB)   ·   9.9 GB + shared ~5.7 GB\r\n" +
@@ -409,7 +410,9 @@ public sealed class InstallerForm : Form
             savedProfile, comfy != null,
             root != "" && File.Exists(Path.Combine(root, "install.json")));
         _folderRefused = verdict.Refused;
-        _folderNote.Text = verdict.Text;
+        _folderNote.Text = verdict.Text + (comfy != null || savedProfile != null
+            ? " Existing install found — your models, history, output and settings stay exactly where they are."
+            : " New install — pick a folder with room for the models you tick.");
         if (restored != null)
             _folderNote.Text += $" Profile restored from this install ({restored.Replace("gb", " GB")}).";
         RefreshTotal();
@@ -595,10 +598,10 @@ public sealed class InstallerForm : Form
             // stale and cannot touch the window.  Done has to look done.
             _gate.Finish();
             _state = State.Finished;
-            _status.Text = Logic.DisplayName + " is ready.";
+            _status.Text = "🍳 " + Logic.DisplayName + " is ready.";
             _detail.Text = $"Done — everything is installed. Press Launch {Logic.AppName} below (or Enter) to open it. First generation loads the model, so give it a few minutes. Closing the app window stops PanGen's backend and ComfyUI and frees the VRAM, so each launch starts them again.";
             _bar.Style = ProgressBarStyle.Continuous; _bar.Value = 1000;
-            _primary.Text = "Launch " + Logic.AppName; _primary.Enabled = true;
+            _primary.Text = "Launch " + Logic.AppName; _primary.Enabled = true; _primary.Font = Theme.Font(13f, bold: true);
             _secondary.Text = "Close"; _secondary.Enabled = true;
             AcceptButton = _primary;
             LayoutProgress();

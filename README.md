@@ -1,4 +1,4 @@
-# PanGen 1.6.5
+# PanGen 2.0
 
 One local workspace to **edit, create, extend, paint an area, AI-upscale,
 remove a background, and batch-generate** images on your own PC through
@@ -31,10 +31,13 @@ and are not the stable download.
    (not a pre-release). A ZIP of the same version is there too if you
    would rather unzip it into a folder yourself.
 2. **Run Setup.** It is not code-signed, so Windows SmartScreen may warn
-   the first time: **More info**, then **Run anyway**. Setup finds an
-   existing PanGen install by itself, or installs fresh — pick the
-   folder if you want it somewhere specific.
-3. **Pick your GPU profile and models.** Setup detects your card's VRAM
+   the first time: **More info**, then **Run anyway**. Setup walks three
+   steps with progress dots: **1 Where it lives** (an existing install is
+   found by itself and your models & history stay; or pick a folder),
+   **2 Graphics card** (auto-detected, plain names), **3 Models** (sizes
+   shown, only what you need ticked), then install progress and a big
+   **Launch PanGen** button.
+3. **Check the card and models.** Setup detects your card's VRAM
    and ticks the model packs that fit it. Models download separately
    from the program, only the ones you leave ticked, so the first run
    can take a while on a slow connection; partial downloads resume if
@@ -46,29 +49,36 @@ and are not the stable download.
    starts ComfyUI (minimised) and a small local backend, so the first
    launch and first generation are slower while models load. Closing
    the window stops both again and frees your VRAM.
-5. **Pick a job at the top, then press Generate:**
-   - **Make wallpaper** — drop in a photo, choose iPhone, iPad,
-     Ultrawide, Mac or another size, and PanGen generates the scene
-     outward to fill the frame. Your photo is never cropped, and the
-     original is composited back so the subject stays pixel-real.
-   - **Edit image** — drop in a photo and say what to change (Whole
-     image, Qwen or Klein), or use **Just the logo** for a transparent
-     logo in one go, **Paint an area** to repaint only where you
-     brush, or **Remove background** for a transparent PNG.
-   - **Create image** — type a prompt, pick a size and Qwen or Klein,
-     and generate a picture from words alone.
-   - **Upscale** — drop in a finished image and pick a target (an
-     ultrawide result defaults to exact 7680x2160; full 4x is kept).
+5. **Pick a job in the sidebar, then press Generate.** Wallpaper, Edit,
+   Create and Upscale live on the left; History, Models and Settings are
+   at the bottom. **Best quality** is one on/off switch (on = Qwen, off =
+   fast Klein; PanGen picks the right model per task, and forcing a
+   specific model lives in **More options**). A missing model refuses
+   plainly — nothing is quietly substituted.
+   - **Wallpaper** — drop in a photo, choose iPhone, iPad, Ultrawide,
+     Mac or More sizes, and PanGen generates the scene outward. Your
+     photo is never cropped, and the original is composited back.
+   - **Edit** — Change something, **Cut out a logo** (transparent logo
+     in one go), Paint an area, or Remove background.
+   - **Create** — type words, pick Square, Tall or Wide (more sizes in
+     More options).
+   - **Upscale** — drop in an image and pick 2x, 4x or 7680 wide.
+     Every finished image also has an **Upscale** button in its detail
+     panel and right-click menu, not just ultrawides.
 6. **Drop things in.** The drop area says **"Drop an image or a whole
-   folder here"** — one photo, or a whole folder to batch-generate
-   them all with the same settings. You can also click to pick files,
-   or paste an image.
-7. **Find your pictures.** Results appear as cards on the right and are
-   saved as PNGs in the output folder shown in the strip at the top of
-   that side (**Change…** / **Open** there). The latest 60 finished
-   images come back as working cards when you reopen PanGen, and
-   **History** keeps every run, with Rerun, Delete and each result's
-   actual folder.
+   folder here"** — or drag over the whole window and drop anywhere.
+   Ctrl+V pastes a photo too (text still wins inside a text box).
+7. **Find your pictures.** Results are small previews in a grid; a
+   progress tile appears the moment you press Generate (batch shows
+   queued tiles and a count), and a finished image pops in top-left
+   with a **NEW** badge, a toast, a taskbar flash and an optional ding
+   (Settings toggles animations and sound; sound is on by default).
+   Click a preview for the detail panel — Upscale, Open folder,
+   Before/after, Make another size, Delete — or right-click for the
+   same plus Favorite and Copy image. Search results and ⭐ Favorites
+   filter the grid; Spacebar opens the selected preview big. PNGs save
+   to the output folder strip above the grid. The latest 60 come back
+   on reopen; **History** keeps every run.
 8. **Updates.** PanGen checks GitHub once per launch and pops up only
    when a newer release is out; **Update now** downloads that release's
    Setup, verifies it, and updates the same folder, keeping your
@@ -90,7 +100,7 @@ again. More in [Troubleshooting](#troubleshooting) below.
 
 ## The program
 
-Run **`PanGen-Setup-1.6.5.exe`** to install or add models, then start
+Run **`PanGen-Setup-2.0.exe`** to install or add models, then start
 **`PanGen.exe`**. It is **its own native Windows app** — a real
 program window, with no browser, no web page, and no browser engine
 inside it. Behind the scenes it starts ComfyUI (minimised, so its log is
@@ -111,12 +121,12 @@ folder on C: is remembered, no browsing — then the AppData defaults.
 The folder note names the installed version when Setup recorded one,
 refuses to downgrade a newer install or overwrite an AMD beta folder,
 and a folder you pick by hand always wins. An AMD 1.6-beta.1 pre-release
-exists; stable 1.6 was Qwen Edit, 1.6.1 fixed the upscale, 1.6.2 restores the results pane and adds a plain-background repetition check, 1.6.3 fixes that check's missed band shape, 1.6.4 changes the plain-background method itself, 1.6.5 adds Qwen Create, the next AMD beta will be 1.7-beta, and
+exists; stable 1.6 was Qwen Edit, 1.6.1 fixed the upscale, 1.6.2 restores the results pane and adds a plain-background repetition check, 1.6.3 fixes that check's missed band shape, 1.6.4 changes the plain-background method itself, 1.6.5 adds Qwen Create, the existing AMD 1.7-beta.1 stays as-is, and
 stable Setup and update mode both refuse an AMD beta folder (amd-* profile
 or a beta version registered for that exact folder).
 
 PanGen was called Local Generator before 2026-12-14. Point
-**PanGen-Setup-1.6.5.exe** at the same folder (an old AppData install is also
+**PanGen-Setup-2.0.exe** at the same folder (an old AppData install is also
 detected and reused in place): `install.json`, ComfyUI, models,
 downloads, output and `app-data/` (history, saved prompts, batch queue)
 all stay where they are and finished models are skipped at exact size.
@@ -197,8 +207,7 @@ Profiles:
   16 GB test it was still on pass 1 of 16 after 300 seconds).
 - **12 GB** (RTX 3060 12GB): same edit-focused defaults as 8 GB — Klein,
   AI Upscale and AI Background Removal ticked, FLUX Fill unticked, and
-  **Qwen 2.1 Edit (12GB)** optional and unticked (17.29 GB, Edit, Just
-  the logo and Create only at about 1 MP, slow, 32 GB RAM tested and 16 GB untested,
+  **Qwen 2.1 Edit (12GB)** optional and unticked (17.29 GB, Edit, Cut out a logo and Create only at about 1 MP, slow, 32 GB RAM tested and 16 GB untested,
   not yet run in PanGen on a real GPU; no Qwen wallpaper). Fill stays Q3_K_S: Q6_K is 9.86 GB before VAE/activations and
   would spill on 12 GB. The headroom goes into size instead — Create
   1248 square / 1632x912 landscape, Extend iPhone 896x1952, iPad
@@ -217,17 +226,17 @@ Profiles:
 
 ## Pick the job first
 
-Four tasks organise the window: **Make wallpaper**, **Edit image**,
-**Create image**, and **Upscale**. Only that job's controls appear, and
-Generate stays at the bottom. Make wallpaper has iPhone / iPad /
-Ultrawide / Mac buttons (the rest under More sizes), the general
-background prompt already filled in when the box is empty, and a visible
-Model picker. Edit image contains four modes in a 2x2 grid: Whole image,
-**Just the logo** (transparent PNG, one go), Paint an area, and Remove
+Four tasks organise the sidebar: **Wallpaper**, **Edit**, **Create**,
+and **Upscale** (History / Models / Settings at the bottom). Only that
+job's controls appear. Wallpaper has iPhone / iPad / Ultrawide / Mac
+pills (the rest under More), the general background prompt filled in
+when the box is empty, and the **Best quality** switch. Edit contains
+four modes in a 2x2 grid: Change something,
+**Cut out a logo** (transparent PNG, one go), Paint an area, and Remove
 background (transparent PNG). Create starts from a prompt and does not
 use an image. Upscale shows only its target and model. Auto prompt
 routing, native-resolution detail, seeds, steps and other technical
-controls live under **Details & advanced**; the short summary above
+controls live under **More options**; the short summary above
 Generate always says what will actually run. Drop, paste, or pick an
 image or folder. Results accumulate image-first, with a before/after
 slider where it applies — drag the divider, double-click or press **+**
@@ -256,14 +265,14 @@ fixed size selected.
 | Image | Auto, Auto/Original size, ordinary instruction | **Edit**, original size exact |
 | Image | Auto + a fixed frame | **Extend** to that frame |
 | Image | Auto + explicit extension wording ("ultrawide wallpaper", "extend the background", "outpaint to 3840x2160") | **Extend**; the named frame, or iPhone if none is named |
-| Image | **Edit image** | **Edit**, always original size exact; a fixed size is called out as ignored |
-| Image | **Make wallpaper** | **Extend** to the fixed frame, or the frame named in the prompt / iPhone on Auto |
-| Image | **Create image** | **Create**; the image is ignored, and the note says so |
+| Image | **Edit** | **Edit**, always original size exact; a fixed size is called out as ignored |
+| Image | **Wallpaper** | **Extend** to the fixed frame, or the frame named in the prompt / iPhone on Auto |
+| Image | **Create** | **Create**; the image is ignored, and the note says so |
 | Image | Square / Landscape / Portrait in Auto | A clear error: those are Create shapes |
 | One image | **Paint an area** + a painted mask | **Masked edit** (FLUX.1 Fill), original size exact, original pixel-exact outside the feathered mask |
 | Image or batch | **Upscale** | **AI upscale**; one 32:9 frame defaults to exact 7680x2160, with 2x / full 4x / custom width, no prompt |
 | Image or batch | **Remove background** | **AI cutout or solid flood fill**, transparent PNG, no prompt |
-| Image or batch | **Just the logo** | **The picked model (Qwen, 40 fixed steps, or Klein (fast), 4) isolates the main logo, then background removal**, one press; prompt optional, transparent PNG (empty margins trimmed by default), opaque intermediate kept and named for its model |
+| Image or batch | **Cut out a logo** | **The picked model (Qwen, 40 fixed steps, or Klein (fast), 4) isolates the main logo, then background removal**, one press; prompt optional, transparent PNG (empty margins trimmed by default), opaque intermediate kept and named for its model |
 
 The tools are explicit modes, never guessed from prompt wording, and the
 route note validates an upscale target before you press Generate.
@@ -272,14 +281,13 @@ Output sizes: Auto, Original size, iPhone 1320x2860, iPad 1320x1760,
 Ultrawide 3754x1056, Mac 3024x1964, **3840x2160**, 2560x1440, 1920x1080,
 Square, Landscape, and Portrait. The **Model** row under Output size always
 shows what will run before Generate: the wallpaper Qwen/FLUX picker for
-Extend, the separate Qwen / Klein (fast) pickers for Whole image, Just the
-logo, an Auto edit and Create (each remembered separately), FLUX.1 Fill for Paint an area (Qwen and Klein cannot
+Extend, the separate Qwen / Klein (fast) pickers for Change something, Cut out a logo, an Auto edit and Create (each remembered separately), FLUX.1 Fill for Paint an area (Qwen and Klein cannot
 do a painted mask here), or the fixed model named for Upscale and
 Remove background. Advanced holds Standard/Safe
 resolution, candidates, seed, steps, FLUX guidance, best-effort
 transparency, the ultrawide 7680 sizing checkbox, OOM fallback, and batch
 also-make frames. Blank steps means auto: **Qwen wallpaper 25 a stage,
-FLUX Fill 28, Qwen Edit and Qwen Create fixed at 25, Qwen Just the logo fixed at 40, Klein
+FLUX Fill 28, Qwen Edit and Qwen Create fixed at 25, Qwen Cut out a logo fixed at 40, Klein
 fixed at 4** (distilled; a steps override only applies to Extend).
 
 **Create models (1.6.5):** Qwen Create is the base Qwen-Image 2.1
@@ -306,7 +314,7 @@ prompt, task, and output size applies to all of them. Candidates means
 candidates per image, and an Extend batch can also make extra fixed frames
 per photo (for example iPhone + Ultrawide + Mac) from Advanced. Edit
 batches stay original-size, because an edit prompt and a background
-prompt are different things. **Just the logo, Upscale and Remove background apply to the
+prompt are different things. **Cut out a logo, Upscale and Remove background apply to the
 whole queue** too (done is recorded per tool setting, so a 2x RealESRGAN
 run does not mark a 4x Remacri run done); **Paint area is one image at a
 time**, because a painted area does not transfer between photos.
@@ -367,18 +375,18 @@ Honest batch limits:
 ## Edit (Qwen or Klein)
 
 A visible **Model** picker after the edit modes and before the prompt,
-remembered separately for Whole image and Just the logo. **Qwen** is the
+remembered separately for Change something and Cut out a logo. **Qwen** is the
 base Qwen-Image 2.1 instruction editor in ComfyUI's official core graph —
 the exact INT8 trio (7.26 + 9.35 + 0.68 = 17.29 GB), no outpaint LoRA, no
 prompt enhancer, your instruction sent exactly as typed, CFG 1, Euler/simple,
-**25 fixed steps** (40 for Just the logo), a 32px grid and a pixel-budget
+**25 fixed steps** (40 for Cut out a logo), a 32px grid and a pixel-budget
 resolution: 16 GB Standard 1536 (about 2.36 MP), Safe 992; 12 GB Standard
 992, Safe 768. A computed 1024px side is stepped around, extreme shapes
 under a 128px short side are refused, and an out-of-VRAM Standard run
 retries once in Safe with the same seed and model. On 16 GB it uses the same Qwen
 pack as wallpapers — **zero new downloads when that pack is installed** — and the
-dynamic default when installed. On 12 GB Whole image still defaults to
-Klein, while Just the logo defaults to Qwen once the optional pack is in.
+dynamic default when installed. On 12 GB Change something still defaults to
+Klein, while Cut out a logo defaults to Qwen once the optional pack is in.
 8 GB is Klein only (Qwen's text encoder alone is 9.35 GB). A missing
 explicit Qwen is a plain Models error, never a silent Klein. **Qwen Edit
 has not been run in PanGen on a real GPU yet.** A reused ComfyUI too old
@@ -526,9 +534,9 @@ photo composited back. Use the Upscale tool for a real AI upscale: a single
 3754x1056 (or other smaller 32:9) frame already defaults there to exact
 7680x2160, no Custom-width step.
 
-## Just the logo, Paint area, Upscale, Remove background
+## Cut out a logo, Paint area, Upscale, Remove background
 
-**Just the logo (1.3).** Edit image, then **Just the logo**: drop a
+**Cut out a logo (1.3).** Edit, then **Cut out a logo**: drop a
 screenshot or photo of an existing logo, leave **Extra instructions
 (optional)** blank if you like, and press Generate once. Stage 1 is the
 picked model — Qwen (same position, same size, fidelity first, 40 steps)
@@ -552,7 +560,7 @@ transparent margins** is on by default: fully transparent margins come
 off with 8px of transparent padding kept around every visible pixel,
 clamped to the canvas; untick it to keep the original canvas. Candidates,
 seed, resolution, cancel, batches (one image at a time), History with its
-own **Just the logo** filter, Rerun (one candidate at that result's
+own **Cut out a logo** filter, Rerun (one candidate at that result's
 recorded seed, like every rerun), Delete (final PNG, sidecar, history row
 and intermediate together), batch ZIP and the chosen output folder all
 work as usual, and the card shows the transparent result on a
@@ -646,14 +654,14 @@ real photo; other tools copy no original, so tweaking those means adding the
 photo again. Clearing History is not a disk clear-out.
 **Delete**, on a result card or in History, asks once and then removes the
 history entry and the actual output PNG (with its sidecar, thumbnail and
-transparent companion or Just the logo stage-1 intermediate); **Remove record only** and **Clear history list**
+transparent companion or Cut out a logo stage-1 intermediate); **Remove record only** and **Clear history list**
 keep the PNGs. Only safe output-folder PNG names can be deleted this way —
 never inputs, models or anything outside `output/`.
 Removing a record or clearing the list never deletes an output PNG. A
 missing JSON file reads as empty; a corrupt one is first preserved beside
 it as a content-hashed `.corrupt-*.bak` backup that later writes do not
 overwrite. Output PNGs, sidecars and JSON writes are atomic, and new
-sidecars/History entries carry PanGen 1.6.5; old entries keep their recorded version.
+sidecars/History entries carry PanGen 2.0; old entries keep their recorded version.
 
 **Results pane restore (1.6.2):** opening PanGen puts the latest 60 finished
 images back into the main results pane as working cards, built by the same
@@ -774,7 +782,7 @@ canvases are guarded, solid-background flood fill votes on the whole border
 instead of trusting a subject in one corner, and background cancellation is
 checked before saving. The loopback backend rejects foreign browser origins
 and non-loopback hosts, serves only strict non-hidden output PNGs (no
-traversal or symlinks), and `/health` reports version 1.6.5, build hash,
+traversal or symlinks), and `/health` reports version 2.0, build hash,
 profile and startup/current config fingerprints.
 
 ## Licences
@@ -795,7 +803,7 @@ profile and startup/current config fingerprints.
   candidates to 1, and close and reopen PanGen after an OOM. On 8 GB, watch system
   RAM too; heavy disk swapping means close everything else.
 - **A model is missing:** open **Models** in the app and download the pack
-  there, or run `PanGen-Setup-1.6.5.exe` again and turn on the exact
+  there, or run `PanGen-Setup-2.0.exe` again and turn on the exact
   toggle the error names. Either way partials resume and finished files
   are skipped at exact size. If a newly downloaded model does not appear
   in the chooser, close and reopen PanGen; a newly installed
@@ -864,7 +872,7 @@ The local backend is smoke-tested over real HTTP, including that its root
 address answers JSON rather than a page and that `/ui-info` gives the
 native window the profile, model chooser, preset sizes and create plans.
 
-PanGen tests also cover all three Qwen route contracts and workflow JSON, portrait/landscape/square geometry across presets, partial/shared model state, ComfyUI queue/timeout fakes, 5,000-row/corrupt History, HTTP origin/output/thumbnail guards, seeds, flood fill, mask guards, atomic writes and 16-bit grayscale. Just the logo tests cover key-colour choice, the optional prompt, explicit-only routing, key cleanup with counters, fake BiRefNet, missing/erroring BiRefNet flood fallback, trim keeping every visible pixel, cancel between stages, attempts/seeds/OOM retry, validation before Klein, batch failure isolation, custom folder/History/ZIP/Delete, intermediate naming, and presets/settings. Qwen v2's quality evidence is the real-GPU 1.0 hard tests that promoted it; Updater tests cover numeric version comparison (1.10 over 1.9), draft/prerelease/malformed releases, missing Setup or digest, redirect hosts, size and SHA-256 refusal, skip/settings, notes excerpts and the update command line against an in-process fake — no test release was published. 1.5 itself (including a real update handoff, Just the logo on a real 12 GB 3060) and the v1 route still need their own real Windows/GPU check.
+PanGen tests also cover all three Qwen route contracts and workflow JSON, portrait/landscape/square geometry across presets, partial/shared model state, ComfyUI queue/timeout fakes, 5,000-row/corrupt History, HTTP origin/output/thumbnail guards, seeds, flood fill, mask guards, atomic writes and 16-bit grayscale. Cut out a logo tests cover key-colour choice, the optional prompt, explicit-only routing, key cleanup with counters, fake BiRefNet, missing/erroring BiRefNet flood fallback, trim keeping every visible pixel, cancel between stages, attempts/seeds/OOM retry, validation before Klein, batch failure isolation, custom folder/History/ZIP/Delete, intermediate naming, and presets/settings. Qwen v2's quality evidence is the real-GPU 1.0 hard tests that promoted it; Updater tests cover numeric version comparison (1.10 over 1.9), draft/prerelease/malformed releases, missing Setup or digest, redirect hosts, size and SHA-256 refusal, skip/settings, notes excerpts and the update command line against an in-process fake — no test release was published. 1.5 itself (including a real update handoff, Cut out a logo on a real 12 GB 3060) and the v1 route still need their own real Windows/GPU check.
 
 Not yet verified on Windows: the native window itself (built on Linux,
 never run on a real PC yet) — its layout at real display scaling, the

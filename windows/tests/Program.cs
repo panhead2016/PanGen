@@ -741,11 +741,11 @@ Check(Logic.ChooseInstallDir("exe", true, "old", true, "new", true) == "exe"
           && src.Contains("LayoutProgressIfGeometryChanged();")
           && src.Contains("if (_progress.Text != progressText)"),
           "geometry gates for generation and Setup ticks; changed text only; cards cached by width/DPI/count");
-    Check(src.Contains("Section(\"Model\")") && src.Contains("_modelLabel, _model,")
-          && !src.Contains("Field(\"Wallpaper model")
-          && src.Contains("picked above for Create")
+    Check(src.Contains("Best quality") && src.Contains("Specific model (wallpaper)")
+          && src.Contains("Specific model (Edit / Create / Cut out a logo)")
+          && src.Contains("ApplyBestQuality")
           && !src.Contains("fixed for Create"),
-          "model pickers on the main screen, never in Advanced; Create picks its model too");
+          "2.0 Best quality switch main screen, specific models in More options");
     Check(src.Contains("7680x2160 ultrawide (exact)")
           && src.Contains("4x (full native model pass)")
           && src.Contains("Custom width") && src.Contains("ApplyUpscaleDefault();")
@@ -824,17 +824,17 @@ Check(Logic.ChooseInstallDir("exe", true, "old", true, "new", true) == "exe"
           "rerun controls: prompt and seed filled, Generate sticky and named, picker, batch warning, running and finished messages");
     // PanGen 1.5: one version, everywhere, and no development-build
     // name in user-facing copy.  Metadata and deliverables pinned.
-    Check(Logic.Version == "1.6.5" && Logic.DisplayName == "PanGen 1.6.5"
-          && Logic.SetupFileName == "PanGen-Setup-1.6.5.exe"
-          && csproj.Contains("<AssemblyVersion>1.6.5.0</AssemblyVersion>")
-          && csproj.Contains("<FileVersion>1.6.5.0</FileVersion>")
-          && csproj.Contains("<InformationalVersion>1.6.5</InformationalVersion>")
+    Check(Logic.Version == "2.0" && Logic.DisplayName == "PanGen 2.0"
+          && Logic.SetupFileName == "PanGen-Setup-2.0.exe"
+          && csproj.Contains("<AssemblyVersion>2.0.0</AssemblyVersion>")
+          && csproj.Contains("<FileVersion>2.0.0</FileVersion>")
+          && csproj.Contains("<InformationalVersion>2.0</InformationalVersion>")
           && src.Contains("Text = Logic.DisplayName;")
           && src.Contains("Logic.DisplayName + \" Setup\"")
           && src.Contains("\"Uninstall \" + Logic.DisplayName")
           && src.Contains("DisplayVersion\", Logic.Version")
           && !src.Contains("PanGen v8") && !src.Contains("v8 "),
-          "PanGen 1.6.5 in window, Setup, uninstaller, Apps entry and exe metadata");
+          "PanGen 2.0 in window, Setup, uninstaller, Apps entry and exe metadata");
     Check(src.Contains("Panhead Industries. All rights reserved, and several lefts too.")
           && src.Contains("No pans were harmed.")
           && src.Contains("third-party models and software stay their owners'")
@@ -899,7 +899,7 @@ Check(Logic.ChooseInstallDir("exe", true, "old", true, "new", true) == "exe"
           && src.Contains("Local\\PanGenSetup")
           && src.Contains("NativeJobLookup.Transient")
           && src.Contains("Pause after this photo")
-          && src.Contains("Upscale to 7680x2160")
+          && src.Contains("7680 × 2160 (exact ultrawide)")
           && src.Contains("Image(); Sizes(); Model(); Prompt(78);")
           && src.Contains("RefreshPendingRerunBanner")
           && src.Contains("ui-state.json")
@@ -919,12 +919,12 @@ Check(Logic.ChooseInstallDir("exe", true, "old", true, "new", true) == "exe"
           && NativeOutputFolder.ResultFolder(@"E:\\recorded", @"D:\\current", @"C:\\PanGen") == @"E:\\recorded"
           && NativeOutputFolder.ResultFolder(null, @"D:\\current", @"C:\\PanGen") == @"D:\\current",
           "1.2 output folder: visible control, picker, recorded folders, uninstaller safety, display logic");
-    // Just the logo, the WinForms half the Linux tests cannot run:
+    // Cut out a logo, the WinForms half the Linux tests cannot run:
     // a 2x2 Edit grid with the mode second, an optional box, the
     // trim tick and caveat in the main flow, Advanced knobs that
     // apply and none that do not, and a card that keeps the opaque
     // intermediate beside the transparent final.
-    Check(src.Contains("(\"logo\", \"Just the logo\", \"Transparent PNG, one go\")")
+    Check(src.Contains("(\"logo\", \"Cut out a logo\", \"Transparent PNG, one go\")")
           && src.Contains("Grid(_editModeButtons, 2, 56, 14);")
           && !src.Contains("Grid(_editModeButtons, 3,")
           && src.Contains("Extra instructions (optional)")
@@ -933,22 +933,22 @@ Check(Logic.ChooseInstallDir("exe", true, "old", true, "new", true) == "exe"
           && src.Contains("{stage1} isolates the logo, then PanGen removes the background. {stage1} redraws the whole frame, so proofread spelling and colours.")
           && src.Contains("else if (editMode == \"logo\") { EditModel(); Prompt(78); Logo(); }")
           && src.Contains("((ResponsiveCheckBox)_trimLogo).FitHeight();"),
-          "Just the logo: 2x2 grid, optional instructions, trim tick and caveat measured in the main flow");
+          "Cut out a logo: 2x2 grid, optional instructions, trim tick and caveat measured in the main flow");
     Check(src.Contains("kind is \"edit\" or \"create\" or \"extend\" or \"mask_edit\" or \"logo\"")
           && src.Contains("if (kind is \"edit\" or \"create\") checks.Add(_transparent);")
-          && src.Contains(", then background removal — picked above for Just the logo.")
-          && src.Contains("Just the logo  ·  transparent PNG  ·  ")
+          && src.Contains(", then background removal — picked for Cut out a logo.")
+          && src.Contains("Cut out a logo  ·  transparent PNG  ·  ")
           && src.Contains("NativeTasks.RequiresPrompt(routeKind)")
           && src.Contains("RememberPrompt();")
           && src.Contains("RestorePrompt(\"edit\", button.Key);"),
           "logo Advanced: candidates/seed/resolution in, companion out; displayed route is the executed one; blank box generates");
     Check(src.Contains("Make(NativeEditModel.IntermediateLabel(result) + \"…\", () => SaveCopyAsync(intermediate));")
-          && src.Contains("Make(\"Upscale…\", () => UpscaleResultAsync(file,")
+          && src.Contains("Make(\"Upscale\", () => UpscaleChoiceAsync(file,")
           && src.Contains("NativeDelete.DeletedNames(answer, file)")
           && src.Contains("g.DrawImage(_before, Contained(_before))")
-          && src.Contains("\"All results\", \"Wallpaper\", \"Edited\", \"Just the logo\", \"Created\"")
+          && src.Contains("\"All results\", \"Wallpaper\", \"Edited\", \"Cut out a logo\", \"Created\"")
           && src.Contains("3 => \"logo\"")
-          && src.Contains("Just the logo: Edit image, then Just the logo.")
+          && src.Contains("Cut out a logo: Edit, then Cut out a logo.")
           && src.Contains("proofread the result letter by letter at zoom"),
           "logo card, compare, History filter and Help: intermediate kept, no stretched before, drift caveat");
     Check(src.Contains("class PanPromptHost") && src.Contains("Place(_promptHost,")

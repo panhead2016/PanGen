@@ -108,7 +108,7 @@ public sealed class NativeHistoryDialog : Form
         _routeFilter.Width = 190;
         _routeFilter.Items.AddRange(new object[]
         {
-            "All results", "Wallpaper", "Edited", "Just the logo", "Created",
+            "All results", "Wallpaper", "Edited", "Cut out a logo", "Created",
             "Painted edit", "Transparent PNG", "Upscaled",
         });
         _routeFilter.SelectedIndex = 0;
@@ -524,7 +524,7 @@ public sealed class NativePresetsDialog : Form
             NativeJson.Str(s, "action") == "logo"
                 ? string.Join(" · ", new[]
                   {
-                      "Just the logo",
+                      "Cut out a logo",
                       NativeJson.Bool(s, "trim_logo") == false
                           ? "margins kept" : "empty margins trimmed",
                       NativeJson.Str(s, "resolution"),
