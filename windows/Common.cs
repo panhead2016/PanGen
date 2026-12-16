@@ -220,7 +220,8 @@ public static class Install
         var cfg = ReadJson(root);
         var fromCfg = Str(cfg, "comfy_dir");
         if (fromCfg != null && File.Exists(Path.Combine(fromCfg, "main.py"))) return fromCfg;
-        foreach (var rel in new[] { "ComfyUI", @"ComfyUI_windows_portable\ComfyUI", "" })
+        foreach (var rel in new[] { "ComfyUI", @"ComfyUI_windows_portable\ComfyUI",
+                    @"ComfyUI_windows_portable_amd\ComfyUI", "" })
         {
             var d = rel == "" ? root : Path.Combine(root, rel);
             if (Path.GetFileName(d).Equals("ComfyUI", StringComparison.OrdinalIgnoreCase)
@@ -242,6 +243,32 @@ public static class Install
                     && File.Exists(Path.Combine(s, "main.py"))) return s;
                 if (depth < 3 && !skip.Contains(name)) queue.Enqueue((s, depth + 1));
             }
+        }
+        return null;
+    }
+
+    /// After extracting a portable, the directory that proves the
+    /// shape PanGen launches: ComfyUI/main.py with python_embeded
+    /// beside it, whatever the archive called its root folder.
+    public static string? FindPortableComfyDir(string root)
+    {
+        var queue = new Queue<(string Dir, int Depth)>();
+        if (Directory.Exists(root)) queue.Enqueue((root, 0));
+        var skip = new HashSet<string>(StringComparer.OrdinalIgnoreCase)
+            { "models", "output", "downloads", "app-data", "custom_nodes", "logs", "app" };
+        while (queue.Count > 0)
+        {
+            var (dir, depth) = queue.Dequeue();
+            string comfy = Path.Combine(dir, "ComfyUI");
+            if (File.Exists(Path.Combine(comfy, "main.py"))
+                && File.Exists(Path.Combine(dir, "python_embeded", "python.exe")))
+                return comfy;
+            if (depth >= 3) continue;
+            string[] subs;
+            try { subs = Directory.GetDirectories(dir); } catch { continue; }
+            foreach (var sub in subs)
+                if (!skip.Contains(Path.GetFileName(sub)))
+                    queue.Enqueue((sub, depth + 1));
         }
         return null;
     }
@@ -444,7 +471,13 @@ public static class Install
         try { Registry.CurrentUser.DeleteSubKeyTree(OldUninstallKey, throwOnMissingSubKey: false); } catch { }
     }
 
-    public static (string Name, int VramMib) DetectGpu()
+    /// nvidia-smi first, exactly as 1.5 -- a working Nvidia result
+    /// always wins, so known Nvidia PCs and dual-GPU systems where
+    /// Nvidia is the intended card cannot change.  Only on failure
+    /// does Setup enumerate DXGI adapters for AMD (dedicated video
+    /// memory, never WMI AdapterRAM), with the display-driver
+    /// registry's 64-bit qwMemorySize as a fallback.
+    public static DetectedGpu DetectGpu()
     {
         var candidates = new[]
         {
@@ -472,10 +505,211 @@ public static class Install
                 }
                 string outText = reading.Wait(1000) ? reading.Result : "";
                 var gpu = Logic.ParseNvidiaSmi(outText.Split('\n').FirstOrDefault()?.Trim());
-                if (gpu.VramMib > 0) return gpu;
+                if (gpu.VramMib > 0)
+                    return new DetectedGpu(gpu.Name, gpu.VramMib, "nvidia",
+                        Logic.ProfileForVram(gpu.VramMib), "nvidia-smi");
             }
             catch { /* try the next location */ }
         }
-        return ("Unknown Nvidia GPU", 0);
+        try
+        {
+            if (Logic.SelectAmdGpu(DxgiAdapters()) is { } amd) return amd;
+        }
+        catch { /* DXGI is detection, never a Setup failure */ }
+        try
+        {
+            if (Logic.SelectAmdGpu(RegistryAdapters()) is { } amd)
+                return amd with { Source = "display driver registry" };
+        }
+        catch { /* same */ }
+        return new DetectedGpu("Unknown GPU", 0, "unknown", "8gb", "none");
+    }
+
+    // ---- DXGI adapter enumeration (AMD detection only) ----------------
+    // Minimal COM declarations: only EnumAdapters1/GetDesc1 are
+    // called, the rest exist so the vtable order is the real one.
+    [ComImport, Guid("770aae78-f26f-4dba-a829-253c83d1b387"),
+     InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
+    private interface IDxgiFactory1
+    {
+        [PreserveSig] int SetPrivateData();
+        [PreserveSig] int SetPrivateDataInterface();
+        [PreserveSig] int GetPrivateData();
+        [PreserveSig] int GetParent();
+        [PreserveSig] int EnumAdapters();
+        [PreserveSig] int MakeWindowAssociation();
+        [PreserveSig] int GetWindowAssociation();
+        [PreserveSig] int CreateSwapChain();
+        [PreserveSig] int CreateSoftwareAdapter();
+        [PreserveSig] int EnumAdapters1(uint adapter, out IDxgiAdapter1 result);
+        [PreserveSig] int IsCurrent();
+    }
+
+    [ComImport, Guid("29038f61-3839-4626-91fd-086879011a05"),
+     InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
+    private interface IDxgiAdapter1
+    {
+        [PreserveSig] int SetPrivateData();
+        [PreserveSig] int SetPrivateDataInterface();
+        [PreserveSig] int GetPrivateData();
+        [PreserveSig] int GetParent();
+        [PreserveSig] int EnumOutputs();
+        [PreserveSig] int GetDesc();
+        [PreserveSig] int CheckInterfaceSupport();
+        [PreserveSig] int GetDesc1(out DxgiAdapterDesc1 desc);
+    }
+
+    [StructLayout(LayoutKind.Sequential)]
+    private struct Luid { public uint LowPart; public int HighPart; }
+
+    [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)]
+    private struct DxgiAdapterDesc1
+    {
+        [MarshalAs(UnmanagedType.ByValTStr, SizeConst = 128)]
+        public string Description;
+        public uint VendorId;
+        public uint DeviceId;
+        public uint SubSysId;
+        public uint Revision;
+        public UIntPtr DedicatedVideoMemory;
+        public UIntPtr DedicatedSystemMemory;
+        public UIntPtr SharedSystemMemory;
+        public Luid AdapterLuid;
+        public uint Flags;
+    }
+
+    [DllImport("dxgi.dll", PreserveSig = true)]
+    private static extern int CreateDXGIFactory1(ref Guid riid,
+        [MarshalAs(UnmanagedType.Interface)] out IDxgiFactory1 factory);
+
+    private static List<GpuAdapter> DxgiAdapters()
+    {
+        var result = new List<GpuAdapter>();
+        var iid = new Guid("770aae78-f26f-4dba-a829-253c83d1b387");
+        if (CreateDXGIFactory1(ref iid, out var factory) != 0 || factory == null)
+            return result;
+        try
+        {
+            for (uint i = 0; i < 32; i++)
+            {
+                if (factory.EnumAdapters1(i, out var adapter) != 0 || adapter == null)
+                    break;
+                try
+                {
+                    if (adapter.GetDesc1(out var d) == 0)
+                        result.Add(new GpuAdapter((d.Description ?? "").Trim(),
+                            d.VendorId, (ulong)d.DedicatedVideoMemory,
+                            Software: (d.Flags & 2) != 0)); // DXGI_ADAPTER_FLAG_SOFTWARE
+                }
+                finally { Marshal.ReleaseComObject(adapter); }
+            }
+        }
+        finally { Marshal.ReleaseComObject(factory); }
+        return result;
+    }
+
+    /// Fallback only: the display class registry, whose
+    /// HardwareInformation.qwMemorySize is a real 64-bit byte count
+    /// (unlike WMI's truncated AdapterRAM).
+    private static List<GpuAdapter> RegistryAdapters()
+    {
+        var result = new List<GpuAdapter>();
+        using var display = Registry.LocalMachine.OpenSubKey(
+            @"SYSTEM\CurrentControlSet\Control\Class\{4d36e968-e325-11ce-bfc1-08002be10318}");
+        if (display == null) return result;
+        foreach (string name in display.GetSubKeyNames())
+        {
+            if (name.Length != 4 || !name.All(char.IsDigit)) continue;
+            using var key = display.OpenSubKey(name);
+            if (key == null) continue;
+            string desc = key.GetValue("DriverDesc") as string ?? "";
+            string id = key.GetValue("MatchingDeviceId") as string ?? "";
+            object? memory = key.GetValue("HardwareInformation.qwMemorySize");
+            ulong bytes = memory is long l && l > 0 ? (ulong)l
+                : memory is int n && n > 0 ? (ulong)n : 0;
+            uint vendor = id.IndexOf("VEN_1002", StringComparison.OrdinalIgnoreCase) >= 0
+                ? 0x1002u : 0u;
+            if (desc != "" && bytes > 0)
+                result.Add(new GpuAdapter(desc.Trim(), vendor, bytes));
+        }
+        return result;
+    }
+
+    /// A non-fatal environment probe Setup runs in ComfyUI's own
+    /// Python and keeps in logs\diagnostics.txt.  The AMD portable's
+    /// exact Python/PyTorch/ROCm stack is the main unknown of the
+    /// beta, so the tester's first log has to name it.  Every line is
+    /// best-effort; a missing package is a fact, not a crash.
+    public const string ComfyProbeScript =
+        "import platform, sys\n" +
+        "print('python:', sys.version.replace(chr(10), ' '))\n" +
+        "print('platform:', platform.platform())\n" +
+        "try:\n" +
+        "    import importlib.metadata as m\n" +
+        "    for n in ('torch','comfy-kitchen','Pillow','onnxruntime','numpy'):\n" +
+        "        try: print(n + ':', m.version(n))\n" +
+        "        except Exception: print(n + ': not installed')\n" +
+        "except Exception as e: print('package versions unavailable:', e)\n" +
+        "try:\n" +
+        "    import torch\n" +
+        "    print('torch.__version__:', torch.__version__)\n" +
+        "    print('torch.version.hip:', getattr(torch.version, 'hip', None))\n" +
+        "    print('torch.version.cuda:', getattr(torch.version, 'cuda', None))\n" +
+        "    print('gpu available:', torch.cuda.is_available())\n" +
+        "    if torch.cuda.is_available():\n" +
+        "        p = torch.cuda.get_device_properties(0)\n" +
+        "        print('gpu:', p.name)\n" +
+        "        print('gpu total bytes:', p.total_memory)\n" +
+        "        print('gcnArchName:', getattr(p, 'gcnArchName', 'n/a'))\n" +
+        "except Exception as e: print('torch probe failed:', type(e).__name__, e)\n";
+
+    /// The copyable diagnostics block: version, profile, detected
+    /// card, ComfyUI build and flags, the Setup environment probe,
+    /// and exactly which logs to send back.  No prompts, no photo
+    /// paths, no tokens, no environment dump.
+    public static string DiagnosticsText(string root, string? profile = null)
+    {
+        var cfg = ReadJson(root);
+        string id = Logic.NormalizeProfile(profile ?? Str(cfg, "profile"));
+        var lines = new List<string>
+        {
+            "PanGen diagnostics",
+            "version: " + Logic.Version,
+            "profile: " + Logic.ProfileDisplayName(id) + " (" + id + ")",
+            "gpu_name: " + (Str(cfg, "gpu_name") ?? "not recorded"),
+            "detected: " + (Str(cfg, "detected_gpu_name") ?? "not recorded")
+                + " via " + (Str(cfg, "detected_source") ?? "not recorded"),
+            "comfy_build: " + (Str(cfg, "comfy_build") ?? "not recorded (pre-beta install)"),
+            "comfy_dir: " + (Str(cfg, "comfy_dir") ?? "not recorded"),
+            "python: " + (Str(cfg, "python") ?? "not recorded"),
+            "comfy_flags: --listen 127.0.0.1 --port 8188 "
+                + string.Join(" ", Logic.ComfyArgs(id)),
+            "windows: " + Environment.OSVersion.VersionString,
+            "system RAM bytes: " + GC.GetGCMemoryInfo().TotalAvailableMemoryBytes,
+        };
+        if (Logic.ProfileVendor(id) == "amd")
+            lines.Add("AMD beta — untested on real AMD hardware. Dynamic VRAM "
+                + "(--enable-dynamic-vram) is not a default and PanGen does "
+                + "not restart ComfyUI for it mid-job; if a job fails with "
+                + "HIP out of memory, that flag is the named next test, so "
+                + "send the logs below first.");
+        try
+        {
+            string probe = Path.Combine(root, "logs", "diagnostics.txt");
+            if (File.Exists(probe))
+            {
+                lines.Add("");
+                lines.Add("--- Setup environment probe (logs\\diagnostics.txt) ---");
+                lines.Add(File.ReadAllText(probe).Trim());
+            }
+        }
+        catch { /* diagnostics never fail over their own file */ }
+        lines.Add("");
+        lines.Add("Please send back: this whole block, logs\\setup.log, "
+            + "logs\\launcher.log, the last error from the minimised "
+            + "ComfyUI window, your exact GPU model and Adrenalin/driver "
+            + "version, and which test step failed (and whether the "
+            + "picture was black, grey, noise, or never finished).");
+        return string.Join("\r\n", lines);
     }
 }

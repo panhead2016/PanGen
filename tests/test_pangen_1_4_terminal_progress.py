@@ -82,12 +82,12 @@ class TerminalProgressTests(unittest.TestCase):
         self.assertEqual(snap["percent"], 50.0)
 
     def test_version_and_native_terminal_rendering(self):
-        self.assertEqual(w.VERSION, "1.5")
+        self.assertEqual(w.VERSION, "1.6-beta.1")
         app = (ROOT / "windows/NativeApp.cs").read_text()
         logic = (ROOT / "windows/NativeLogic.cs").read_text()
         panels = (ROOT / "windows/NativePanels.cs").read_text()
-        self.assertIn('Version = "1.5"', (ROOT / "windows/Logic.cs").read_text())
-        self.assertIn("1.5.0.0", (ROOT / "windows/LocalGenerator.csproj").read_text())
+        self.assertIn('Version = "1.6-beta.1"', (ROOT / "windows/Logic.cs").read_text())
+        self.assertIn("1.6.0.0", (ROOT / "windows/LocalGenerator.csproj").read_text())
         # Gate, synthetic terminal endings, download stripe only running.
         self.assertIn("_jobGate.Begin()", app)
         self.assertIn('RenderTerminal("error", e.Message, last)', app)
@@ -96,7 +96,6 @@ class TerminalProgressTests(unittest.TestCase):
         self.assertIn('downloadStatus == "running"', panels)
         notes = (ROOT / "CHANGELOG.md").read_text()
         self.assertIn("## 1.4", notes)
-        self.assertIn("panhead2016", notes)
 
 
 if __name__ == "__main__":

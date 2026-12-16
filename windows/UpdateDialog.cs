@@ -72,7 +72,7 @@ public sealed class UpdateCoordinator
             }
             if (result.Release is not { } release)
             {
-                _log.Write($"Update check: PanGen {Logic.Version} is the latest release.");
+                _log.Write($"Update check: no newer full release than PanGen {Logic.Version} is available.");
                 return;
             }
             PanVersion.TryParse(Logic.Version, out var current);

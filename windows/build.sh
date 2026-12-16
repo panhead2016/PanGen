@@ -1,14 +1,16 @@
 #!/usr/bin/env bash
-# Build "PanGen.exe" (program + GUI installer + uninstaller in one
-# self-contained binary), copy it out as PanGen-Setup-1.5.exe, and pack
-# PanGen-1.5.zip (the same file set the old ZIP had, under PanGen/).
+# BETA-ONLY build: "PanGen.exe" (program + GUI installer + uninstaller
+# in one self-contained binary), copied out as
+# PanGen-Setup-1.6-beta.1.exe, plus PanGen-1.6-beta.1.zip.  This script
+# deliberately never writes the canonical PanGen-Setup.exe or
+# PanGen.zip -- stable stays stable.
 # VERSION here must match Logic.Version in Logic.cs; the C# tests pin it.
 #
 # Rerun this any time the app changes: the embedded payload is rebuilt from
 # whatever app/wallpaper_app.py, *.bat, *.ps1 and README.md exist right now.
-#   ~/workspace/local-wallpaper-generator/windows/build.sh
+#   ~/workspace/local-wallpaper-generator-amd-beta/windows/build.sh
 set -euo pipefail
-VERSION="1.5"
+VERSION="1.6-beta.1"
 
 WIN="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 PROJECT="$(dirname "$WIN")"
@@ -50,7 +52,6 @@ PY
 mkdir -p "$PROJECT/../your_files"
 cp "$WIN/publish/PanGen.exe" "$PROJECT/PanGen.exe"
 cp "$WIN/publish/PanGen.exe" "$PROJECT/../your_files/PanGen-Setup-$VERSION.exe"
-cp "$WIN/publish/PanGen.exe" "$PROJECT/../your_files/PanGen-Setup.exe"
 
 # PanGen ZIP: the built exe plus the program files and source, under one
 # PanGen/ folder.  No models, no output, no build directories, no
@@ -81,7 +82,6 @@ with zipfile.ZipFile(out) as z:
         print(f"  {i.filename}  {i.file_size} bytes")
 PYEOF
 
-cp "$PROJECT/../your_files/PanGen-$VERSION.zip" "$PROJECT/../your_files/PanGen.zip"
 file "$PROJECT/PanGen.exe"
-ls -lh "$PROJECT/PanGen.exe" "$PROJECT/../your_files/PanGen-Setup-$VERSION.exe" "$PROJECT/../your_files/PanGen-Setup.exe" "$PROJECT/../your_files/PanGen-$VERSION.zip" "$PROJECT/../your_files/PanGen.zip"
-sha256sum "$PROJECT/PanGen.exe" "$PROJECT/../your_files/PanGen-Setup-$VERSION.exe" "$PROJECT/../your_files/PanGen-Setup.exe" "$PROJECT/../your_files/PanGen-$VERSION.zip" "$PROJECT/../your_files/PanGen.zip"
+ls -lh "$PROJECT/PanGen.exe" "$PROJECT/../your_files/PanGen-Setup-$VERSION.exe" "$PROJECT/../your_files/PanGen-$VERSION.zip"
+sha256sum "$PROJECT/PanGen.exe" "$PROJECT/../your_files/PanGen-Setup-$VERSION.exe" "$PROJECT/../your_files/PanGen-$VERSION.zip"

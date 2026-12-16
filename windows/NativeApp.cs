@@ -258,7 +258,7 @@ public sealed class NativeMainForm : Form
             d.ShowDialog(this);
         };
         var limits = NativeUi.Button("Help & limits");
-        limits.Click += (_, _) => NativeLimits.Show(this, _info.ProfileNote, _root, _outputFolder, _updates);
+        limits.Click += (_, _) => NativeLimits.Show(this, _info.ProfileNote, _root, _outputFolder, _updates, _profile);
         headerButtons.Controls.AddRange(new Control[] { history, presets, models, limits });
         _header.Controls.Add(headerButtons);
 
@@ -678,7 +678,7 @@ public sealed class NativeMainForm : Form
             if (e.KeyCode == Keys.F1)
             {
                 e.Handled = true;
-                NativeLimits.Show(this, _info.ProfileNote, _root, _outputFolder, _updates);
+                NativeLimits.Show(this, _info.ProfileNote, _root, _outputFolder, _updates, _profile);
                 return;
             }
             if (e.Control && e.KeyCode == Keys.Enter && _go.Enabled)
@@ -747,8 +747,8 @@ public sealed class NativeMainForm : Form
             string slot = NativeTasks.PromptKey(NativeTasks.TaskForAction(action),
                 NativeTasks.EditModeForAction(action));
             // Restoring is not a choice panhead2016 just made, so it never
-            // engages missing-model guidance: the 12 GB PC's logo window opens
-            // exactly as quiet as he left it, in the mode he left it in.
+            // engages missing-model guidance: a 12 GB logo window opens
+            // exactly as quiet as the user left it, in that mode.
             ApplySettings(saved,
                 _taskPrompts.TryGetValue(slot, out var prompt) ? prompt : null,
                 engage: false);
@@ -1115,7 +1115,7 @@ public sealed class NativeMainForm : Form
         // control never in the hide list -- Details & advanced.
         // Reproduced in Wine 2026-12-14: type "a", wait for the route
         // refresh, and "bcdef" went nowhere with the focus ring on
-        // Advanced, exactly as panhead2016 reported from the 12 GB PC.
+        // Advanced, exactly as panhead2016 reported from a 12 GB PC.
         // So nothing is hidden up front now: the pass records what it
         // placed and hides only what it did not, at the end.
         Control? focused = this;
@@ -1348,7 +1348,7 @@ public sealed class NativeMainForm : Form
             || (task == "auto" && kind == "extend");
         _modelFixed.Text = kind switch
         {
-            "mask_edit" => _profile == "16gb" ? "Paint an area runs an installed FLUX.1 Fill model — Qwen cannot do painted masks." : "Paint an area runs an installed FLUX.1 Fill model.",
+            "mask_edit" => Logic.ProfileTier(_profile) == "16gb" ? "Paint an area runs an installed FLUX.1 Fill model — Qwen cannot do painted masks." : "Paint an area runs an installed FLUX.1 Fill model.",
             "upscale" => ((_upscaleModel.SelectedItem as Choice)?.Label ?? "RealESRGAN x4plus") + ".",
             "background" => SelectedKey(_backgroundMethod) == "solid"
                 ? "No model — solid-background flood fill."
@@ -1723,7 +1723,9 @@ public sealed class NativeMainForm : Form
         {
             var health = await _api.GetAsync("/health");
             ApplyOutputFolder(await _api.GetOptionalAsync("/output-folder"));
-            _profile = NativeJson.Str(health, "profile") ?? "16gb";
+            _profile = Logic.NormalizeProfile(NativeJson.Str(health, "profile") ?? "16gb");
+            _subtitle.Text = Logic.Version + "  ·  " + Logic.ProfileDisplayName(_profile)
+                + "  ·  nothing is uploaded";
             _models = NativeJson.Arr(health, "wallpaper_models") ?? new JsonArray();
             // Preset/create-plan sizes from /ui-info; mirrored constants
             // only if an older backend is still running (see NativeUiInfo).
@@ -1740,13 +1742,14 @@ public sealed class NativeMainForm : Form
                 NativeJson.Str(health, "default_wallpaper_model"));
             SaveUiState();   // the one-time marker lands with the pick
             var modes = NativeJson.Obj(health, "installed_modes");
-            _health.Text = "Ready  ·  " + Logic.DisplayName + "  ·  running on this PC";
-            _healthDetail = $"{_profile} profile  ·  ComfyUI {NativeJson.Str(health, "comfyui")}"
+            _health.Text = "Ready  ·  " + Logic.DisplayName + "  ·  "
+                + Logic.ProfileDisplayName(_profile) + "  ·  running on this PC";
+            _healthDetail = $"{Logic.ProfileDisplayName(_profile)} profile ({_profile})  ·  ComfyUI {NativeJson.Str(health, "comfyui")}"
                 + $"  ·  Edit/Create model {NativeJson.Str(health, "klein_model")}"
                 + (_info.FromServer ? "" : "  ·  size labels built in");
-            // No startup banner about missing models, ever: a model
-            // the 12 GB user deliberately did not install is not news, and the
-            // banner followed him into Upscale (2026-12-14).  The
+            // No startup banner about missing models, ever: a model the
+            // user deliberately did not install is not news, and the
+            // banner followed them into Upscale (2026-12-14).  The
             // structured state is kept here and the route note names
             // a missing model only for the job that needs it, once
             // that job is picked or attempted (NativeModelGuidance).
@@ -1792,7 +1795,9 @@ public sealed class NativeMainForm : Form
             var usable = _models.OfType<JsonObject>()
                 .Where(m => NativeJson.Bool(m, "installed") != false).ToList();
             if (usable.Count == 0)
-                _model.Items.Add(new Choice("", "No wallpaper model installed — open Models"));
+                _model.Items.Add(new Choice("", Logic.NormalizeProfile(_profile) == "amd-8gb"
+                    ? "No wallpaper model on AMD 8 GB beta"
+                    : "No wallpaper model installed — open Models"));
             foreach (var m in _models.OfType<JsonObject>())
                 _model.Items.Add(new Choice(NativeJson.Str(m, "key") ?? "",
                     NativeModels.ShortLabel(m)
@@ -1831,8 +1836,10 @@ public sealed class NativeMainForm : Form
         if (model != null && NativeJson.Bool(model, "installed") != false) _lastUsableModel = key;
         _modelNote.Text = model != null
             ? NativeJson.Str(model, "note") + " Switching between installed models downloads nothing."
-            : _profile == "16gb"
-                    ? "Make wallpaper needs \"Qwen 2.1 Outpaint\" or a \"FLUX.1 Fill Q6_K/Q8_0/Q3_K_S\" model from Models. Edit and Create still work if Klein is installed."
+            : Logic.NormalizeProfile(_profile) == "amd-8gb"
+                    ? "Make wallpaper is not available on the AMD 8 GB beta profile. Klein Edit/Create at reduced sizes, upscale and CPU background removal are the beta features here."
+                    : Logic.ProfileTier(_profile) == "16gb"
+                    ? "Make wallpaper needs \"Qwen 2.1 Outpaint\" or an installed FLUX.1 Fill model from Models. Edit and Create still work if Klein is installed."
                     : "Make wallpaper needs a \"FLUX.1 Fill Q3_K_S\" model from Models. Edit and Create still work if Klein is installed.";
         _modelNote.ForeColor = model == null || key == "q8_0" ? NativeUi.Bad : Theme.Muted;
         LayoutComposer();

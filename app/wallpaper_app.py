@@ -60,9 +60,10 @@ COMFY_URL = os.environ.get("COMFYUI_URL", "http://127.0.0.1:8188").rstrip("/")
 HOST = "127.0.0.1"
 PORT = int(os.environ.get("WALLPAPER_APP_PORT", "8765"))
 # The one backend version.  The native program carries the same release
-# as Windows metadata 1.5.0.0; BACKEND_BUILD below still distinguishes
+# as Windows metadata 1.6.0.0 (Informational 1.6-beta.1); BACKEND_BUILD below still distinguishes
 # stale code within a version, because a version string alone cannot.
-VERSION = "1.5"
+VERSION = "1.6-beta.1"
+SETUP_FILE = f"PanGen-Setup-{VERSION}.exe"
 
 # This file's hash, taken once at import.  The launcher hashes the
 # installed app/wallpaper_app.py on disk and compares, so a backend left
@@ -247,7 +248,7 @@ PRESETS_8GB = {
 # (17.6 GB of INT8 files before activations) and FLUX Fill stays Q3_K_S --
 # Q6_K is 9.86 GB before VAE/activations, so on 12GB it would spill.  The
 # headroom goes into native size instead: roughly 1.7 MP Extend, Safe = the 8GB Standard canvases, CPU text
-# encoders, tiled VAE, but no ComfyUI --lowvram.  Untested on a real 3060 until the 12 GB user runs it.
+# encoders, tiled VAE, but no ComfyUI --lowvram.  Untested on a real 3060 until a 12 GB user runs it.
 PRESETS_12GB = {
     "iphone": {"label": "iPhone", "final": (1320, 2860), "anchor": "bottom", "modes": {
         "standard": {"label": "12GB Standard — native generation 896x1952, final file 1320x2860 (not full-res generation)", "generation": (896, 1952), "kind": "scaled"},
@@ -271,6 +272,47 @@ PRESETS_12GB = {
         "standard": {"label": "12GB Standard — native generation 1760x992, final file 1920x1080", "generation": (1760, 992), "kind": "scaled"},
         "safe": {"label": "12GB Safe — native generation 1456x816, final file 1920x1080", "generation": (1456, 816), "kind": "scaled"}}},
 }
+
+# Six beta profiles.  Nvidia IDs are the exact 1.5 IDs (no migration
+# for old install.json, History or sidecars); AMD adds amd-*.  Tables
+# below stay keyed by VRAM tier, and every boundary derives tier and
+# vendor through these helpers instead of duplicating a table.
+PROFILE_IDS = ("16gb", "12gb", "8gb", "amd-16gb", "amd-12gb", "amd-8gb")
+
+
+def _profile_id(profile=None):
+    """A known profile ID, or the safe legacy 8 GB ID."""
+    chosen = str(profile or "").strip().lower()
+    return chosen if chosen in PROFILE_IDS else "8gb"
+
+
+def _profile_vendor(profile=None):
+    return "amd" if _profile_id(profile).startswith("amd-") else "nvidia"
+
+
+def _profile_tier(profile=None):
+    chosen = _profile_id(profile)
+    return chosen[4:] if chosen.startswith("amd-") else chosen
+
+
+def profile_display_name(profile=None):
+    """The one clean name every backend surface shows."""
+    chosen = _profile_id(profile)
+    return (("AMD " if _profile_vendor(chosen) == "amd" else "Nvidia ")
+            + _profile_tier(chosen).replace("gb", " GB"))
+
+
+def _profile_config(profile=None):
+    return PROFILES[_profile_tier(profile)]
+
+
+def _amd8_disabled(feature):
+    return (f"{feature} is not available on the AMD 8 GB beta profile: "
+            "Qwen and FLUX.1 Fill are disabled there in beta.1 because "
+            "GGUF speed and memory on Windows AMD are unverified. Klein "
+            "Edit/Create at reduced sizes, upscale and CPU background "
+            "removal are the beta features on this profile.")
+
 
 PROFILES = {
     "16gb": {"label": "16GB+ VRAM", "presets": PRESETS_16GB,
@@ -349,8 +391,17 @@ WALLPAPER_MODEL_DEFS = {
 WALLPAPER_MODEL_ORDER = {"16gb": ("qwen_v2_training_prompt", "qwen_outpaint",
                                   "qwen_v1_zoom_out", "q6_k", "q8_0", "q3_k_s"),
                          "12gb": ("q3_k_s", "q6_k"),
-                         "8gb": ("q3_k_s", "q6_k", "q8_0")}
-DEFAULT_WALLPAPER_MODEL = {"16gb": "qwen_v2_training_prompt", "12gb": "q3_k_s", "8gb": "q3_k_s"}
+                         "8gb": ("q3_k_s", "q6_k", "q8_0"),
+                         # AMD beta.1: same Qwen test path at 16 GB with
+                         # Fill Q6_K experimental, Q3_K_S experimental
+                         # at 12 GB, and no wallpaper model at 8 GB.
+                         "amd-16gb": ("qwen_v2_training_prompt", "qwen_outpaint",
+                                      "qwen_v1_zoom_out", "q6_k"),
+                         "amd-12gb": ("q3_k_s",),
+                         "amd-8gb": ()}
+DEFAULT_WALLPAPER_MODEL = {"16gb": "qwen_v2_training_prompt", "12gb": "q3_k_s",
+                           "8gb": "q3_k_s", "amd-16gb": "qwen_v2_training_prompt",
+                           "amd-12gb": "q3_k_s", "amd-8gb": None}
 
 # Qwen-Image-2.1 + ausboss Outpaint LoRA v2, core ComfyUI nodes only
 # (TextEncodeQwenImage21 landed in ComfyUI v0.37.0; the installer fetches
@@ -554,14 +605,16 @@ def install_config():
 
 def _load_profile():
     chosen = os.environ.get("WALLPAPER_PROFILE", "").strip().lower()
-    if chosen not in PROFILES:
+    if chosen not in PROFILE_IDS:
         chosen = str(install_config().get("profile", "")).strip().lower()
     # Unknown never becomes 16GB: that silently offered Qwen and
     # full-resolution sizes to a card nobody had verified.
-    return chosen if chosen in PROFILES else "8gb"
+    return chosen if chosen in PROFILE_IDS else "8gb"
 
 ACTIVE_PROFILE = _load_profile()
-PRESETS = PROFILES[ACTIVE_PROFILE]["presets"]
+ACTIVE_VENDOR = _profile_vendor(ACTIVE_PROFILE)
+ACTIVE_TIER = _profile_tier(ACTIVE_PROFILE)
+PRESETS = _profile_config(ACTIVE_PROFILE)["presets"]
 
 
 def _config_fingerprint(cfg=None, profile=None):
@@ -578,7 +631,7 @@ def _config_fingerprint(cfg=None, profile=None):
     relevant = {key: cfg.get(key) for key in
                 ("profile", "comfy_dir", "python", "wallpaper",
                  "logo_general", "install_mode", "model_file",
-                 "gpu_name", "vram_mib")}
+                 "gpu_name", "vram_mib", "comfy_build")}
     payload = json.dumps(
         {"active_profile": profile or ACTIVE_PROFILE, "install": relevant,
          "comfy_url": COMFY_URL},
@@ -666,7 +719,7 @@ def wallpaper_models(profile=None, cfg=None):
     catalog minimum, or a missing shared file is partial/missing,
     never installed merely because a filename exists.
     """
-    profile = profile or ACTIVE_PROFILE
+    profile = _profile_id(profile or ACTIVE_PROFILE)
     if cfg is None:
         cfg = install_config()
     comfy = cfg.get("comfy_dir") if isinstance(cfg, dict) else None
@@ -708,9 +761,11 @@ def default_wallpaper_model_key(profile=None, cfg=None):
     usable wallpaper route on disk (for example the v1 LoRA and base
     files are complete but v2 and FLUX are not).
     """
-    profile = profile or ACTIVE_PROFILE
+    profile = _profile_id(profile or ACTIVE_PROFILE)
     options = wallpaper_models(profile, cfg)
     wanted = DEFAULT_WALLPAPER_MODEL[profile]
+    if wanted is None or not options:
+        return None
     for option in options:
         if option["key"] == wanted and option["installed"] is not False:
             return wanted
@@ -724,8 +779,10 @@ def default_wallpaper_model_key(profile=None, cfg=None):
 
 
 def resolve_wallpaper_model(requested=None, profile=None, cfg=None):
-    profile = profile or ACTIVE_PROFILE
+    profile = _profile_id(profile or ACTIVE_PROFILE)
     options = {o["key"]: o for o in wallpaper_models(profile, cfg)}
+    if not options:
+        raise ValueError(_amd8_disabled("Make wallpaper"))
     key = (requested or "").strip().lower() or default_wallpaper_model_key(profile, cfg)
     if key not in options:
         raise ValueError(f"Unknown wallpaper model: {requested!r}")
@@ -741,7 +798,7 @@ def resolve_wallpaper_model(requested=None, profile=None, cfg=None):
         raise ValueError(
             f'"{option["label"]}" is not installed{detail}. '
             f'Download or resume "{option["installer_toggle"]}" in Models, or '
-            f"run PanGen-Setup-1.5.exe again and turn it on there. "
+            f"run {SETUP_FILE} again and turn it on there. "
             f"Installed wallpaper models: {installed}.")
     return option
 
@@ -821,9 +878,28 @@ CREATE_FIXED_SIZES = {
          "1920": ((1280,720),(1024,576))}}
 
 
+def _klein_size_table(table, profile=None):
+    """Tier sizes, with AMD 8 GB capped at the 8 GB Safe sizes.
+
+    AMD 8 GB has no hardware proof and FP8/manual-cast uncertainty, so
+    beta.1 does not copy Nvidia 8 GB Standard across and call it
+    honest: Standard and Safe are both the Safe canvas there.
+    """
+    chosen = _profile_id(profile or ACTIVE_PROFILE)
+    sizes = table[_profile_tier(chosen)]
+    if chosen == "amd-8gb":
+        return {key: (value[1], value[1]) for key, value in sizes.items()}
+    return sizes
+
+
+def _klein_edit_megapixels(resolution="standard", profile=None):
+    chosen = _profile_id(profile or ACTIVE_PROFILE)
+    return 0.6 if resolution == "safe" or chosen == "amd-8gb" else 1.0
+
+
 def create_size_plan(output="auto", profile=None, resolution="standard"):
     """Native/final sizes for a Create output.  Pure and testable."""
-    profile = profile or ACTIVE_PROFILE
+    profile = _profile_id(profile or ACTIVE_PROFILE)
     output = (output or "auto").strip().lower()
     resolution = (resolution or "standard").strip().lower()
     if resolution not in ("standard", "safe"):
@@ -832,12 +908,12 @@ def create_size_plan(output="auto", profile=None, resolution="standard"):
         output = "square"
     index = 1 if resolution == "safe" else 0
     if output in SHAPE_OUTPUTS:
-        sizes = GENERAL_SIZES[profile][output]
+        sizes = _klein_size_table(GENERAL_SIZES, profile)[output]
         return {"output": output, "kind": "shape", "mode": resolution,
                 "native": sizes[index], "safe_native": sizes[1],
                 "final": sizes[index]}
     if output in FIXED_OUTPUTS:
-        sizes = CREATE_FIXED_SIZES[profile][output]
+        sizes = _klein_size_table(CREATE_FIXED_SIZES, profile)[output]
         return {"output": output, "kind": "fixed", "mode": resolution,
                 "native": sizes[index], "safe_native": sizes[1],
                 "final": PRESETS_16GB[output]["final"]}
@@ -868,7 +944,7 @@ def require_klein(cfg=None):
         raise ValueError(
             f'"{KLEIN_INSTALLER_TOGGLE}" is not installed, so Edit and '
             f"Create cannot run.{detail} Download or resume it in Models, "
-            f"or run PanGen-Setup-1.5.exe again and turn on "
+            f"or run {SETUP_FILE} again and turn on "
             f'"{KLEIN_INSTALLER_TOGGLE}".')
     return True
 
@@ -961,7 +1037,7 @@ def decide_route(has_image, action="auto", output="auto", prompt="",
         return {"route": "edit", "output": "original", "preset": None,
                 "image_ignored": False,
                 "note": ("Edit with FLUX.2 Klein — original size exact" + dims +
-                         ", generated at about 1 MP first, then sized back. "
+                         f", generated at about {_klein_edit_megapixels():g} MP first, then sized back. "
                          "The whole frame is regenerated from your image, so "
                          "exact details can drift." + ignored)}
 
@@ -973,6 +1049,8 @@ def decide_route(has_image, action="auto", output="auto", prompt="",
                          (" The input image will be ignored." if ignored else ""))}
 
     def extend(preset):
+        if _profile_id(ACTIVE_PROFILE) == "amd-8gb":
+            raise ValueError(_amd8_disabled("Make wallpaper"))
         return {"route": "extend", "output": preset, "preset": preset,
                 "image_ignored": False,
                 "note": ("Extend with the specialised outpaint pipeline — " +
@@ -991,6 +1069,8 @@ def decide_route(has_image, action="auto", output="auto", prompt="",
                    f" {OUTPUT_LABELS[output]} is ignored: this tool "
                    "keeps the image's own shape.")
         if action == "mask_edit":
+            if _profile_id(ACTIVE_PROFILE) == "amd-8gb":
+                raise ValueError(_amd8_disabled("Paint an area"))
             if is_batch:
                 raise ValueError("Painted-mask edit is one image at a "
                                  "time — a painted area does not transfer "
@@ -1156,7 +1236,7 @@ def build_klein_workflow(prompt,seed,steps,size,profile=None,prefix="klein"):
     wf={
      "1":{"class_type":"UNETLoader","inputs":{"unet_name":KLEIN_FILES["unet"],"weight_dtype":"default"}},
      "2":{"class_type":"CLIPLoader","inputs":{"clip_name":KLEIN_FILES["clip"],"type":"flux2",
-          "device":"cpu" if profile in ("8gb","12gb") else "default"}},
+          "device":"cpu" if _profile_tier(profile) in ("8gb","12gb") else "default"}},
      "3":{"class_type":"VAELoader","inputs":{"vae_name":KLEIN_FILES["vae"]}},
      "4":{"class_type":"CLIPTextEncode","inputs":{"text":prompt,"clip":["2",0]}},
      "5":{"class_type":"CLIPTextEncode","inputs":{"text":"","clip":["2",0]}},
@@ -1170,7 +1250,7 @@ def build_klein_workflow(prompt,seed,steps,size,profile=None,prefix="klein"):
            "sampler":["11",0],"sigmas":["8",0],"latent_image":["9",0]}},
      "13":{"class_type":"VAEDecode","inputs":{"samples":["12",0],"vae":["3",0]}},
      "14":{"class_type":"SaveImage","inputs":{"images":["13",0],"filename_prefix":prefix}}}
-    if profile in ("8gb","12gb"):
+    if _profile_tier(profile) in ("8gb","12gb"):
         wf["13"]={"class_type":"VAEDecodeTiled","inputs":{"samples":["12",0],"vae":["3",0],
           "tile_size":512,"overlap":64,"temporal_size":64,"temporal_overlap":8}}
     return wf
@@ -1193,7 +1273,7 @@ def build_klein_edit_workflow(image_name, prompt, seed, profile=None,
          "unet_name": KLEIN_FILES["unet"], "weight_dtype": "default"}},
      "2": {"class_type": "CLIPLoader", "inputs": {
          "clip_name": KLEIN_FILES["clip"], "type": "flux2",
-         "device": "cpu" if profile in ("8gb", "12gb") else "default"}},
+         "device": "cpu" if _profile_tier(profile) in ("8gb", "12gb") else "default"}},
      "3": {"class_type": "VAELoader", "inputs": {"vae_name": KLEIN_FILES["vae"]}},
      "4": {"class_type": "LoadImage", "inputs": {"image": image_name}},
      "5": {"class_type": "ImageScaleToTotalPixels", "inputs": {
@@ -1829,7 +1909,7 @@ def trim_transparent_margins(image, padding=LOGO_TRIM_PADDING):
 
 
 def get_presets(profile=None):
-    return PROFILES[profile or ACTIVE_PROFILE]["presets"]
+    return _profile_config(profile or ACTIVE_PROFILE)["presets"]
 
 
 @dataclass(frozen=True)
@@ -2919,7 +2999,7 @@ def finish_result(generated, source, preset_key, mode_key, ultrawide_7680=False,
     composited at the corresponding 7680-frame rectangle so the subject is
     still the real photo rather than a redraw.
     """
-    profile = profile or ACTIVE_PROFILE
+    profile = _profile_id(profile or ACTIVE_PROFILE)
     preset = get_presets(profile)[preset_key]
     mode = preset["modes"][mode_key]
     final_size = preset["final"]
@@ -2965,7 +3045,7 @@ def finish_result(generated, source, preset_key, mode_key, ultrawide_7680=False,
         "seam_treatment": seam,
         "native_7680_generation": False,
         "hardware_profile": profile,
-        "model_file": (model or {}).get("file", PROFILES[profile]["unet"]),
+        "model_file": (model or {}).get("file", _profile_config(profile)["unet"]),
         "model": (model or {}).get("label", "FLUX.1 Fill"),
         "model_label": (model or {}).get("label", "FLUX.1 Fill"),
         "model_key": (model or {}).get("key"),
@@ -2974,7 +3054,7 @@ def finish_result(generated, source, preset_key, mode_key, ultrawide_7680=False,
                           _wallpaper_required_specs(model["key"])]
                          if (model or {}).get("key") in WALLPAPER_MODEL_DEFS
                          else [(model or {}).get(
-                             "file", PROFILES[profile]["unet"])])),
+                             "file", _profile_config(profile)["unet"])])),
         "prompt_route": "flux",
         "qwen_variant": None,
     }
@@ -2983,8 +3063,8 @@ def finish_result(generated, source, preset_key, mode_key, ultrawide_7680=False,
 
 def build_workflow(image_name, padding, prompt, seed, steps=28, guidance=30.0, profile=None, feathering=FEATHERING, model=None):
     """ComfyUI API workflow for FLUX.1 Fill GGUF outpainting."""
-    profile = profile or ACTIVE_PROFILE
-    cfg = PROFILES[profile]
+    profile = _profile_id(profile or ACTIVE_PROFILE)
+    cfg = _profile_config(profile)
     workflow = {
         "1": {
             "class_type": "UnetLoaderGGUF",
@@ -3118,10 +3198,14 @@ def _comfy_status_error(status):
             continue
         detail = (data.get("exception_message") or data.get("message")
                   or data.get("exception_type") or "unknown error")
+        kind = str(data.get("exception_type") or "").strip()
+        if kind and kind not in str(detail):
+            detail = f"{kind}: {detail}"
         node = data.get("node_type") or data.get("node_id")
         text = re.sub(r"\s+", " ", str(detail)).strip()[:1200]
-        return (f"ComfyUI generation failed in {node}: {text}" if node
-                else f"ComfyUI generation failed: {text}")
+        return ((f"ComfyUI generation failed in {node}: {text}" if node
+                 else f"ComfyUI generation failed: {text}")
+                + _gpu_error_note(text))
     return ("ComfyUI generation failed, but it did not say why. Check "
             "the minimised ComfyUI window for the last error.")
 
@@ -3591,10 +3675,18 @@ def run_comfy(workflow, progress, timeout_seconds=COMFY_TIMEOUT_SECONDS,
             listener.close()
 
 def is_oom(error: Exception) -> bool:
-    """Real memory failures only -- never room, zoom or bloom."""
+    """Real memory failures only -- never room, zoom or bloom.
+
+    ROCm wording included from PyTorch's own issues: "HIP out of
+    memory", torch.OutOfMemoryError / torch.cuda.OutOfMemoryError
+    and hipErrorOutOfMemory.  Driver/kernel crashes and NaN are
+    deliberately not here (see _gpu_error_note): a Safe retry would
+    only crash again more slowly.
+    """
     text = str(error).lower()
     return bool(re.search(
         r"\bout[ -]?of[ -]?memory\b|\boutofmemory(?:error)?\b|\boom\b|"
+        r"\bhiperroroutofmemory\b|\bhip\b[^\n]{0,40}\bmemory\b|"
         r"\bcuda\b[^\n]{0,80}\bmemory\b|\bmemory\b[^\n]{0,40}"
         r"\b(?:allocation|allocat\w*|exhaust\w*)\b|"
         r"\b(?:cannot|failed to) allocate\b[^\n]{0,40}\bmemory\b|"
@@ -3602,10 +3694,43 @@ def is_oom(error: Exception) -> bool:
         r"\binsufficient memory\b|\bfailed to allocate\b|"
         r"\ballocation failed\b", text))
 
+
+def _gpu_error_note(text):
+    """Plain classification for an AMD/ROCm failure, or "".
+
+    Wording matters: the crash and NaN notes must never contain a
+    memory-failure phrase, or is_oom would Safe-retry a driver crash.
+    """
+    low = str(text or "").lower()
+    if "hip out of memory" in low or "hiperroroutofmemory" in low:
+        return (" That is a ROCm VRAM failure on the AMD beta. Safe mode "
+                "is the first retry; --enable-dynamic-vram is the named "
+                "next test, not a default, so send the diagnostics and "
+                "logs back before changing flags.")
+    if "invalid value encountered in cast" in low:
+        return (" That points at NaN/quantised-kernel correctness on "
+                "this stack, not at the picture size. Keep the full "
+                "ComfyUI error and send the diagnostics back.")
+    if any(x in low for x in ("memory access fault by gpu",
+                              "hiperrorillegaladdress",
+                              "hiperrorinvalidvalue",
+                              "hipblas_status_invalid_value",
+                              "hipblasltmatmulalgogetheuristic",
+                              "fatal python error: aborted", "0xc0000005")):
+        return (" That looks like a driver/kernel crash on this stack, "
+                "not a VRAM-size failure, so PanGen did not Safe-retry "
+                "it. Keep the full ComfyUI error, note the Adrenalin "
+                "version, and send the diagnostics back.")
+    if "unknown model architecture" in low:
+        return (" The GGUF node does not recognise this model on this "
+                "stack. Fill is experimental on AMD; send the "
+                "diagnostics back rather than downloading another quant.")
+    return ""
+
 def generate_one(source, preset_key, mode_key, prompt, seed, steps, guidance,
                  ultrawide_7680, progress, profile=None, model=None,
                  cancel_event=None):
-    profile = profile or ACTIVE_PROFILE
+    profile = _profile_id(profile or ACTIVE_PROFILE)
     preset = get_presets(profile)[preset_key]
     mode = preset["modes"][mode_key]
     source = flatten_on_white(source)[0]   # the worker already does; never alpha-drop
@@ -4091,7 +4216,7 @@ def generate_qwen_one(source, preset_key, mode_key, prompt, seed, steps,
         "seam_treatment": seam,
         "native_source_placement": asdict(native_placement),
         "native_7680_generation": False,
-        "hardware_profile": "16gb",
+        "hardware_profile": ACTIVE_PROFILE,
         "model_file": files["unet"],
         "model": route_label,
         "model_label": route_label,
@@ -5339,13 +5464,13 @@ _FLUX_FILL_SHARED = [
 ]
 
 
-def _fill_pack(key, file_name, approx, minimum, description):
+def _fill_pack(key, file_name, approx, minimum, description, profiles=None):
     return {
         "label": WALLPAPER_MODEL_DEFS[key]["installer_toggle"],
         "description": description,
         "licence": _FLUX_FILL_LICENCE,
         "requires_node": "comfyui-gguf",
-        "profiles": None,
+        "profiles": profiles,
         "files": [
             {"name": file_name, "folder": "unet",
              "alt_folders": ["diffusion_models"],
@@ -5367,7 +5492,7 @@ MODEL_PACKS = {
                         "separately and are never bundled."),
         "licence": _QWEN_LICENCE,
         "requires_node": None,
-        "profiles": ["16gb"],
+        "profiles": ["16gb", "amd-16gb"],
         "files": [
             {"name": "qwen3vl_8b_int8_convrot.safetensors",
              "folder": "text_encoders", "alt_folders": ["clip"],
@@ -5396,15 +5521,22 @@ MODEL_PACKS = {
     "flux_fill_q6_k": _fill_pack(
         "q6_k", "flux1-fill-dev-Q6_K.gguf", 9_860_000_000, 9_000_000_000,
         "Strip-by-strip Extend fallback, 9.86 GB model plus the shared "
-        "FLUX text encoders and VAE. Needs the ComfyUI-GGUF node."),
+        "FLUX text encoders and VAE. Needs the ComfyUI-GGUF node. "
+        "AMD 16 GB: experimental and unticked in Setup; GGUF speed on "
+        "Windows AMD is unverified.",
+        profiles=["16gb", "12gb", "8gb", "amd-16gb"]),
     "flux_fill_q8_0": _fill_pack(
         "q8_0", "flux1-fill-dev-Q8_0.gguf", 12_700_000_000, 12_000_000_000,
         "Best-quality FLUX Fill quant, 12.7 GB model plus shared files, "
-        "but on 16GB it can spill and crawl. Needs the ComfyUI-GGUF node."),
+        "but on 16GB it can spill and crawl. Needs the ComfyUI-GGUF node. "
+        "Disabled on every AMD beta profile.",
+        profiles=["16gb", "12gb", "8gb"]),
     "flux_fill_q3_k_s": _fill_pack(
         "q3_k_s", "flux1-fill-dev-Q3_K_S.gguf", 5_240_000_000, 4_800_000_000,
         "The 8GB/12GB Extend model, 5.24 GB model plus shared files. Needs "
-        "the ComfyUI-GGUF node."),
+        "the ComfyUI-GGUF node. AMD 12 GB: experimental and unticked "
+        "in Setup; AMD 8 GB gets no Fill in beta.1.",
+        profiles=["16gb", "12gb", "8gb", "amd-12gb"]),
     "flux2_klein_4b": {
         "label": KLEIN_INSTALLER_TOGGLE,
         "description": ("Edit and Create, about 12.5 GB. Core ComfyUI "
@@ -5741,7 +5873,7 @@ def gguf_node_installed(comfy):
 def model_packs_status(comfy_dir=None, packs=None, profile=None):
     """The model panel's whole truth, from the files actually on disk."""
     packs = packs if packs is not None else MODEL_PACKS
-    profile = profile or ACTIVE_PROFILE
+    profile = _profile_id(profile or ACTIVE_PROFILE)
     comfy = _comfy_dir(comfy_dir)
     available = bool(comfy) and comfy.is_dir()
     result = []
@@ -5785,6 +5917,9 @@ def model_packs_status(comfy_dir=None, packs=None, profile=None):
         "available": available,
         "comfy_dir": str(comfy) if comfy else None,
         "profile": profile,
+        "profile_display": profile_display_name(profile),
+        "gpu_vendor": _profile_vendor(profile),
+        "vram_tier": _profile_tier(profile),
         "version": VERSION,
         "disk_free": usage.free if usage else None,
         "disk_total": usage.total if usage else None,
@@ -5794,7 +5929,7 @@ def model_packs_status(comfy_dir=None, packs=None, profile=None):
         "message": ("" if available else
                     "install.json does not point at a ComfyUI folder this "
                     "app can see, so model files cannot be listed or "
-                    "downloaded here. Run PanGen-Setup-1.5.exe first."),
+                    f"downloaded here. Run {SETUP_FILE} first."),
         "packs": result,
     }
 
@@ -6543,19 +6678,20 @@ def start_model_download(key, licence_accepted=False, comfy_dir=None,
     """Validate, then run one pack download in a thread.  One download at
     a time, so two packs can never race on a shared file."""
     packs = packs if packs is not None else MODEL_PACKS
-    profile = profile or ACTIVE_PROFILE
+    profile = _profile_id(profile or ACTIVE_PROFILE)
     if key not in packs:
         raise ValueError(f"Unknown model pack: {key!r}")
     pack = packs[key]
     comfy = _comfy_dir(comfy_dir)
     if not comfy or not comfy.is_dir():
         raise ValueError("install.json does not point at a ComfyUI folder "
-                         "this app can see. Run PanGen-Setup-1.5.exe "
+                         f"this app can see. Run {SETUP_FILE} "
                          "first.")
     if pack.get("profiles") and profile not in pack["profiles"]:
-        raise ValueError(f"{pack['label']} is for the "
-                         f"{'/'.join(pack['profiles'])} profile only; this "
-                         f"install is {profile}. Nothing was downloaded.")
+        raise ValueError(f"{pack['label']} is for "
+                         f"{', '.join(profile_display_name(x) for x in pack['profiles'])} "
+                         f"only; this install is {profile_display_name(profile)}. "
+                         "Nothing was downloaded.")
     licence = pack.get("licence") or {}
     if licence.get("requires_acceptance") and licence_accepted is not True:
         raise ValueError(f"{pack['label']} is under the "
@@ -6622,7 +6758,9 @@ def resolve_mask_model(requested=None, profile=None, cfg=None):
     no verified Klein mask graph, so this never falls back to a
     whole-frame Klein edit.
     """
-    profile = profile or ACTIVE_PROFILE
+    profile = _profile_id(profile or ACTIVE_PROFILE)
+    if profile == "amd-8gb":
+        raise ValueError(_amd8_disabled("Paint an area"))
     options = {o["key"]: o for o in wallpaper_models(profile, cfg)}
     flux = [options[k] for k in WALLPAPER_MODEL_ORDER[profile]
             if options[k].get("engine") != "qwen"]
@@ -6645,7 +6783,7 @@ def resolve_mask_model(requested=None, profile=None, cfg=None):
                 "Masked edit needs FLUX.1 Fill, and no FLUX Fill model "
                 "is installed. FLUX.2 Klein and Qwen cannot do a painted "
                 f'mask in this app. Download or resume "{toggle}" in Models, or '
-                f'run PanGen-Setup-1.5.exe again and turn on '
+                f'run {SETUP_FILE} again and turn on '
                 f'"{toggle}".')
     comfy = _comfy_dir(cfg=cfg)
     if comfy and comfy.is_dir():
@@ -6675,7 +6813,7 @@ def mask_generation_size(size, profile=None, resolution="standard"):
     instead of being sent to FLUX Fill to fail or smear.  A small image
     is never blown up beyond rounding to the 16px grid.
     """
-    profile = profile or ACTIVE_PROFILE
+    profile = _profile_id(profile or ACTIVE_PROFILE)
     try:
         width, height = int(size[0]), int(size[1])
     except (TypeError, ValueError, IndexError):
@@ -6683,7 +6821,7 @@ def mask_generation_size(size, profile=None, resolution="standard"):
     if min(width, height) <= 0:
         raise ValueError("Image dimensions must be positive")
     cap = (MASK_SAFE_PIXELS if str(resolution).lower() == "safe"
-           else MASK_MAX_PIXELS)[profile]
+           else MASK_MAX_PIXELS)[_profile_tier(profile)]
     scale = min(1.0, (cap / (width * height)) ** 0.5,
                 MASK_MAX_LONG_SIDE / max(width, height))
     dims = [max(16, round(v * scale / 16) * 16) for v in (width, height)]
@@ -6762,8 +6900,8 @@ def build_mask_workflow(image_name, mask_name, prompt, seed, steps=28,
     painted LoadImageMask instead of ImagePadForOutpaint, and
     noise_mask=True (the mask, not a pad, decides what is regenerated).
     Source and mask arrive pre-sized identical on a 16px grid."""
-    profile = profile or ACTIVE_PROFILE
-    cfg = PROFILES[profile]
+    profile = _profile_id(profile or ACTIVE_PROFILE)
+    cfg = _profile_config(profile)
     workflow = {
         "1": {"class_type": "UnetLoaderGGUF", "inputs": {
             "unet_name": (model or {}).get("file", cfg["unet"])}},
@@ -6842,7 +6980,7 @@ def default_upscale_scale(size=None, is_batch=False):
             if not is_batch and is_ultrawide_upscale_frame(size) else "2")
 
 
-def upscale_plan(size, scale="2", target_width=None):
+def upscale_plan(size, scale="2", target_width=None, profile=None):
     """Native 4x and exact final sizes.  2x, the full 4x, exact
     7680x2160 for a smaller 32:9 frame, or a custom width with the
     aspect preserved; anything over 4x is refused, never quietly
@@ -6893,11 +7031,15 @@ def upscale_plan(size, scale="2", target_width=None):
             f"just updated, close it and open it again so the backend "
             f"restarts too.")
     native = (width * 4, height * 4)
-    if final[0] * final[1] > UPSCALE_MAX_FINAL_PIXELS:
+    # AMD 8 GB beta.1 caps the final file at 32 MP (7680x2160 is
+    # about 16.6 MP, so the ultrawide job still fits).
+    max_final = (32_000_000 if _profile_id(profile or ACTIVE_PROFILE) == "amd-8gb"
+                 else UPSCALE_MAX_FINAL_PIXELS)
+    if final[0] * final[1] > max_final:
         raise ValueError(
             f"That final file would be {final[0]}x{final[1]} "
             f"({final[0] * final[1] / 1e6:.0f} MP), over the "
-            f"{UPSCALE_MAX_FINAL_PIXELS // 1_000_000} MP cap. Pick a "
+            f"{max_final // 1_000_000} MP cap. Pick a "
             "smaller target or a smaller image.")
     if native[0] * native[1] > UPSCALE_MAX_NATIVE_PIXELS:
         raise ValueError(
@@ -6954,7 +7096,7 @@ def require_upscale_model(key=None, cfg=None):
             f"({model['file']} is {status['state']} in ComfyUI "
             f"models/upscale_models), so AI upscale cannot run. "
             f'Download "{UPSCALE_INSTALLER_TOGGLE}" in Models, or run '
-            f"PanGen-Setup-1.5.exe again and turn on "
+            f"{SETUP_FILE} again and turn on "
             f'"{UPSCALE_INSTALLER_TOGGLE}".')
     return model
 
@@ -6968,7 +7110,7 @@ def require_background_model(cfg=None):
         raise ValueError(
             "install.json does not point at a ComfyUI folder this app "
             f'can see, so the "{BACKGROUND_INSTALLER_TOGGLE}" model '
-            "cannot be found. Run PanGen-Setup-1.5.exe first.")
+            f"cannot be found. Run {SETUP_FILE} first.")
     if not status["installed"]:
         raise ValueError(
             f'"{BACKGROUND_INSTALLER_TOGGLE}" is not installed '
@@ -6976,7 +7118,7 @@ def require_background_model(cfg=None):
             f"models/{BACKGROUND_MODEL_FOLDER}), so the AI cutout "
             f'cannot run. Download "{BACKGROUND_INSTALLER_TOGGLE}" in '
             "Models (about 224 MB, plus the CPU onnxruntime package), "
-            "or run PanGen-Setup-1.5.exe again and turn on "
+            f"or run {SETUP_FILE} again and turn on "
             f'"{BACKGROUND_INSTALLER_TOGGLE}". The solid-background '
             "flood fill works without it.")
     return Path(status["path"])
@@ -7114,7 +7256,7 @@ def _job_worker(job_id, payload):
                 f'"{model["installer_toggle"]}" is not installed, so '
                 f'Make wallpaper cannot run. Download '
                 f'"{model["installer_toggle"]}" in Models, or run '
-                f'PanGen-Setup-1.5.exe again and turn it on there.')
+                f'{SETUP_FILE} again and turn it on there.')
         mode_key = resolve_mode_key(
             preset_key, payload.get("resolution") or payload.get("mode"),
             engine=model.get("engine", "flux"))
@@ -7229,7 +7371,7 @@ def _klein_worker(job_id,payload,kind):
         resolution=(payload.get("resolution") or "standard").lower()
         plan=None; final_size=None
         if kind=="logo":
-            shape=payload.get("shape","wide"); sizes=LOGO_SIZES[ACTIVE_PROFILE]
+            shape=payload.get("shape","wide"); sizes=_klein_size_table(LOGO_SIZES)
             if shape not in sizes: raise ValueError("Unknown logo shape")
             prompt=logo_prompt(payload.get("text",""),payload.get("theme",""),
                 payload.get("style","retro_pinball"),payload.get("colours",""),payload.get("background","white"))
@@ -7242,7 +7384,7 @@ def _klein_worker(job_id,payload,kind):
             standard=size; mode=plan["mode"]
             final_size=plan["final"] if plan["kind"]=="fixed" else None
         else:
-            shape=payload.get("shape","square"); sizes=GENERAL_SIZES[ACTIVE_PROFILE]
+            shape=payload.get("shape","square"); sizes=_klein_size_table(GENERAL_SIZES)
             if shape not in sizes: raise ValueError("Unknown aspect preset")
             prompt=general_prompt(payload.get("prompt",""),payload.get("style","none"))
             standard,safe=sizes[shape]
@@ -7321,7 +7463,7 @@ def _edit_worker(job_id, payload):
         original_size = opened.size
         source, flattened = flatten_on_white(opened)
         resolution = (payload.get("resolution") or "standard").lower()
-        megapixels = 0.6 if resolution == "safe" else 1.0
+        megapixels = _klein_edit_megapixels(resolution)
         estimate = validate_edit_size(original_size, megapixels)
         attempts = max(1, min(6, int(payload.get("attempts", 1))))
         seed = _parse_seed(payload.get("seed"))
@@ -7873,7 +8015,7 @@ def _logo_worker(job_id, payload):
         original_size = opened.size
         source, flattened = flatten_on_white(opened)
         resolution = (payload.get("resolution") or "standard").lower()
-        megapixels = 0.6 if resolution == "safe" else 1.0
+        megapixels = _klein_edit_megapixels(resolution)
         estimate = validate_edit_size(original_size, megapixels)
         attempts = max(1, min(6, int(payload.get("attempts", 1))))
         seed = _parse_seed(payload.get("seed"))
@@ -8122,12 +8264,12 @@ def _ui_preset_info():
             "anchor": preset["anchor"], "flux": flux,
             "qwen": ({"standard": list(QWEN_SIZES[key]["full"]),
                       "safe": list(QWEN_SIZES[key]["safe"])}
-                     if ACTIVE_PROFILE == "16gb" else None),
+                     if _profile_tier(ACTIVE_PROFILE) == "16gb" else None),
             # V1 trained at <= about 1 MP: Standard is not a bigger
             # canvas in disguise, it is the Safe canvas, said in data.
             "qwen_v1": ({"standard": list(QWEN_SIZES[key]["safe"]),
                          "safe": list(QWEN_SIZES[key]["safe"])}
-                        if ACTIVE_PROFILE == "16gb" else None),
+                        if _profile_tier(ACTIVE_PROFILE) == "16gb" else None),
         }
     return info
 
@@ -8168,12 +8310,83 @@ def _backend_identity():
     return {"version": VERSION, "app_version": VERSION,
             "backend_build": BACKEND_BUILD, "active_jobs": _active_jobs(),
             "profile": ACTIVE_PROFILE,
+            "profile_display": profile_display_name(ACTIVE_PROFILE),
+            "gpu_vendor": _profile_vendor(ACTIVE_PROFILE),
+            "vram_tier": _profile_tier(ACTIVE_PROFILE),
             "config_fingerprint": CONFIG_FINGERPRINT,
             "startup_config_fingerprint": CONFIG_FINGERPRINT,
             "current_config_fingerprint": current,
             "config_changed": current != CONFIG_FINGERPRINT,
             "install_root": str(ROOT_DIR),
             "pid": os.getpid()}
+
+
+def _profile_note(profile=None):
+    """Help's profile note for all six profiles, exact name first."""
+    chosen = _profile_id(profile or ACTIVE_PROFILE)
+    name = profile_display_name(chosen)
+    if chosen == "amd-16gb":
+        return (f"{name} profile — AMD beta, untested on real AMD "
+                "hardware: the same Qwen INT8 ConvRot + ausboss test path "
+                "as Nvidia 16 GB (Training prompt about 1.75 MP a stage, "
+                "Safe about 1 MP; test Safe first and check the picture "
+                "is not black), Klein FP8 Edit/Create, core tiled upscale "
+                "and CPU background removal. FLUX.1 Fill Q6_K is "
+                "experimental and unticked in Setup (GGUF speed on "
+                "Windows AMD is unverified); Q8_0 is disabled. Windows 11, "
+                "latest Adrenalin driver, 32 GB system RAM recommended. "
+                "Direct 7680x2160 generation is never claimed.")
+    if chosen == "amd-12gb":
+        return (f"{name} profile — AMD beta, untested on real AMD "
+                "hardware: Klein FP8 with its text encoder on CPU, edits "
+                "about 1 MP (Safe 0.6 MP), Create 1248 square / 1632x912 "
+                "landscape, tiled VAE, upscale and CPU background removal. "
+                "FLUX.1 Fill Q3_K_S Extend/masked edit is experimental and "
+                "unticked in Setup; Qwen, Q6_K and Q8_0 are disabled. "
+                "Windows 11, latest Adrenalin driver, 32 GB system RAM "
+                "recommended.")
+    if chosen == "amd-8gb":
+        return (f"{name} profile — AMD beta, untested on real AMD "
+                "hardware: Klein FP8 only, text encoder on CPU, tiled VAE, "
+                "reduced sizes (768 square, 1024x576 landscape, edits "
+                "about 0.6 MP), upscale capped at 32 MP final, and CPU "
+                "background removal. Qwen wallpaper and FLUX.1 Fill "
+                "Extend/masked edit are not available on this profile in "
+                "beta.1, and RX 7600/XT and RDNA2 are not supported. "
+                "Windows 11, latest Adrenalin driver, 32 GB system RAM "
+                "recommended.")
+    if chosen == "12gb":
+        return (f"{name} profile: Klein's text encoder runs on CPU, edits "
+                "generate at about 1 MP (Safe 0.6 MP), and Create "
+                "generates bigger than 8GB (1248 square, 1632x912 "
+                "landscape) with tiled VAE and no --lowvram. "
+                "Extend is FLUX.1 Fill Q3_K_S (Q6_K at 9.86 GB would "
+                "spill on 12GB; Qwen stays 16GB-only) with CPU text "
+                "encoders and tiled VAE: iPhone 896x1952, iPad "
+                "1152x1536, ultrawide 2496x704, Mac 1632x1056, 16:9 "
+                "frames 1760x992, all native. This is NOT full-res "
+                "generation; the real photo is still composited back "
+                "at final size. Untested on a real 3060 12GB yet.")
+    if chosen == "8gb":
+        return (f"{name} profile: Klein's text encoder runs on CPU and edits "
+                "generate at about 1 MP (Safe 0.6 MP), so expect slower "
+                "runs and keep system RAM free. Extend is FLUX.1 Fill "
+                "Q3_K_S with CPU text encoders and tiled VAE: iPhone "
+                "768x1664, iPad 960x1280, ultrawide 2048x576, Mac "
+                "1360x880, 16:9 frames 1456x816, all native. This is "
+                "NOT full-res generation; the real photo is still "
+                "composited back at final size.")
+    return (f"{name} profile: Qwen v2 Training prompt generates the "
+            "whole scene at about 1.75 MP a stage (Safe about 1 MP), "
+            "staging automatically when a frame is too extreme for "
+            "one pass; Original prompt is the manual v7 fallback, "
+            "and the v1 big-zoom-out test is one softer "
+            "about-1 MP pass. FLUX Fill "
+            "Standard is full/working resolution built strip by "
+            "strip — iPhone 1328x2864, iPad 1328x1760, ultrawide "
+            "3760x1056, Mac 3024x1968, 3840x2160, 2560x1440, "
+            "1920x1088 — and can be very slow. Direct 7680x2160 "
+            "generation is never claimed.")
 
 
 def _ui_info():
@@ -8185,39 +8398,7 @@ def _ui_info():
     the native app and the backend can never disagree about sizes or
     models.  ``warnings`` is an alias of ``install_warnings``.
     """
-    if ACTIVE_PROFILE == "12gb":
-        note = ("12GB profile: Klein's text encoder runs on CPU, edits "
-                "generate at about 1 MP (Safe 0.6 MP), and Create "
-                "generates bigger than 8GB (1248 square, 1632x912 "
-                "landscape) with tiled VAE and no --lowvram. "
-                "Extend is FLUX.1 Fill Q3_K_S (Q6_K at 9.86 GB would "
-                "spill on 12GB; Qwen stays 16GB-only) with CPU text "
-                "encoders and tiled VAE: iPhone 896x1952, iPad "
-                "1152x1536, ultrawide 2496x704, Mac 1632x1056, 16:9 "
-                "frames 1760x992, all native. This is NOT full-res "
-                "generation; the real photo is still composited back "
-                "at final size. Untested on a real 3060 12GB yet.")
-    elif ACTIVE_PROFILE == "8gb":
-        note = ("8GB profile: Klein's text encoder runs on CPU and edits "
-                "generate at about 1 MP (Safe 0.6 MP), so expect slower "
-                "runs and keep system RAM free. Extend is FLUX.1 Fill "
-                "Q3_K_S with CPU text encoders and tiled VAE: iPhone "
-                "768x1664, iPad 960x1280, ultrawide 2048x576, Mac "
-                "1360x880, 16:9 frames 1456x816, all native. This is "
-                "NOT full-res generation; the real photo is still "
-                "composited back at final size.")
-    else:
-        note = ("16GB+ profile: Qwen v2 Training prompt generates the "
-                "whole scene at about 1.75 MP a stage (Safe about 1 MP), "
-                "staging automatically when a frame is too extreme for "
-                "one pass; Original prompt is the manual v7 fallback, "
-                "and the v1 big-zoom-out test is one softer "
-                "about-1 MP pass. FLUX Fill "
-                "Standard is full/working resolution built strip by "
-                "strip — iPhone 1328x2864, iPad 1328x1760, ultrawide "
-                "3760x1056, Mac 3024x1968, 3840x2160, 2560x1440, "
-                "1920x1088 — and can be very slow. Direct 7680x2160 "
-                "generation is never claimed.")
+    note = _profile_note()
     warnings = []
     try:
         require_klein()
@@ -8227,9 +8408,9 @@ def _ui_info():
     if models and all(m["installed"] is False for m in models):
         warnings.append(
             'Extend has no wallpaper model. Run '
-            'PanGen-Setup-1.5.exe again and turn on '
+            f'{SETUP_FILE} again and turn on '
             + ('"Qwen 2.1 Outpaint" or "FLUX.1 Fill Q6_K".'
-               if ACTIVE_PROFILE == "16gb" else '"FLUX.1 Fill Q3_K_S".'))
+               if _profile_tier(ACTIVE_PROFILE) == "16gb" else '"FLUX.1 Fill Q3_K_S".'))
     return {"ok": True, "app": "PanGen", "profile": ACTIVE_PROFILE,
             **_backend_identity(), "profile_note": note,
             "install_warnings": warnings, "warnings": warnings,
@@ -8656,6 +8837,7 @@ def main():
     server = ThreadingHTTPServer((HOST, PORT), Handler)
     print(f"PanGen {VERSION} backend: http://{HOST}:{PORT}/")
     print(f"ComfyUI: {COMFY_URL}")
+    print(f"Profile: {profile_display_name(ACTIVE_PROFILE)} ({ACTIVE_PROFILE})")
     server.serve_forever()
 
 

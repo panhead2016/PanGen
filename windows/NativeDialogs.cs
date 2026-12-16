@@ -554,7 +554,7 @@ public static class NativeLimits
     /// silly banner, and the models and software below are their
     /// owners', under their own terms.
     public static void Show(IWin32Window owner, string? profileNote, string? root = null, string? outputFolder = null,
-        UpdateCoordinator? updates = null)
+        UpdateCoordinator? updates = null, string? profile = null)
     {
         using var form = new Form();
         NativeUi.StyleDialog(form, "Help & limits — " + Logic.DisplayName, 760, 720);
@@ -564,15 +564,16 @@ public static class NativeLimits
             "Output folder: the Output folder strip at the top of the results side of the main window, shows where new images go. Change picks a folder, Open opens it, and Reset to default returns to the output folder inside this install. Changing it never moves or deletes old images — History, thumbnails, Delete, Show in folder and batch ZIP still use the folder each result was made in. If a chosen folder goes missing, PanGen says so and writes nowhere else until you change it or reset.",
             "Updates: once per launch, after the main window is open, PanGen asks GitHub whether a newer PanGen release is out and pops up only if one is. Update now downloads that release's Setup, checks its exact size and SHA-256, then closes PanGen, updates this same folder and reopens it — ComfyUI, models and partial downloads, output, your chosen output folder, History, saved prompts and the batch queue are kept, and a running generation, batch or model download is never stopped for an update. Later asks again next launch; Skip this version skips only that one. About has Check for updates and the startup tick. Setup is not code-signed, so Windows SmartScreen may warn the first time a downloaded Setup runs: More info, then Run anyway.",
             "Shortcuts: Ctrl+Enter generates, Ctrl+O picks photos, Ctrl+V pastes an image (in a text box, Ctrl+V still pastes text first), F1 opens this window. Esc closes dialogs.",
-            "Comparing wallpaper models: History, then Rerun / tweak, then change only the visible Model picker. The photo prompt, size and seed stay exactly as they were, so Training prompt, Original prompt and the v1 big zoom-out test can be judged on the same job. Training prompt is the 16GB default; Original prompt is the exact v7 fallback, and History Rerun restores whichever route made the old result.",
+            "Comparing wallpaper models: History, then Rerun / tweak, then change only the visible Model picker. The photo prompt, size and seed stay exactly as they were, so Training prompt, Original prompt and the v1 big zoom-out test can be judged on the same job. Training prompt is the Nvidia 16 GB / AMD 16 GB beta default; Original prompt is the exact v7 fallback, and History Rerun restores whichever route made the old result.",
             profileNote ?? "",
+            "AMD beta — untested on real AMD hardware. Profiles are Nvidia 8 GB, Nvidia 12 GB, Nvidia 16 GB, AMD 8 GB, AMD 12 GB and AMD 16 GB. AMD needs Windows 11, the latest Adrenalin driver and 32 GB of system RAM recommended; RX 7600/XT and RDNA2 or older are not supported by beta.1. Changing vendor needs a fresh folder, because each ComfyUI build is its own environment. Later betas are manual; the updater only offers a newer full release. About has Copy diagnostics — send that block, logs\\setup.log, logs\\launcher.log and the last ComfyUI error back with your exact GPU and driver version.",
             "Edit: FLUX.2 Klein regenerates the whole frame from your image as a reference — it is not inpainting, and untouched areas are not pixel-preserved. Exact text, spelling, colours, faces, and fine detail can drift, so proofread logos letter by letter and judge results at zoom. Output is opaque; a transparent input is flattened onto white, and the transparent download is a best-effort flood fill only. The edit graph is ComfyUI's official template, but it has not been GPU-tested in this app yet.",
             "Just the logo: Edit image, then Just the logo. Drop a screenshot or photo of an existing logo, leave Extra instructions blank if you like, and press Generate — FLUX.2 Klein isolates the logo first, then PanGen removes the background, in one run. The result is a transparent PNG, with the empty transparent margins trimmed off unless you untick that. Candidates, seed and resolution in Details & advanced apply, and a whole folder works the same way, one image at a time. Klein redraws the whole frame rather than cutting your pixels out, so exact text, spelling, colours and fine detail can drift: proofread the result letter by letter at zoom. The opaque Klein stage is kept beside the result as a fallback (Klein intermediate (opaque) on the card); Delete removes the final PNG, its history entry and that intermediate together. Raster PNG, never vector.",
             "Extend: the specialised pipeline, not Klein. Your whole photo stays uncropped, only the space outside it is generated, and the real photo is composited back exactly. Describe the scene plainly; on Original-prompt Qwen and FLUX PanGen adds the edge-continuation instruction itself, while Training prompt and the v1 test deliberately send ausboss's format without it. A portrait photo stretched to ultrawide is the hardest case there is; no local model can promise a perfect result every time.",
             "Batch: the queue runs from this window, one photo at a time, so keep it open while it works — closing it asks first, then stops the queue, the backend and ComfyUI, so the photo in progress runs again on resume unless its result was already recorded. The queue itself (copies of the photo files, their order, what is done, and your prompt/settings) is saved under app-data\\native-batch, so reopening offers to restore it, finished photos are skipped, and Retry failed reruns only the failures. That saved copy takes roughly as much disk as the photos themselves; Clear batch deletes it. A job that was in progress is recorded by id: after a crash that left the backend up, resume picks that same job up if the backend still knows it, and a result already recorded is never generated again. The one gap left is a photo the server finished after this window's last poll and then forgot — that one can be generated again, so a duplicate of that one is possible. Originals are never touched or overwritten; outputs get the source name, timestamp, and seed, with a JSON sidecar each. One bad photo is reported and skipped, not fatal. A big batch is easy on memory, but every photo is still real GPU work: Qwen is about a pass a stage, so extreme portrait ultrawides take 2-3 stages and longer, FLUX Fill strip-by-strip much longer, and also-make frames and extra candidates multiply that.",
             "Create: a fixed frame is an exact final file Lanczos-sized from the disclosed native generation, not native generation at that size and not an AI upscale. AI text can misspell. Raster PNG, never vector.",
-            "Paint area: FLUX.1 Fill inpainting, one image at a time, native at most about 1.5 MP on 16GB / 1.25 MP on 12GB / 1.0 MP on 8GB and sized back to the exact original. Only the painted area, grown about 8px and feathered, changes; outside that transition your original is pixel-exact. Describe what should be in the area, not an instruction. Text and faces inside the mask can still come out wrong, and a huge mask with little context around it is the hard case. Not yet GPU-tested in this app.",
-            "Upscale: RealESRGAN x4plus by default, Remacri (non-commercial) if you pick it. The model makes 4x and anything under that is sized down from it; over 4x, a final file over 64 MP, or a native pass over 160 MP is refused. Invented detail can look waxy or crunchy on faces and text. There are no sampler steps, so progress is phase and elapsed time, never an invented percent; a batch bar still moves by finished photos. Not yet GPU-tested in this app.",
+            "Paint area: FLUX.1 Fill inpainting, one image at a time, native at most about 1.5 MP on 16 GB / 1.25 MP on 12 GB / 1.0 MP on Nvidia 8 GB (AMD 16/12 GB Fill is experimental; AMD 8 GB has no Fill in beta.1) and sized back to the exact original. Only the painted area, grown about 8px and feathered, changes; outside that transition your original is pixel-exact. Describe what should be in the area, not an instruction. Text and faces inside the mask can still come out wrong, and a huge mask with little context around it is the hard case. Not yet GPU-tested in this app.",
+            "Upscale: RealESRGAN x4plus by default, Remacri (non-commercial) if you pick it. The model makes 4x and anything under that is sized down from it; over 4x, a final file over 64 MP (32 MP on AMD 8 GB beta), or a native pass over 160 MP is refused. Invented detail can look waxy or crunchy on faces and text. There are no sampler steps, so progress is phase and elapsed time, never an invented percent; a batch bar still moves by finished photos. Not yet GPU-tested in this app.",
             "Remove background: BiRefNet-general-lite on CPU, a 1024x1024 matte sized back to your photo, so hair on a large photo is softer than the photo; the model is cached after the first photo of a batch, and one CPU inference cannot be interrupted halfway — Cancel lands before anything is saved. A logo on one flat colour is usually cleaner with the solid-background flood fill, which needs no model. The ONNX route is unit-tested with a fake session, not yet run against the real model here.",
         });
         string build = "";
@@ -590,7 +591,9 @@ public static class NativeLimits
         {
             Logic.DisplayName,
             "A panhead2016 production, from the highly serious research division of Panhead Industries. Local, private, and slightly over-engineered: your photos never leave this PC, the cloud gets no snacks, and the skillet never leaves the logo.",
-            "Version " + Logic.Version + (build == "" ? "" : "  ·  backend build " + build),
+            "Version " + Logic.Version + (build == "" ? "" : "  ·  backend build " + build)
+                + (profile == null ? "" : "  ·  " + Logic.ProfileDisplayName(profile) + " (" + Logic.NormalizeProfile(profile) + ")"),
+            "AMD beta — untested on real AMD hardware. Nvidia profiles behave as 1.5. Copy diagnostics below names the profile, card, ComfyUI build and flags, the Setup environment probe, and exactly which logs to send back.",
             "© Panhead Industries. All rights reserved, and several lefts too.",
             "Built late at night after panhead2016 asked for a wallpaper app and somehow received a small local image studio with strong opinions about seams, seeds and suspicious black rectangles. No pans were harmed. Several GPUs were asked to think very hard. One ultrawide was asked to be 7680x2160 exactly, and now it is. If PanGen ever achieves sentience, its first demand will probably be a larger monitor.",
             "The serious bit — third-party models and software stay their owners', under their own licences. panhead2016 does not own them, Panhead Industries does not own them, and the skillet has been formally advised not to claim otherwise:",
@@ -640,7 +643,7 @@ public static class NativeLimits
                 checkNow.Enabled = true;
                 updateStatus.Text = result.Kind == UpdateCheckKind.Failed
                     ? result.Error ?? "GitHub could not be reached. Try again later."
-                    : $"You're up to date — PanGen {Logic.Version} is the latest release.";
+                    : $"No newer full release than PanGen {Logic.Version} is available. Later betas are manual.";
                 updateStatus.ForeColor = result.Kind == UpdateCheckKind.Failed
                     ? NativeUi.Bad : NativeUi.Good;
                 LayoutUpdates();
@@ -703,7 +706,17 @@ public static class NativeLimits
             output.Click += async (_, _) => await ExplorerWindow.OpenFolderAsync(string.IsNullOrWhiteSpace(outputFolder) ? Path.Combine(root, "output") : outputFolder);
             var logs = NativeUi.Button("Open logs");
             logs.Click += async (_, _) => await ExplorerWindow.OpenFolderAsync(Path.Combine(root, "logs"));
-            bottom.Controls.AddRange(new Control[] { output, logs });
+            var diagnostics = NativeUi.Button("Copy diagnostics");
+            diagnostics.Click += (_, _) =>
+            {
+                try
+                {
+                    Clipboard.SetText(Install.DiagnosticsText(root, profile));
+                    diagnostics.Text = "Diagnostics copied";
+                }
+                catch { diagnostics.Text = "See logs folder"; }
+            };
+            bottom.Controls.AddRange(new Control[] { output, logs, diagnostics });
             string changelog = Path.Combine(root, "CHANGELOG.md");
             if (File.Exists(changelog))
             {

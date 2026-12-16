@@ -283,7 +283,7 @@ public static class NativeCatalog
 ///    smaller), and Upscale keeps the image's own shape -- the
 ///    backend only notes a picked frame as ignored -- so neither task
 ///    gets a size picker; OutputFor supplies the honest value.  Auto
-///    never routes to Just the logo: it is a mode a 12 GB user picks
+///    never routes to Just the logo: it is a mode a user picks
 ///    on purpose, not a guess from prompt wording.
 ///  - Auto keeps the whole old catalog in Advanced, Original and the
 ///    shapes included, because which of them applies depends on
@@ -570,8 +570,8 @@ public static class NativeAlpha
 public sealed record NativeMissingModel(string Toggle, string Text);
 
 /// Missing-model guidance belongs to the job that needs the model,
-/// never to startup.  the 12 GB user deliberately installed no wallpaper model
-/// (2026-12-14) and a green banner about it followed him into
+/// never to startup.  A 12 GB user deliberately installed no
+/// wallpaper model (2026-12-14) and a green banner followed them into
 /// Upscale; the backend's /ui-info warnings are therefore not shown
 /// as a banner at all.  This reads structured model state instead:
 /// wallpaper_models from /health (installed true/false/null, engine,
@@ -735,7 +735,7 @@ public sealed record NativeProcessIdentity(
 /// Which Python processes are PanGen's to stop.  panhead2016 asked for
 /// Stop PanGen to just happen on close (2026-12-14), and stop.ps1
 /// blindly kills whoever owns 8765 and 8188; the exe must do
-/// better, because a ComfyUI or Python he or the 12 GB user started elsewhere
+/// better, because a ComfyUI or Python the user started elsewhere
 /// is not PanGen's to kill.  Proof is one of:
 ///
 ///   * the PID this launch started itself (the caller also checks
@@ -918,7 +918,8 @@ public sealed class NativeUiInfo
     public static NativeUiInfo Mirrored(string profile)
     {
         // Unknown never mirrors 16GB (that labelled 16GB tables as 12gb).
-        string prof = profile is "16gb" or "12gb" ? profile : "8gb";
+        string id = Logic.NormalizeProfile(profile);
+        string prof = Logic.ProfileTier(id);
         bool gb16 = prof == "16gb";
         var finals = new Dictionary<string, (int, int)>
         {
@@ -1032,6 +1033,8 @@ public sealed class NativeUiInfo
         var plans = new JsonObject();
         void Plan(string key, string kind, ((int, int), (int, int)) sizes, (int, int)? final)
         {
+            // AMD 8 GB beta.1: Safe canvases are the maximum.
+            if (id == "amd-8gb") sizes = (sizes.Item2, sizes.Item2);
             JsonObject One((int, int) native) => new()
             {
                 ["kind"] = kind,
@@ -1047,13 +1050,9 @@ public sealed class NativeUiInfo
 
         return new NativeUiInfo
         {
-            Profile = prof,
+            Profile = id,
             Presets = presets, CreatePlans = plans, FromServer = false,
-            ProfileNote = prof == "12gb"
-                ? "12GB profile: Klein's text encoder runs on CPU, edits generate at about 1 MP (Safe 0.6 MP), and Create generates bigger than 8GB (1248 square, 1632x912 landscape) with tiled VAE and no --lowvram. Extend is FLUX.1 Fill Q3_K_S (Q6_K at 9.86 GB would spill on 12GB; Qwen stays 16GB-only) with CPU text encoders and tiled VAE: iPhone 896x1952, iPad 1152x1536, ultrawide 2496x704, Mac 1632x1056, 16:9 frames 1760x992, all native. This is NOT full-res generation; the real photo is still composited back at final size. Untested on a real 3060 12GB yet."
-                : gb16
-                ? "16GB+ profile: Qwen Extend generates the whole scene at about 1.75 MP a stage (Safe about 1 MP), staging automatically when a frame is too extreme for one pass. FLUX Fill Standard is full/working resolution built strip by strip — iPhone 1328x2864, iPad 1328x1760, ultrawide 3760x1056, Mac 3024x1968, 3840x2160, 2560x1440, 1920x1088 — and can be very slow. Direct 7680x2160 generation is never claimed."
-                : "8GB profile: Klein's text encoder runs on CPU and edits generate at about 1 MP (Safe 0.6 MP), so expect slower runs and keep system RAM free. Extend is FLUX.1 Fill Q3_K_S with CPU text encoders and tiled VAE: iPhone 768x1664, iPad 960x1280, ultrawide 2048x576, Mac 1360x880, 16:9 frames 1456x816, all native. This is NOT full-res generation; the real photo is still composited back at final size.",
+            ProfileNote = Logic.ProfileNote(id),
         };
     }
 }
@@ -1310,7 +1309,7 @@ public static class NativeText
         // about what the same model generates at.
         (double Mp, string Native) Klein()
         {
-            double mp = res == "safe" ? 0.6 : 1.0;
+            double mp = res == "safe" || Logic.NormalizeProfile(info.Profile) == "amd-8gb" ? 0.6 : 1.0;
             string native = mp.ToString("0.#", CultureInfo.InvariantCulture) + " MP each";
             if (input is { } d)
             {
@@ -1363,14 +1362,16 @@ public static class NativeText
                     ?? models?.OfType<JsonObject>().FirstOrDefault(x =>
                         NativeJson.Str(x, "engine") != "qwen" && NativeJson.Bool(x, "installed") == null);
                 if (m == null)
-                    bits.Add("No FLUX.1 Fill model is installed, so Paint area cannot run yet — download \"FLUX.1 Fill "
-                        + (info.Profile == "16gb" ? "Q6_K" : "Q3_K_S") + "\" in Models.");
+                    bits.Add(Logic.NormalizeProfile(info.Profile) == "amd-8gb"
+                        ? "Paint an area is not available on the AMD 8 GB beta profile; Klein Edit/Create, upscale and CPU background removal are."
+                        : "No FLUX.1 Fill model is installed, so Paint area cannot run yet — download \"FLUX.1 Fill "
+                        + (Logic.ProfileTier(info.Profile) == "16gb" ? "Q6_K" : "Q3_K_S") + "\" in Models.");
                 else
                 {
                     string native = "";
                     if (input is { } d)
                     {
-                        long cap = (info.Profile switch
+                        long cap = (Logic.ProfileTier(info.Profile) switch
                         {
                             "16gb" => new[] { 1_500_000L, 900_000L },
                             "12gb" => new[] { 1_250_000L, 750_000L },

@@ -13,7 +13,7 @@ if (Test-Path $Exe) {
 }
 
 Write-Host "PanGen.exe is not in this folder, so there is no app window to open." -ForegroundColor Yellow
-Write-Host "Run PanGen-Setup-1.5.exe and point it at this folder. Finished model"
+Write-Host "Run PanGen-Setup-1.6-beta.1.exe and point it at this folder. Finished model"
 Write-Host "downloads are skipped, and your output is kept."
 Read-Host "Press Enter to close"
 exit 1

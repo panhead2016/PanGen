@@ -64,7 +64,7 @@ public sealed class InstallerForm : Form
     private readonly Button _secondary = Theme.Button("Close");
     private readonly System.Windows.Forms.Timer _folderTimer = new() { Interval = 500 };
 
-    private (string Name, int VramMib) _gpu;
+    private DetectedGpu _gpu = new("Unknown GPU", 0, "unknown", "8gb", "none");
     private bool _applying;
     private bool _needsComfy = true;
     private CancellationTokenSource? _cts;
@@ -126,7 +126,7 @@ public sealed class InstallerForm : Form
             _secondary.Enabled = false;
             _status.Text = "Cancelling… partial downloads are kept and will resume.";
         };
-        ApplyProfileDefaults(Logic.ProfileForVram(_gpu.VramMib));
+        ApplyProfileDefaults(_gpu.Profile);
         RefreshFolder();
     }
 
@@ -239,7 +239,12 @@ public sealed class InstallerForm : Form
     {
         Add(Theme.Label(Logic.DisplayName, 22f, bold: true));
         Add(Theme.Label("Wallpapers, logo editing and image creation that run entirely on this PC. " +
-                        "Nothing is uploaded anywhere. You need a current Nvidia driver.", 10f, muted: true));
+                        "Nothing is uploaded anywhere. You need a current graphics driver.", 10f, muted: true));
+        Add(Theme.Label("AMD beta — untested on real AMD hardware. The Nvidia profiles behave as 1.5; " +
+                        "the AMD profiles are a test build for Windows 11 with the latest AMD Adrenalin driver " +
+                        "(reboot after installing it) and 32 GB of system RAM recommended. RX 7600/XT and RDNA2 " +
+                        "or older are not supported by this beta. Later betas are manual; only a newer full " +
+                        "release will be offered by the updater.", 9.5f, muted: true));
 
         Add(Theme.Label("Install folder", 11f, bold: true));
         _folderRow = new BufferedPanel();
@@ -261,16 +266,15 @@ public sealed class InstallerForm : Form
 
         Add(Theme.Label("Graphics card", 11f, bold: true));
         _gpuNote.Text = _gpu.VramMib > 0
-            ? $"Detected: {_gpu.Name}, {_gpu.VramMib:N0} MiB VRAM."
-            : "Could not detect VRAM with nvidia-smi, so the safe 8 GB profile is selected. Change it if you know better.";
+            ? $"Detected: {_gpu.Name}, {_gpu.VramMib:N0} MiB VRAM — {Logic.ProfileDisplayName(_gpu.Profile)} selected automatically. "
+              + "All six profiles can be picked by hand."
+              + (_gpu.Warning == null ? "" : " " + _gpu.Warning)
+            : "Could not detect a Nvidia or discrete AMD card, so the safe Nvidia 8 GB profile is selected. "
+              + "All six profiles can be picked by hand if you know better.";
         Add(_gpuNote);
-        _profile.Items.AddRange(new object[]
-        {
-            "16 GB profile — Qwen outpainting, full-resolution iPhone/iPad attempts",
-            "12 GB profile — larger Klein and FLUX Q3_K_S sizes, CPU text encoders, tiled VAE; no Qwen",
-            "8 GB profile — CPU text encoders, tiled VAE (32 GB RAM recommended)",
-        });
-        _profile.SelectedIndexChanged += (_, _) => { if (!_applying) ApplyProfileDefaults(Profile); };
+        _profile.Items.AddRange(Logic.ProfileIds
+            .Select(id => (object)Logic.ProfilePickerLabel(id)).ToArray());
+        _profile.SelectedIndexChanged += (_, _) => { if (!_applying) { ApplyProfileDefaults(Profile); RefreshFolder(); } };
         Add(_profile);
 
         Add(Theme.Label("Models", 11f, bold: true));
@@ -287,16 +291,16 @@ public sealed class InstallerForm : Form
             };
             _packs[p] = c; Add(c, 4);
         }
-        PackBox(Pack.Qwen, "Qwen 2.1 Outpaint — wallpapers, 16 GB only   ·   ~17.6 GB\r\n" +
+        PackBox(Pack.Qwen, "Qwen 2.1 Outpaint — wallpapers, Nvidia 16 GB / AMD 16 GB beta only   ·   ~17.6 GB\r\n" +
                            "Training-prompt v2 by default, the original-prompt fallback and the v1 big zoom-out test (159 MB) in one pack. Extreme frames staged automatically. Qwen Research License (non-commercial).");
         PackBox(Pack.Klein, "FLUX.2 Klein 4B — Edit + Create, recommended   ·   ~12.5 GB\r\n" +
                             "Edit screenshots and logos, and create general images. Apache 2.0, no licence gate.");
-        PackBox(Pack.FillQ6, "FLUX.1 Fill Q6_K — required for masked/brush edits (16 GB; may spill on 12 GB)   ·   9.9 GB + shared ~5.7 GB\r\n" +
+        PackBox(Pack.FillQ6, "FLUX.1 Fill Q6_K — masked/brush edits (Nvidia 16 GB; AMD 16 GB experimental, unticked)   ·   9.9 GB + shared ~5.7 GB\r\n" +
                              "Repaint just the masked area; also the FLUX wallpaper fallback. Qwen can't do masked edits.");
-        PackBox(Pack.FillQ8, "FLUX.1 Fill Q8_0 — optional   ·   12.7 GB\r\n" +
+        PackBox(Pack.FillQ8, "FLUX.1 Fill Q8_0 — optional, Nvidia 16 GB only (disabled on AMD)   ·   12.7 GB\r\n" +
                              "Higher precision, but may crawl or spill to RAM on 16 GB. Q6_K is the one masked edits need.");
-        PackBox(Pack.FillQ3, "FLUX.1 Fill Q3_K_S — required for masked/brush edits (8/12 GB)   ·   5.2 GB + shared ~5.7 GB\r\n" +
-                             "The small-card Fill model: masked/brush edits and wallpapers on 8/12 GB cards.");
+        PackBox(Pack.FillQ3, "FLUX.1 Fill Q3_K_S — masked/brush edits (Nvidia 8/12 GB; AMD 12 GB experimental, unticked)   ·   5.2 GB + shared ~5.7 GB\r\n" +
+                             "The small-card Fill model. AMD 8 GB gets no Fill in beta.1; GGUF speed on Windows AMD is unverified.");
         PackBox(Pack.Upscale, "AI Upscale — recommended, tiny   ·   ~134 MB\r\n" +
                               "RealESRGAN (BSD-3-Clause) + Remacri (CC BY-NC-SA 4.0, personal/non-commercial) 4x upscalers.");
         PackBox(Pack.BackgroundRemoval, "AI Background Removal — recommended   ·   ~224 MB + CPU onnxruntime\r\n" +
@@ -339,26 +343,30 @@ public sealed class InstallerForm : Form
         _progressPanel.Controls.AddRange(new Control[] { _status, _bar, _detail, _logBox });
     }
 
-    private string Profile => _profile.SelectedIndex switch { 0 => "16gb", 1 => "12gb", _ => "8gb" };
+    private string Profile => _profile.SelectedIndex >= 0
+        && _profile.SelectedIndex < Logic.ProfileIds.Length
+        ? Logic.ProfileIds[_profile.SelectedIndex] : "8gb";
     private HashSet<Pack> Selected => _packs.Where(kv => kv.Value.Checked).Select(kv => kv.Key).ToHashSet();
 
     private void ApplyProfileDefaults(string profile, bool keepTouchedPacks = false)
     {
         _applying = true;
-        _profile.SelectedIndex = profile switch { "16gb" => 0, "12gb" => 1, _ => 2 };
+        profile = Logic.NormalizeProfile(profile);
+        _profile.SelectedIndex = Array.IndexOf(Logic.ProfileIds, profile);
         if (!keepTouchedPacks)
         {
             var defaults = Logic.DefaultPacks(profile);
             foreach (var (p, c) in _packs) c.Checked = defaults.Contains(p);
         }
-        _packs[Pack.Qwen].Enabled = profile == "16gb"; // 17.6 GB before activations
-        // Q8 below 16 GB is a spill with a download attached; the
-        // backend catalog is unchanged, Setup simply does not offer it.
-        _packs[Pack.FillQ8].Enabled = profile == "16gb";
-        if (profile != "16gb")
+        // One rule for every pack and profile (Logic.PackEnabled):
+        // Nvidia exactly as 1.5, AMD Qwen 16 GB only, Fill
+        // experimental and unticked at AMD 16/12 GB, none at AMD
+        // 8 GB, Q8_0 never on AMD.  A disabled pack is unticked, so
+        // a profile change can never download it in secret.
+        foreach (var (p, c) in _packs)
         {
-            _packs[Pack.Qwen].Checked = false;
-            _packs[Pack.FillQ8].Checked = false;
+            c.Enabled = Logic.PackEnabled(profile, p);
+            if (!c.Enabled) c.Checked = false;
         }
         _applying = false;
         RefreshTotal();
@@ -372,8 +380,8 @@ public sealed class InstallerForm : Form
         _needsComfy = comfy == null;
         // An existing install knows its own profile.  Restoring it
         // matters most when nvidia-smi fails: a detection failure
-        // must never silently downgrade panhead2016's 16 GB install (or
-        // the 12 GB PC's 12 GB one) to the safe 8 GB guess on an update.
+        // must never silently downgrade panhead2016's 16 GB install (or a
+        // 12 GB one) to the safe 8 GB guess on an update.
         // Once per folder, so a profile picked by hand afterwards
         // is never talked over.
         string? restored = null;
@@ -381,10 +389,10 @@ public sealed class InstallerForm : Form
         {
             _profileRestoredFor = root;
             string? saved = Install.Str(Install.ReadJson(root), "profile");
-            if (saved is "16gb" or "12gb" or "8gb" && saved != Profile)
+            if (Logic.IsKnownProfile(saved) && Logic.NormalizeProfile(saved) != Profile)
             {
-                restored = saved;
-                ApplyProfileDefaults(saved, keepTouchedPacks: _packsTouched);
+                restored = Logic.NormalizeProfile(saved);
+                ApplyProfileDefaults(restored, keepTouchedPacks: _packsTouched);
             }
         }
         _folderNote.Text = comfy != null
@@ -393,8 +401,24 @@ public sealed class InstallerForm : Form
                 ? "install.json found here, but no ComfyUI. ComfyUI will be downloaded; models and output are kept."
                 : "Fresh install. Models are big, so a drive with plenty of room is a good idea.";
         if (restored != null)
-            _folderNote.Text += $" Profile restored from this install ({restored.Replace("gb", " GB")}).";
+            _folderNote.Text += $" Profile restored from this install ({Logic.ProfileDisplayName(restored)}).";
+        if (VendorError(root) is { } vendorError)
+            _folderNote.Text += " " + vendorError;
         RefreshTotal();
+    }
+
+    private string? VendorError(string root)
+    {
+        if (root == "") return null;
+        try
+        {
+            var cfg = Install.ReadJson(root);
+            return Logic.ExistingComfyVendorError(Profile,
+                Install.Str(cfg, "profile"),
+                Install.FindComfyDir(root) != null,
+                Install.Str(cfg, "comfy_build"));
+        }
+        catch { return null; }
     }
 
     private void RefreshTotal()
@@ -409,7 +433,7 @@ public sealed class InstallerForm : Form
         _upscaleLicence.Visible = upscale;
         _total.Text = sel.Count == 0
             ? "Tick at least one model pack."
-            : $"Download: about {Logic.FormatSize(Logic.EstimateBytes(sel, _needsComfy))}" +
+            : $"Download: about {Logic.FormatSize(Logic.EstimateBytes(sel, _needsComfy, Profile))}" +
               (_needsComfy ? "  (including ComfyUI portable)" : "  (ComfyUI already here)") +
               " — less if some files are already downloaded.";
         _primary.Enabled = _state != State.Options || sel.Count > 0;
@@ -524,6 +548,20 @@ public sealed class InstallerForm : Form
             return;
         }
         if (sel.Count == 0) return;
+        if (_gpu.Excluded && Logic.ProfileVendor(Profile) == "amd")
+        {
+            MessageBox.Show(this, _gpu.Warning
+                + " Nothing was installed.",
+                Text, MessageBoxButtons.OK, MessageBoxIcon.Warning);
+            return;
+        }
+        if (VendorError(root) is { } vendorError)
+        {
+            MessageBox.Show(this, vendorError + " Nothing was changed.",
+                Text, MessageBoxButtons.OK, MessageBoxIcon.Warning);
+            _folder.Focus();
+            return;
+        }
         if (sel.Any(Logic.IsFill) && !_fluxLicence.Checked)
         {
             MessageBox.Show(this, "FLUX.1 Fill is gated and non-commercial. Copy the licence link, accept it there, " +
@@ -550,7 +588,7 @@ public sealed class InstallerForm : Form
         try
         {
             var drive = new DriveInfo(Path.GetPathRoot(Path.GetFullPath(root))!);
-            long want = Logic.EstimateBytes(sel, _needsComfy);
+            long want = Logic.EstimateBytes(sel, _needsComfy, Profile);
             if (drive.IsReady && drive.AvailableFreeSpace < want &&
                 MessageBox.Show(this,
                     $"This drive has about {Logic.FormatSize(drive.AvailableFreeSpace)} free and the selected " +
@@ -608,6 +646,15 @@ public sealed class InstallerForm : Form
         _installedRoot = root;
         _fileLog = new FileLog(root, "setup.log");
         var existing = Install.ReadJson(root);
+        if (Logic.ExistingComfyVendorError(profile,
+                Install.Str(existing, "profile"),
+                Install.FindComfyDir(root) != null,
+                Install.Str(existing, "comfy_build")) is { } vendorError)
+            throw new IOException(vendorError + " Nothing was changed.");
+        var comfyAsset = Catalog.ComfyFor(profile);
+        Log($"Setup {Logic.Version}: {Logic.ProfileDisplayName(profile)} ({profile}), "
+            + $"detected {_gpu.Name} {_gpu.VramMib:N0} MiB via {_gpu.Source}, "
+            + $"ComfyUI build {comfyAsset.Build}, flags {string.Join(" ", Logic.ComfyArgs(profile))}.");
         var dl = new Downloader(Log, Bytes);
 
         var target = Path.Combine(root, Logic.AppName + ".exe");
@@ -658,11 +705,11 @@ public sealed class InstallerForm : Form
         var comfy = Install.FindComfyDir(root);
         if (comfy == null)
         {
-            Phase("Downloading ComfyUI portable (official Nvidia build)", marquee: false);
-            var archive = Path.Combine(root, "downloads", "ComfyUI_windows_portable_nvidia.7z");
+            Phase($"Downloading ComfyUI portable (official {(Logic.ProfileVendor(profile) == "amd" ? "AMD" : "Nvidia")} build)", marquee: false);
+            var archive = Path.Combine(root, "downloads", comfyAsset.Archive);
             await dl.DownloadManyAsync(new List<DownloadItem>
             {
-                new() { Url = Catalog.ComfyUrl, Destination = archive, MinimumBytes = 500_000_000 },
+                new() { Url = comfyAsset.Url, Destination = archive, MinimumBytes = 500_000_000 },
             }, 1, ct);
             Phase("Extracting ComfyUI — this can take a while");
             var tar = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.System), "tar.exe");
@@ -673,11 +720,13 @@ public sealed class InstallerForm : Form
                     .FirstOrDefault(File.Exists);
                 if (seven != null) code = await Install.RunAsync(seven, new[] { "x", archive, "-o" + root, "-y" }, root, Log, ct);
             }
-            comfy = Install.FindComfyDir(root);
+            // Discover main.py + python_embeded, whatever the
+            // archive called its root; never hard-code one root name.
+            comfy = Install.FindPortableComfyDir(root) ?? Install.FindComfyDir(root);
             if (comfy == null)
                 throw new IOException("Could not extract the .7z with Windows tar.exe or 7-Zip. Install 7-Zip from " +
-                                      "https://www.7-zip.org/ , extract downloads\\ComfyUI_windows_portable_nvidia.7z " +
-                                      "into this folder, then run Setup again.");
+                                      "https://www.7-zip.org/ , extract downloads\\" + comfyAsset.Archive +
+                                      " into this folder, then run Setup again.");
         }
         var python = Install.FindPython(comfy)
             ?? throw new IOException("ComfyUI's embedded Python (python_embeded\\python.exe) was not found next to ComfyUI.");
@@ -734,6 +783,34 @@ public sealed class InstallerForm : Form
             else Log("onnxruntime already importable; leaving it as it is.");
         }
 
+        // Diagnostics, never a gate: name the exact Python/PyTorch/
+        // ROCm-or-CUDA stack this portable really brought, in
+        // logs\diagnostics.txt and the setup log.  A probe failure
+        // is recorded and Setup carries on.
+        Phase("Checking the ComfyUI environment (diagnostics)");
+        try
+        {
+            var probeLines = new List<string>
+            {
+                "PanGen " + Logic.Version + " environment probe",
+                "profile: " + Logic.ProfileDisplayName(profile) + " (" + profile + ")",
+                "comfy_build: " + comfyAsset.Build,
+                "comfy_url: " + comfyAsset.Url,
+                "comfy_dir: " + comfy,
+                "python: " + python,
+                "comfy_flags: --listen 127.0.0.1 --port 8188 "
+                    + string.Join(" ", Logic.ComfyArgs(profile)),
+            };
+            int probeCode = await Install.RunAsync(python,
+                new[] { "-s", "-c", Install.ComfyProbeScript }, comfy,
+                line => { probeLines.Add(line); Log("  " + line); }, ct);
+            probeLines.Add("probe exit code: " + probeCode);
+            Directory.CreateDirectory(Path.Combine(root, "logs"));
+            File.WriteAllLines(Path.Combine(root, "logs", "diagnostics.txt"), probeLines);
+        }
+        catch (OperationCanceledException) { throw; }
+        catch (Exception e) { Log("Environment probe could not run (not fatal): " + e.Message); }
+
         Phase("Downloading models — segmented, resumable", marquee: false);
         await dl.DownloadManyAsync(Catalog.ModelsFor(sel, comfy), 4, ct);
 
@@ -748,10 +825,21 @@ public sealed class InstallerForm : Form
         cfg["comfy_dir"] = comfy;
         cfg["python"] = python;
         cfg["profile"] = profile;
-        cfg["gpu_name"] = _gpu.Name;
-        cfg["vram_mib"] = _gpu.VramMib;
+        // Selected profile is the source of truth; detection is
+        // recorded beside it, never dressed up as the selected card
+        // when the user overrode it to another vendor.
+        bool detectedMatches = _gpu.Vendor == Logic.ProfileVendor(profile);
+        cfg["gpu_name"] = detectedMatches ? _gpu.Name
+            : Logic.ProfileDisplayName(profile) + " (picked by hand)";
+        cfg["vram_mib"] = detectedMatches ? _gpu.VramMib : 0;
+        cfg["detected_gpu_name"] = _gpu.Name;
+        cfg["detected_vram_mib"] = _gpu.VramMib;
+        cfg["detected_vendor"] = _gpu.Vendor;
+        cfg["detected_source"] = _gpu.Source;
+        cfg["comfy_build"] = comfyAsset.Build;
+        cfg["profile_selected_manually"] = profile != _gpu.Profile;
         cfg["model_file"] = Logic.ModelFileFor(sel) ?? Install.Str(cfg, "model_file")
-            ?? (profile == "16gb" ? "flux1-fill-dev-Q6_K.gguf" : "flux1-fill-dev-Q3_K_S.gguf");
+            ?? (Logic.ProfileTier(profile) == "16gb" ? "flux1-fill-dev-Q6_K.gguf" : "flux1-fill-dev-Q3_K_S.gguf");
         cfg["wallpaper"] = wallpaper;
         cfg["logo_general"] = logo;
         cfg["upscale"] = sel.Contains(Pack.Upscale) || Install.Bool(cfg, "upscale");
@@ -774,7 +862,7 @@ public sealed class InstallerForm : Form
         }
         Install.RemoveOldShortcuts(Log);
         Install.RegisterUninstall(root); // also drops the old-name Apps entry
-        Log($"Installed {Logic.DisplayName} to {root} ({profile}, {Logic.InstallMode(wallpaper, logo)}).");
+        Log($"Installed {Logic.DisplayName} to {root} ({Logic.ProfileDisplayName(profile)} / {profile}, {Logic.InstallMode(wallpaper, logo)}).");
     }
 }
 
@@ -1058,7 +1146,7 @@ public sealed class UpdateSetupForm : Form
                 + "Run Setup normally, point it at the same folder, and it will repair the install.");
         var packs = UpdateModels.Detected(comfy);
         string profile = Install.Str(cfg, "profile") ?? "unknown";
-        Log($"Install: {profile} profile, ComfyUI at {comfy}.");
+        Log($"Install: {(Logic.IsKnownProfile(profile) ? Logic.ProfileDisplayName(profile) + " / " : "")}{profile} profile, ComfyUI at {comfy}.");
         Log(packs.Count == 0
             ? "No model packs detected; none will be downloaded by an update."
             : "Models detected and left exactly as they are: "

@@ -9,7 +9,7 @@ A panhead2016 production from Panhead Industries. All rights reserved, and sever
 - **1.0** was the first numbered release.
 - **1.1, 1.2, 1.3, 1.4, 1.5…** are smaller releases and bugfixes.
 - **2.0** will be the next major release.
-- These notes end at **PanGen 1.5**.
+- **1.6-beta.1** is a beta, not a full release. These notes end at **PanGen 1.6-beta.1**.
 
 Model weights have always downloaded separately rather than being bundled with the program. Outputs are PNG.
 
@@ -474,6 +474,63 @@ The skillet can fetch its own updates now. One honest limit first, because it ma
 - Automated tests cover numeric version comparison, draft, prerelease and malformed releases, missing Setup and missing digest, foreign download and redirect addresses, exact-size and SHA-256 refusal, cancelled downloads leaving nothing behind, Skip and the startup tick, notes excerpts without checksum tables, model-pack detection, and the exact update command line, all against an in-process fake GitHub. The real public API's shape was checked with one request. No fake test release was published, and there is no setting or environment variable that can point the updater at another server.
 - The popup and About's update controls were rendered and inspected. No real Windows proof yet: a genuine newer release has not yet been downloaded, handed to Setup and relaunched on a real PC, because that needs the next release to exist. Setup is not code-signed, so Windows SmartScreen may warn the first time a downloaded Setup runs — More info, then Run anyway. PanGen does not try to talk Windows out of that warning.
 - A release that ever needs a new model file will still get it the normal way, in Models or Setup by hand with its licence ticks, never silently behind an update.
+
+## 1.6-beta.1 — AMD beta, untested on real AMD hardware
+**December 15, 2026**
+
+A test build, said plainly: **no AMD card has run this yet.** Nvidia
+behaviour is 1.5 aside from cleaner profile names and the beta version.
+Stable 1.5 will not be offered this prerelease by its updater, later
+betas are manual, and a newer full release is the only update this beta
+will pop up for.
+
+### Added
+- Six profiles everywhere: **Nvidia 8 GB, Nvidia 12 GB, Nvidia 16 GB,
+  AMD 8 GB, AMD 12 GB and AMD 16 GB**. Old Nvidia install IDs, History
+  and sidecars are unchanged and need no migration.
+- Detection runs nvidia-smi first, exactly as 1.5, then discrete AMD
+  through DXGI dedicated memory (display-driver registry fallback).
+  All six can be picked by hand. RX 7600/XT and RDNA2 or older are
+  named as unsupported by the beta.1 portable rather than guessed at.
+- AMD Setup downloads ComfyUI's official AMD Windows portable, discovers
+  `ComfyUI/main.py` plus `python_embeded` whatever the archive root is
+  called, and launches it with `--windows-standalone-build` and
+  profile memory flags. Changing vendor in an existing folder is
+  refused plainly — a fresh folder is required, and the other vendor's
+  ComfyUI, models and output are never deleted or reused.
+- **AMD 16 GB:** the same Qwen INT8 ConvRot + ausboss files, Klein FP8,
+  core tiled upscale and CPU BiRefNet. Fill Q6_K is experimental and
+  unticked; Q8_0 is disabled.
+- **AMD 12 GB:** Klein FP8 with CPU text encoder and tiled VAE, upscale
+  and CPU background removal. Fill Q3_K_S is experimental and unticked;
+  Qwen is disabled.
+- **AMD 8 GB:** reduced Klein sizes, edits about 0.6 MP, upscale capped
+  at 32 MP final, and CPU background removal. No Qwen and no Fill.
+- HIP out-of-memory recognition, with driver/kernel crashes and NaN
+  named as what they are instead of Safe-retried blindly. Dynamic VRAM
+  is not a default; after a HIP memory failure it is the named next
+  test in diagnostics.
+- **Copy diagnostics** in About: version, profile, card, ComfyUI build
+  and flags, the Setup Python/PyTorch/ROCm-or-CUDA probe from
+  `logs/diagnostics.txt`, and exactly which logs to send back.
+- Beta-aware version comparison: 1.5 is before 1.6-beta.1, which is
+  before full 1.6. Prereleases are still refused by the updater.
+- Version 1.6-beta.1 everywhere current work is recorded, including
+  Informational metadata; Assembly/File version is 1.6.0.0 because
+  those fields cannot carry a beta suffix. The backend build-hash
+  handshake remains. Models still download separately and outputs
+  stay PNG. Legacy .ps1 installers are Nvidia-only and refuse AMD.
+
+### QA and honest limits
+- Automated tests cover all six selections, old install migration,
+  detection fixtures, beta comparison, vendor routing and refusal,
+  ROCm error strings and Nvidia regression; screens were rendered and
+  inspected with a mock AMD card.
+- **Unverified:** the exact current AMD portable stack, Qwen INT8 +
+  ausboss on a 16 GB AMD card, Klein FP8 on RDNA3, GGUF Fill speed,
+  and AMD 8/12 GB anything. Windows 11, the latest Adrenalin driver
+  and 32 GB of system RAM are the beta requirements. One 16 GB pass
+  would not prove the other tiers or architectures.
 
 ---
 

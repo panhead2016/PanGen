@@ -27,6 +27,19 @@ public static class Catalog
 {
     public const string ComfyUrl =
         "https://github.com/Comfy-Org/ComfyUI/releases/latest/download/ComfyUI_windows_portable_nvidia.7z";
+    public const string AmdComfyUrl =
+        "https://github.com/Comfy-Org/ComfyUI/releases/latest/download/ComfyUI_windows_portable_amd.7z";
+
+    /// The official ComfyUI portable for one profile's vendor: exact
+    /// URL, archive name (never shared between vendors, so a partial
+    /// download of one can never resume as the other), and the build
+    /// name recorded in install.json and diagnostics.
+    public static (string Url, string Archive, string Build) ComfyFor(string profile) =>
+        Logic.ProfileVendor(profile) == "amd"
+            ? (AmdComfyUrl, "ComfyUI_windows_portable_amd.7z",
+               "ComfyUI_windows_portable_amd")
+            : (ComfyUrl, "ComfyUI_windows_portable_nvidia.7z",
+               "ComfyUI_windows_portable_nvidia");
     public const string GgufNodeUrl =
         "https://github.com/city96/ComfyUI-GGUF/archive/refs/heads/main.zip";
     public const string FluxLicenceUrl = "https://huggingface.co/black-forest-labs/FLUX.1-Fill-dev";

@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.IO;
 using System.Linq;
+using System.Text.RegularExpressions;
 
 namespace LocalGenerator;
 
@@ -11,6 +12,19 @@ namespace LocalGenerator;
 public enum RunMode { Launcher, Installer, Uninstaller }
 
 public enum Pack { Qwen, FillQ6, FillQ8, FillQ3, Klein, Upscale, BackgroundRemoval }
+
+/// One DXGI adapter, reduced to the facts profile selection needs.
+/// The P/Invoke that fills this lives in Common.cs; the selection
+/// itself is pure so Linux tests can use real card fixtures.
+public sealed record GpuAdapter(string Name, uint VendorId,
+    ulong DedicatedBytes, bool Software = false);
+
+/// What Setup detected, before any manual override.  Vendor is
+/// "nvidia", "amd" or "unknown"; Profile is always a known profile
+/// ID (the safe Nvidia 8 GB ID when nothing was detected).
+public sealed record DetectedGpu(string Name, int VramMib, string Vendor,
+    string Profile, string Source, string? Warning = null,
+    bool Excluded = false);
 
 public static class Logic
 {
@@ -23,7 +37,7 @@ public static class Logic
     /// the versioned deliverable names in build.sh are pinned to it
     /// by the tests.  This never replaces the backend build-hash
     /// handshake, which is what proves the code on disk is running.
-    public const string Version = "1.5";
+    public const string Version = "1.6-beta.1";
     public const string DisplayName = AppName + " " + Version;
     public const string SetupFileName = "PanGen-Setup-" + Version + ".exe";
     /// The name before 2026-12-14, for migration only: detecting an
@@ -84,19 +98,174 @@ public static class Logic
         return RunMode.Launcher;
     }
 
-    // Same rule as install.ps1.  11,500 keeps 10GB (~10,240) and 11GB
-    // (~11,264) cards on 8GB while a 3060 12GB (~12,282) gets 12GB.
+    // Six beta profiles.  The Nvidia IDs are deliberately the exact
+    // 1.5 IDs, so an old install.json, History entry or sidecar needs
+    // no migration and a Nvidia install writes back what it always
+    // wrote.  Vendor lives in the profile ID; size/model tables stay
+    // keyed by tier and are reached through ProfileTier.
+    // Picker order keeps the 1.5 Nvidia order first, then AMD.
+    public static readonly string[] ProfileIds =
+        { "16gb", "12gb", "8gb", "amd-16gb", "amd-12gb", "amd-8gb" };
+
+    public static bool IsKnownProfile(string? profile) =>
+        profile != null && ProfileIds.Contains(profile.Trim().ToLowerInvariant());
+
+    /// A known ID, or the safe legacy 8 GB ID.  Unknown never becomes
+    /// 16 GB and an unknown AMD-like string never becomes AMD.
+    public static string NormalizeProfile(string? profile)
+    {
+        string id = (profile ?? "").Trim().ToLowerInvariant();
+        return ProfileIds.Contains(id) ? id : "8gb";
+    }
+
+    public static string ProfileVendor(string? profile) =>
+        NormalizeProfile(profile).StartsWith("amd-") ? "amd" : "nvidia";
+
+    public static string ProfileTier(string? profile)
+    {
+        string id = NormalizeProfile(profile);
+        return id.StartsWith("amd-") ? id[4..] : id;
+    }
+
+    /// The one clean name every C# surface shows.
+    public static string ProfileDisplayName(string? profile)
+    {
+        string id = NormalizeProfile(profile);
+        string tier = ProfileTier(id).Replace("gb", " GB");
+        return (ProfileVendor(id) == "amd" ? "AMD " : "Nvidia ") + tier;
+    }
+
+    public static string ProfilePickerLabel(string profile) =>
+        ProfileDisplayName(profile) + (NormalizeProfile(profile) switch
+        {
+            "16gb" => " — Qwen outpainting, full-resolution iPhone/iPad attempts",
+            "12gb" => " — larger Klein and FLUX Q3_K_S sizes, CPU text encoders, tiled VAE; no Qwen",
+            "8gb" => " — CPU text encoders, tiled VAE (32 GB RAM recommended)",
+            "amd-16gb" => " — beta: Qwen test path, Klein, upscale; Fill Q6_K experimental",
+            "amd-12gb" => " — beta: Klein, upscale; Fill Q3_K_S experimental; no Qwen",
+            _ => " — beta: reduced Klein sizes, upscale, background removal; no Qwen or Fill",
+        });
+
+    /// Help's profile note when the backend cannot supply its own.
+    /// Same facts as the backend's _profile_note; /ui-info wins.
+    public static string ProfileNote(string? profile)
+    {
+        string id = NormalizeProfile(profile);
+        string name = ProfileDisplayName(id);
+        return id switch
+        {
+            "amd-16gb" => $"{name} profile — AMD beta, untested on real AMD hardware: the same Qwen INT8 ConvRot + ausboss test path as Nvidia 16 GB (Training prompt about 1.75 MP a stage, Safe about 1 MP; test Safe first and check the picture is not black), Klein FP8 Edit/Create, core tiled upscale and CPU background removal. FLUX.1 Fill Q6_K is experimental and unticked in Setup; Q8_0 is disabled. Windows 11, latest Adrenalin driver, 32 GB system RAM recommended.",
+            "amd-12gb" => $"{name} profile — AMD beta, untested on real AMD hardware: Klein FP8 with its text encoder on CPU, edits about 1 MP (Safe 0.6 MP), tiled VAE, upscale and CPU background removal. FLUX.1 Fill Q3_K_S is experimental and unticked in Setup; Qwen, Q6_K and Q8_0 are disabled. Windows 11, latest Adrenalin driver, 32 GB system RAM recommended.",
+            "amd-8gb" => $"{name} profile — AMD beta, untested on real AMD hardware: Klein FP8 only, text encoder on CPU, tiled VAE, reduced sizes (768 square, edits about 0.6 MP), upscale capped at 32 MP final, and CPU background removal. Qwen and FLUX.1 Fill are not available on this profile in beta.1, and RX 7600/XT and RDNA2 are not supported.",
+            "12gb" => $"{name} profile: Klein's text encoder runs on CPU, edits generate at about 1 MP (Safe 0.6 MP), and Create generates bigger than 8GB (1248 square, 1632x912 landscape) with tiled VAE and no --lowvram. Extend is FLUX.1 Fill Q3_K_S (Q6_K at 9.86 GB would spill on 12GB; Qwen stays 16GB-only) with CPU text encoders and tiled VAE: iPhone 896x1952, iPad 1152x1536, ultrawide 2496x704, Mac 1632x1056, 16:9 frames 1760x992, all native. This is NOT full-res generation; the real photo is still composited back at final size. Untested on a real 3060 12GB yet.",
+            "8gb" => $"{name} profile: Klein's text encoder runs on CPU and edits generate at about 1 MP (Safe 0.6 MP), so expect slower runs and keep system RAM free. Extend is FLUX.1 Fill Q3_K_S with CPU text encoders and tiled VAE: iPhone 768x1664, iPad 960x1280, ultrawide 2048x576, Mac 1360x880, 16:9 frames 1456x816, all native. This is NOT full-res generation; the real photo is still composited back at final size.",
+            _ => $"{name} profile: Qwen Extend generates the whole scene at about 1.75 MP a stage (Safe about 1 MP), staging automatically when a frame is too extreme for one pass. FLUX Fill Standard is full/working resolution built strip by strip — iPhone 1328x2864, iPad 1328x1760, ultrawide 3760x1056, Mac 3024x1968, 3840x2160, 2560x1440, 1920x1088 — and can be very slow. Direct 7680x2160 generation is never claimed.",
+        };
+    }
+
+    // Same thresholds as 1.5/install.ps1.  11,500 keeps 10/11 GB cards
+    // on 8 GB while a 3060 12 GB (~12,282 MiB) gets 12 GB.
     public static string ProfileForVram(int vramMib) =>
         vramMib >= 14000 ? "16gb" : vramMib >= 11500 ? "12gb" : "8gb";
 
-    // 8GB needs --lowvram; 12GB fits Q3/Klein with CPU encoders, so it
-    // keeps only the headroom; 16GB gets neither.
-    public static string[] ComfyVramArgs(string profile) => profile switch
+    public static string ProfileFor(string vendor, int vramMib) =>
+        vendor == "amd" ? "amd-" + ProfileForVram(vramMib)
+                        : ProfileForVram(vramMib);
+
+    /// ComfyUI launch flags for one profile.  Nvidia lists are byte
+    /// for byte the 1.5 lists.  AMD uses the official portable's
+    /// --windows-standalone-build and values a correct slow result
+    /// over async-offload crashes; dynamic VRAM is deliberately not
+    /// a default (see diagnostics: it is the named HIP-OOM retry to
+    /// test next, not something PanGen restarts ComfyUI for blindly).
+    public static string[] ComfyVramArgs(string profile) =>
+        NormalizeProfile(profile) switch
+        {
+            "8gb" => new[] { "--lowvram", "--vram-headroom", "0.5" },
+            "12gb" => new[] { "--vram-headroom", "0.5" },
+            "amd-16gb" => new[] { "--windows-standalone-build",
+                "--disable-async-offload" },
+            "amd-12gb" => new[] { "--windows-standalone-build",
+                "--disable-async-offload", "--vram-headroom", "0.5" },
+            "amd-8gb" => new[] { "--windows-standalone-build",
+                "--disable-async-offload", "--lowvram",
+                "--disable-pinned-memory", "--vram-headroom", "0.5" },
+            _ => Array.Empty<string>(),
+        };
+
+    public static string[] ComfyArgs(string profile) => ComfyVramArgs(profile);
+
+    /// Why an AMD card is outside the beta.1 portable promise, or null.
+    /// RX 7600/XT (gfx1102) is not in the ROCm 7.2.1 Windows matrix
+    /// found for the portable; RDNA2 and older are not either.
+    public static string? ExcludedAmdReason(string? name)
     {
-        "8gb" => new[] { "--lowvram", "--vram-headroom", "0.5" },
-        "12gb" => new[] { "--vram-headroom", "0.5" },
-        _ => Array.Empty<string>(),
-    };
+        var m = Regex.Match(name ?? "", @"\bRX\s*(\d{3,4})\b",
+            RegexOptions.IgnoreCase);
+        if (!m.Success) return null;
+        int model = int.Parse(m.Groups[1].Value);
+        if (model == 7600)
+            return "RX 7600/XT is not supported by the AMD beta.1 portable "
+                + "(its gfx1102 architecture is not in the Windows ROCm "
+                + "matrix found for that build). PanGen will not pretend "
+                + "otherwise.";
+        if (model < 7000)
+            return "RDNA2 and older AMD cards are not supported by the "
+                + "AMD beta.1 portable. PanGen will not pretend otherwise.";
+        return null;
+    }
+
+    /// The largest plausible discrete AMD adapter, or null.  Software
+    /// adapters, other vendors, integrated graphics (no RX/R9700/PRO
+    /// discrete name) and small dedicated-memory results are ignored,
+    /// so an iGPU beside a discrete card can never win.
+    public static DetectedGpu? SelectAmdGpu(IEnumerable<GpuAdapter> adapters)
+    {
+        var candidates = (adapters ?? Enumerable.Empty<GpuAdapter>())
+            .Where(a => a.VendorId == 0x1002 && !a.Software
+                && a.DedicatedBytes >= 6UL * 1024 * 1024 * 1024
+                && Regex.IsMatch(a.Name ?? "",
+                    @"\bRX\s*\d{3,4}\b|\bR9700\b|Radeon\s+(AI\s+)?PRO",
+                    RegexOptions.IgnoreCase))
+            .OrderByDescending(a => a.DedicatedBytes)
+            .ToList();
+        if (candidates.Count == 0) return null;
+        var best = candidates[0];
+        int mib = (int)(best.DedicatedBytes / (1024UL * 1024UL));
+        string? excluded = ExcludedAmdReason(best.Name);
+        return new DetectedGpu((best.Name ?? "AMD GPU").Trim(), mib, "amd",
+            ProfileFor("amd", mib), "DXGI", excluded, excluded != null);
+    }
+
+    /// The fresh-folder rule.  An existing ComfyUI environment is one
+    /// vendor's Python/PyTorch build; changing vendor in that folder
+    /// would silently reuse the wrong environment.  Returns the plain
+    /// refusal, or null when reuse is safe.  A legacy folder with no
+    /// recorded vendor may still be reused as Nvidia (that is what
+    /// every pre-beta PanGen install was), never assumed to be AMD.
+    public static string? ExistingComfyVendorError(string selectedProfile,
+        string? savedProfile, bool comfyExists, string? comfyBuild = null)
+    {
+        if (!comfyExists) return null;
+        string selected = ProfileVendor(selectedProfile);
+        string build = (comfyBuild ?? "").ToLowerInvariant();
+        string? existing = build.Contains("amd") ? "amd"
+            : build.Contains("nvidia") ? "nvidia"
+            : IsKnownProfile(savedProfile) ? ProfileVendor(savedProfile)
+            : null;
+        if (existing == null && selected == "nvidia") return null;
+        if (existing == selected) return null;
+        string what = existing == null
+            ? "a ComfyUI whose vendor PanGen cannot prove"
+            : existing == "amd" ? "an AMD ComfyUI" : "a Nvidia ComfyUI";
+        return $"This folder already has {what}, and the "
+            + $"{ProfileDisplayName(selectedProfile)} profile needs its own "
+            + "ComfyUI build. Setup will not reuse or delete the wrong "
+            + "environment, and it will not move your models or output. "
+            + "Pick a fresh folder for this vendor, or pick a "
+            + (existing == "amd" ? "AMD" : "Nvidia")
+            + " profile for this folder.";
+    }
 
     // "NVIDIA GeForce RTX 4070 Ti SUPER, 16376" -> (name, 16376)
     public static (string Name, int VramMib) ParseNvidiaSmi(string? line)
@@ -114,9 +283,28 @@ public static class Logic
     // route), Q3_K_S unchecked. The two small add-ons — AI Upscale and
     // AI Background Removal — are ticked on both profiles.
     public static HashSet<Pack> DefaultPacks(string profile) =>
-        profile == "16gb"
+        ProfileTier(profile) == "16gb"
             ? new HashSet<Pack> { Pack.Qwen, Pack.Klein, Pack.Upscale, Pack.BackgroundRemoval }
             : new HashSet<Pack> { Pack.Klein, Pack.Upscale, Pack.BackgroundRemoval };
+
+    /// Which packs Setup may offer.  Nvidia is exactly 1.5 (Qwen/Q8
+    /// only at 16 GB, everything else offered).  AMD beta.1: Qwen
+    /// AMD 16 GB only, Fill Q6_K experimental at AMD 16 GB, Q3_K_S
+    /// experimental at AMD 12 GB, no Fill at AMD 8 GB, Q8_0 never.
+    /// Experimental packs are enabled but never default-ticked.
+    public static bool PackEnabled(string profile, Pack pack)
+    {
+        string id = NormalizeProfile(profile);
+        if (ProfileVendor(id) == "nvidia")
+            return pack is not (Pack.Qwen or Pack.FillQ8) || id == "16gb";
+        return pack switch
+        {
+            Pack.Qwen or Pack.FillQ6 => id == "amd-16gb",
+            Pack.FillQ3 => id == "amd-12gb",
+            Pack.FillQ8 => false,
+            _ => true,
+        };
+    }
 
     public static bool IsFill(Pack p) => p is Pack.FillQ6 or Pack.FillQ8 or Pack.FillQ3;
     // Add-ons alone are not a wallpaper install.
@@ -137,6 +325,9 @@ public static class Logic
     // fresh copy is needed.
     public const long FillSharedBytes = 5_700_000_000L;
     public const long ComfyBytes = 2_000_000_000L;
+    // Recent AMD portables were about 1.5-1.7 GB; the exact current
+    // asset size is the downloader's job, this is planning only.
+    public const long AmdComfyBytes = 1_700_000_000L;
 
     public static long PackBytes(Pack p) => p switch
     {
@@ -152,12 +343,17 @@ public static class Logic
         _ => 0,
     };
 
-    public static long EstimateBytes(IEnumerable<Pack> packs, bool needsComfy)
+    public static long EstimateBytes(IEnumerable<Pack> packs, bool needsComfy) =>
+        EstimateBytes(packs, needsComfy, "16gb");
+
+    public static long EstimateBytes(IEnumerable<Pack> packs, bool needsComfy,
+        string profile)
     {
         var set = packs.ToHashSet();
         long total = set.Sum(PackBytes);
         if (set.Any(IsFill)) total += FillSharedBytes;
-        if (needsComfy) total += ComfyBytes;
+        if (needsComfy)
+            total += ProfileVendor(profile) == "amd" ? AmdComfyBytes : ComfyBytes;
         return total;
     }
 

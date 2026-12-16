@@ -37,20 +37,30 @@ namespace LocalGenerator;
 public readonly struct PanVersion : IComparable<PanVersion>
 {
     private readonly int[]? _parts;
+    private readonly int? _beta;
 
-    private PanVersion(int[] parts) => _parts = parts;
+    private PanVersion(int[] parts, int? beta = null)
+    {
+        _parts = parts;
+        _beta = beta;
+    }
 
     public bool IsValid => _parts is { Length: >= 2 };
+    public bool IsBeta => _beta != null;
 
-    /// "v1.5", "1.5" and "V1.10" parse; "1", "1.x", "1.5-beta",
-    /// "v1.5.2.3", "" and anything with words in it do not.  A tag
-    /// that does not parse is simply not an update.
+    /// "v1.5", "1.5", "V1.10" and the narrow beta form
+    /// "1.6-beta.1" parse; "1", "1.x", "1.5-beta" (no number),
+    /// "1.6-rc.1", "v1.5.2.3", "" and anything else with words in
+    /// it do not.  A tag that does not parse is simply not an update.
+    /// The release flow still refuses GitHub prereleases outright, so
+    /// parsing a beta here only lets a running beta compare itself
+    /// against full releases -- it never offers one.
     public static bool TryParse(string? text, out PanVersion version)
     {
         version = default;
         if (string.IsNullOrWhiteSpace(text)) return false;
         var m = Regex.Match(text.Trim(),
-            @"^[vV]?(\d{1,4})\.(\d{1,4})(?:\.(\d{1,4}))?$");
+            @"^[vV]?(\d{1,4})\.(\d{1,4})(?:\.(\d{1,4}))?(?:-beta\.(\d{1,4}))?$");
         if (!m.Success) return false;
         var parts = new List<int>
         {
@@ -58,7 +68,8 @@ public readonly struct PanVersion : IComparable<PanVersion>
             int.Parse(m.Groups[2].Value),
         };
         if (m.Groups[3].Success) parts.Add(int.Parse(m.Groups[3].Value));
-        version = new PanVersion(parts.ToArray());
+        int? beta = m.Groups[4].Success ? int.Parse(m.Groups[4].Value) : null;
+        version = new PanVersion(parts.ToArray(), beta);
         return true;
     }
 
@@ -71,7 +82,13 @@ public readonly struct PanVersion : IComparable<PanVersion>
             int b = other._parts != null && i < other._parts.Length ? other._parts[i] : 0;
             if (a != b) return a.CompareTo(b);
         }
-        return 0;
+        // Same core: a beta is before the full release, and beta
+        // numbers compare numerically (beta.10 after beta.9), so
+        // 1.5 < 1.6-beta.1 < 1.6-beta.2 < 1.6.
+        if (_beta == null && other._beta == null) return 0;
+        if (_beta == null) return 1;
+        if (other._beta == null) return -1;
+        return _beta.Value.CompareTo(other._beta.Value);
     }
 
     public static bool operator <(PanVersion a, PanVersion b) => a.CompareTo(b) < 0;
@@ -87,13 +104,16 @@ public readonly struct PanVersion : IComparable<PanVersion>
         int hash = 17;
         for (int i = 0; i < 3; i++)
             hash = hash * 31 + (_parts != null && i < _parts.Length ? _parts[i] : 0);
-        return hash;
+        // 1.6-beta.1 and 1.6.0-beta.1 are one version; the full
+        // release is another.
+        return hash * 31 + (_beta ?? -1);
     }
 
     /// The version as its tag spelled it, minus the v and any leading
     /// zeros: "v1.10" is "1.10", never "1.1".
     public override string ToString() =>
-        _parts == null ? "" : string.Join(".", _parts);
+        _parts == null ? ""
+        : string.Join(".", _parts) + (_beta == null ? "" : "-beta." + _beta);
 }
 
 /// One file attached to a GitHub release, exactly as the API reported

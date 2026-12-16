@@ -255,7 +255,15 @@ public sealed class SplashForm : Form
                 ?? throw new InvalidOperationException("install.json could not be read. Run " + Logic.SetupFileName + " again — your models and output are kept.");
             var comfy = Install.Str(cfg, "comfy_dir");
             var python = Install.Str(cfg, "python");
-            var profile = Install.Str(cfg, "profile") ?? "8gb";
+            string? savedProfile = Install.Str(cfg, "profile");
+            var profile = Logic.NormalizeProfile(savedProfile);
+            if (!Logic.IsKnownProfile(savedProfile))
+                _log.Write($"install.json profile '{savedProfile ?? "missing"}' is not known; "
+                    + "using the safe Nvidia 8 GB profile.");
+            _log.Write($"PanGen {Logic.Version}: {Logic.ProfileDisplayName(profile)} ({profile}), "
+                + $"gpu {Install.Str(cfg, "gpu_name") ?? "not recorded"}, "
+                + $"ComfyUI build {Install.Str(cfg, "comfy_build") ?? "not recorded (pre-beta install)"}, "
+                + $"flags {string.Join(" ", Logic.ComfyArgs(profile))}.");
             if (comfy == null || !File.Exists(Path.Combine(comfy, "main.py")))
                 comfy = Install.FindComfyDir(_root);
             if (python == null || !File.Exists(python))
@@ -278,20 +286,38 @@ public sealed class SplashForm : Form
                 // ComfyUI is this folder's before stopping it.
                 var args = new List<string>
                     { "-s", Path.Combine(comfy, "main.py"), "--listen", "127.0.0.1", "--port", "8188" };
-                args.AddRange(Logic.ComfyVramArgs(profile));
+                args.AddRange(Logic.ComfyArgs(profile));
+                _log.Write($"Starting ComfyUI: {python} -s {Path.Combine(comfy, "main.py")} "
+                    + $"--listen 127.0.0.1 --port 8188 {string.Join(" ", Logic.ComfyArgs(profile))}");
                 foreach (var a in args) psi.ArgumentList.Add(a);
                 _cts.Token.ThrowIfCancellationRequested();
                 _processes.TrackComfy(Process.Start(psi));
                 await WaitForAsync(() => Launcher.PortOpen(Logic.ComfyPort), TimeSpan.FromMinutes(5),
-                    "ComfyUI did not start within 5 minutes. Check its minimized window — an out-of-date Nvidia driver is the usual cause.",
+                    "ComfyUI did not start within 5 minutes. Check its minimized window — "
+                    + (Logic.ProfileVendor(profile) == "amd"
+                        ? "on the AMD beta that window's last error is the important evidence: "
+                          + "Windows 11 and the latest AMD Adrenalin driver (rebooted after install) "
+                          + "are required, and Smart App Control can block new DLLs. "
+                          + "Send logs\\setup.log, logs\\launcher.log and that error back."
+                        : "an out-of-date Nvidia driver is the usual cause."),
                     _cts.Token);
             }
             else
             {
                 Status("ComfyUI is already up.");
                 if (!_processes.ComfyIsOwn())
-                    _log.Write("The ComfyUI on port 8188 could not be proven to be this "
-                               + "folder's; it will be used and left running on close.");
+                {
+                    // A stray ComfyUI of another vendor/build on 8188
+                    // would invalidate an AMD test and could fail in
+                    // ways that look like PanGen's fault.  PanGen does
+                    // not kill a process it cannot prove is its own,
+                    // but it says so plainly in the log and splash.
+                    _log.Write("WARNING: the ComfyUI already on port 8188 could not be proven "
+                               + "to be this folder's " + Logic.ProfileDisplayName(profile)
+                               + " build; it will be used and left running on close. If generation "
+                               + "fails strangely, close that ComfyUI and start PanGen again.");
+                    Status("ComfyUI was already up, but PanGen cannot prove it is this folder's build.");
+                }
             }
 
             // Current, restarted, or a plain reason why not: a stale

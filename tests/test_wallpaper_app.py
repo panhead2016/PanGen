@@ -480,7 +480,7 @@ class ProgressTests(unittest.TestCase):
         code, kind, ui = call("/ui-info")
         self.assertEqual((code, kind), (200, "application/json"))
         self.assertEqual(set(ui), {"ok", "app", "version", "app_version",
-                                   "profile", "profile_note",
+                                   "profile", "profile_display", "gpu_vendor", "vram_tier", "profile_note",
                                    "backend_build", "active_jobs", "pid", "install_root",
                                    "config_fingerprint",
                                    "startup_config_fingerprint",
@@ -591,7 +591,7 @@ class ProgressTests(unittest.TestCase):
         code, _, health = call("/health")
         self.assertEqual(code, 200)
         self.assertEqual(set(health), {"ok", "app", "version", "app_version",
-                                       "comfyui", "profile",
+                                       "comfyui", "profile", "profile_display", "gpu_vendor", "vram_tier",
                                        "backend_build", "active_jobs", "pid", "install_root",
                                        "config_fingerprint",
                                        "startup_config_fingerprint",
@@ -1367,7 +1367,7 @@ class ModelManagerTests(unittest.TestCase):
         qwen = w.MODEL_PACKS["qwen_outpaint"]
         self.assertAlmostEqual(sum(f["approx_bytes"] for f in qwen["files"]) / 1e9,
                                17.6, delta=0.05)
-        self.assertEqual(qwen["profiles"], ["16gb"])
+        self.assertEqual(qwen["profiles"], ["16gb", "amd-16gb"])
         self.assertTrue(qwen["licence"]["requires_acceptance"])
         self.assertIn("Non-commercial", qwen["licence"]["text"])
         klein = w.MODEL_PACKS["flux2_klein_4b"]
@@ -1436,7 +1436,7 @@ class ModelManagerTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "licence"):
             w.start_model_download("qwen_outpaint", comfy_dir=self.comfy,
                                    profile="16gb")
-        with self.assertRaisesRegex(ValueError, "16gb"):
+        with self.assertRaisesRegex(ValueError, "Nvidia 16 GB"):
             w.start_model_download("qwen_outpaint", licence_accepted=True,
                                    comfy_dir=self.comfy, profile="8gb")
         with self.assertRaises(ValueError):

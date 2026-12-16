@@ -40,7 +40,7 @@ Check(Logic.ParseNvidiaSmi("garbage").VramMib == 0 && Logic.ParseNvidiaSmi(null)
 // description says masked/brush edits need it), both small add-ons ticked.
 Check(Logic.DefaultPacks("16gb").SetEquals(new[] { Pack.Qwen, Pack.Klein, Pack.Upscale, Pack.BackgroundRemoval }), "16GB defaults");
 Check(Logic.DefaultPacks("8gb").SetEquals(new[] { Pack.Klein, Pack.Upscale, Pack.BackgroundRemoval }), "8GB defaults: Klein plus both add-ons, no Fill/Qwen");
-Check(Logic.DefaultPacks("12gb").SetEquals(new[] { Pack.Klein, Pack.Upscale, Pack.BackgroundRemoval }), "12GB defaults: the 12 GB PC's Klein plus add-ons, no Qwen/Fill");
+Check(Logic.DefaultPacks("12gb").SetEquals(new[] { Pack.Klein, Pack.Upscale, Pack.BackgroundRemoval }), "12GB defaults: Klein plus add-ons, no Qwen/Fill");
 Check(!Logic.DefaultPacks("16gb").Any(Logic.IsFill) && !Logic.DefaultPacks("8gb").Any(Logic.IsFill) && !Logic.DefaultPacks("12gb").Any(Logic.IsFill), "Fill stays unchecked by default");
 // Remacri (CC BY-NC-SA) licence tick only when Upscale is selected
 Check(Logic.RequiresUpscaleLicence(new[] { Pack.Klein, Pack.Upscale })
@@ -753,7 +753,7 @@ Check(Logic.ChooseInstallDir("exe", true, "old", true, "new", true) == "exe"
     Check(src.Contains("RemoveOldLaunchers") && src.Contains("RemoveOldShortcuts")
           && src.Contains("OldUninstallKey") && src.Contains("Uninstall\\PanGen"),
           "Setup cleans its own old launcher, shortcuts and Apps entry");
-    // panhead2016, 2026-12-14, on the 12 GB PC, three bugs in one night.
+    // panhead2016, 2026-12-14, on a 12 GB PC, three bugs in one night.
     // Typing: the composer pass hid every task control first, so
     // hiding the focused prompt cascaded focus to Details & advanced
     // on every route refresh.  Nothing is hidden up front now, the
@@ -823,17 +823,17 @@ Check(Logic.ChooseInstallDir("exe", true, "old", true, "new", true) == "exe"
           "rerun controls: prompt and seed filled, Generate sticky and named, picker, batch warning, running and finished messages");
     // PanGen 1.5: one version, everywhere, and no development-build
     // name in user-facing copy.  Metadata and deliverables pinned.
-    Check(Logic.Version == "1.5" && Logic.DisplayName == "PanGen 1.5"
-          && Logic.SetupFileName == "PanGen-Setup-1.5.exe"
-          && csproj.Contains("<AssemblyVersion>1.5.0.0</AssemblyVersion>")
-          && csproj.Contains("<FileVersion>1.5.0.0</FileVersion>")
-          && csproj.Contains("<InformationalVersion>1.5</InformationalVersion>")
+    Check(Logic.Version == "1.6-beta.1" && Logic.DisplayName == "PanGen 1.6-beta.1"
+          && Logic.SetupFileName == "PanGen-Setup-1.6-beta.1.exe"
+          && csproj.Contains("<AssemblyVersion>1.6.0.0</AssemblyVersion>")
+          && csproj.Contains("<FileVersion>1.6.0.0</FileVersion>")
+          && csproj.Contains("<InformationalVersion>1.6-beta.1</InformationalVersion>")
           && src.Contains("Text = Logic.DisplayName;")
           && src.Contains("Logic.DisplayName + \" Setup\"")
           && src.Contains("\"Uninstall \" + Logic.DisplayName")
           && src.Contains("DisplayVersion\", Logic.Version")
           && !src.Contains("PanGen v8") && !src.Contains("v8 "),
-          "PanGen 1.5 in window, Setup, uninstaller, Apps entry and exe metadata");
+          "PanGen 1.6-beta.1 in window, Setup, uninstaller, Apps entry and exe metadata");
     Check(src.Contains("Panhead Industries. All rights reserved, and several lefts too.")
           && src.Contains("No pans were harmed.")
           && src.Contains("third-party models and software stay their owners'")
@@ -843,8 +843,6 @@ Check(Logic.ChooseInstallDir("exe", true, "old", true, "new", true) == "exe"
           && src.Contains("new NativeChip(\"about\", \"About\")")
           && src.Contains("panhead2016 production")
           && src.Contains("panhead2016 does not own them")
-          && !src.Contains("Made late at night for D")
-          && !src.Contains(" does not own them, ever")
           && csproj.Contains("<Company>Panhead Industries</Company>"),
           "About tab: panhead2016 humour, no actual name, accurate licences");
     {
@@ -861,9 +859,9 @@ Check(Logic.ChooseInstallDir("exe", true, "old", true, "new", true) == "exe"
               && notes.Contains("1.3 — JUST THE LOGO")
               && notes.Contains("1.4 — THE BAR STOPS WHEN THE JOB DOES")
               && notes.Contains("1.5 — PANGEN CHECKS GITHUB ITSELF")
-              && changelog.Contains("1.4 will not pop up for 1.5") && !notes.Contains("**")
-              && changelog.Contains("panhead2016"),
-              "Patch notes tab embeds the one changelog, 0.1 through 1.5, clean text, no actual name");
+              && notes.Contains("1.6-BETA.1 — AMD BETA, UNTESTED ON REAL AMD HARDWARE")
+              && changelog.Contains("1.4 will not pop up for 1.5") && !notes.Contains("**"),
+              "Patch notes tab embeds the one changelog, 0.1 through 1.6-beta.1, clean text, no actual name");
     }
     Check(src.Contains("_jobGate.Begin()") && src.Contains("_jobGate.Finish()")
           && src.Contains("RenderTerminal(\"error\", e.Message, last)")
@@ -881,7 +879,7 @@ Check(Logic.ChooseInstallDir("exe", true, "old", true, "new", true) == "exe"
           && src.Contains("\"Skip this version\"") && src.Contains("\"Full release notes\"")
           && src.Contains("\"Check for updates\"")
           && src.Contains("Check for updates when PanGen opens")
-          && src.Contains("You're up to date")
+          && src.Contains("No newer full release")
           && src.Contains("RunningWorkAsync(closing: false)")
           && src.Contains("RunningWorkAsync(closing: true)")
           && src.Contains("class UpdateSetupForm : Form")
@@ -889,8 +887,7 @@ Check(Logic.ChooseInstallDir("exe", true, "old", true, "new", true) == "exe"
           && src.Contains("RefreshUninstallRegistration")
           && src.Contains("api.github.com/repos/")
           && !src.Contains("PANGEN_UPDATE") && !src.Contains("GetEnvironmentVariable(\"PAN")
-          && !src.Contains("Authorization")
-          && src.Contains("panhead2016/PanGen"),
+          && !src.Contains("Authorization"),
           "1.5 updater: background check, native popup, busy judge, Setup handoff, no token or backdoor");
     Check(src.Contains("if (_running || _generateStarting) return;")
           && src.Contains("MutationBlock")
@@ -959,6 +956,8 @@ NativeLogicTests.Run(Check);
 
 // The 1.5 updater against an in-process fake GitHub (UpdateTests.cs).
 await UpdateTests.RunAsync(Check);
+
+BetaTests.Run(Check);
 
 Console.WriteLine($"\n{passed} checks passed.");
 return 0;

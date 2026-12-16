@@ -1,6 +1,6 @@
-# PanGen 1.5
+# PanGen 1.6-beta.1
 
-> **Downloads:** grab `PanGen-Setup` from [Releases](https://github.com/panhead2016/PanGen/releases). Full history is in [CHANGELOG.md](CHANGELOG.md). Early source snapshots weren't kept, so the code here is the current source; the releases preserve the patch notes and the packages that survived. No licence is granted for the PanGen code itself; third-party models and software keep their own licences (see Licences below) and are not owned or relicenced by panhead2016. Models download separately and are never bundled.
+**AMD beta — untested on real AMD hardware.** This beta adds AMD profiles beside the Nvidia ones; Nvidia behaviour is 1.5 aside from cleaner profile names and the beta version. Later betas are manual — the updater only offers a newer full release, never a prerelease.
 
 One local workspace to **edit, create, extend, paint an area, AI-upscale,
 remove a background, and batch-generate** images on your own PC through
@@ -17,7 +17,7 @@ labelled in the app instead of hidden.
 
 ## The program
 
-Run **`PanGen-Setup-1.5.exe`** to install or add models, then start
+Run **`PanGen-Setup-1.6-beta.1.exe`** to install or add models, then start
 **`PanGen.exe`**. It is **its own native Windows app** — a real
 program window, with no browser, no web page, and no browser engine
 inside it. Behind the scenes it starts ComfyUI (minimised, so its log is
@@ -33,7 +33,7 @@ if something is left behind by a crash. The backend serves JSON and image files 
 there is no page at its address to open.
 
 PanGen was called Local Generator before 2026-12-14. Point
-**PanGen-Setup-1.5.exe** at the same folder (an old AppData install is also
+**PanGen-Setup-1.6-beta.1.exe** at the same folder (an old AppData install is also
 detected and reused in place): `install.json`, ComfyUI, models,
 downloads, output and `app-data/` (history, saved prompts, batch queue)
 all stay where they are and finished models are skipped at exact size.
@@ -89,8 +89,8 @@ download separately from the program, only the ones you turn on, and
 running Setup again (or **Models** in the app) can add more. **FLUX.1 Fill
 is left unticked by default on every profile**, because it is big and
 licence-gated — but it is the only model here that can do **masked/brush
-edits** (Qwen and Klein cannot), so tick Q6_K on 16 GB or Q3_K_S on 8/12 GB
-if you want Paint area. The programs are not code-signed, so Windows
+edits** (Qwen and Klein cannot), so tick Q6_K on Nvidia 16 GB or Q3_K_S on Nvidia 8/12 GB
+if you want Paint area (AMD Fill is experimental; see profiles). The programs are not code-signed, so Windows
 SmartScreen may warn the first time: More info, then Run anyway.
 
 Big downloads in Setup and **Models** are segmented: each large file is
@@ -107,12 +107,12 @@ than risk it — finish that file in Setup or Models.
 
 Profiles:
 
-- **16 GB+:** ticked by default are Qwen 2.1 Outpaint, Klein, AI Upscale
+- **Nvidia 16 GB:** ticked by default are Qwen 2.1 Outpaint, Klein, AI Upscale
   and AI Background Removal. Qwen is the recommended Extend default when
   installed. FLUX Q6_K (unticked, see above) is the Extend fallback and
   the masked-edit model; Q8_0 may crawl or spill to system RAM (in a real
   16 GB test it was still on pass 1 of 16 after 300 seconds).
-- **12 GB** (RTX 3060 12GB): same edit-focused defaults as 8 GB — Klein,
+- **Nvidia 12 GB** (RTX 3060 12GB): same edit-focused defaults as 8 GB — Klein,
   AI Upscale and AI Background Removal ticked, FLUX Fill unticked, Qwen
   disabled (17.6 GB of INT8 files before activations, so it stays 16 GB
   only). Fill stays Q3_K_S: Q6_K is 9.86 GB before VAE/activations and
@@ -121,8 +121,8 @@ Profiles:
   1152x1536, ultrawide 2496x704, Mac 1632x1056, 16:9 1760x992 native
   (Safe = the 8 GB sizes), mask cap 1.25 MP, CPU text encoders, tiled
   VAE, no ComfyUI --lowvram. Edit stays about 1 MP, same as 16 GB.
-  Untested on a real 3060 until the 12 GB user runs it.
-- **8 GB:** the edit-focused route — Klein, AI Upscale and AI Background
+  Untested on a real 3060 yet.
+- **Nvidia 8 GB:** the edit-focused route — Klein, AI Upscale and AI Background
   Removal ticked, FLUX Q3_K_S unticked, and Qwen not offered at all, so
   a logo-editing install never downloads a wallpaper model or a Hugging
   Face licence step it does not need; tick Q3_K_S to add Extend and
@@ -130,6 +130,31 @@ Profiles:
   about 1 MP; Extend then uses Q3_K_S with CPU text encoders, tiled VAE,
   and smaller native sizes. **32 GB system RAM is strongly recommended**;
   16 GB may swap and crawl.
+
+- **AMD 16 GB (beta):** official ComfyUI AMD Windows portable, the same
+  Qwen INT8 ConvRot + ausboss files as Nvidia 16 GB, Klein FP8, core
+  tiled upscale and CPU BiRefNet. FLUX.1 Fill Q6_K is experimental and
+  unticked; Q8_0 is disabled. Qwen on a 16 GB AMD portable is unverified
+  — test Safe first and check the picture is not black.
+- **AMD 12 GB (beta):** Klein FP8 (CPU text encoder, tiled VAE), upscale
+  and CPU background removal. Fill Q3_K_S is experimental and unticked;
+  Qwen/Q6_K/Q8_0 are disabled.
+- **AMD 8 GB (beta):** reduced Klein sizes (768 square, edits about
+  0.6 MP), upscale capped at 32 MP final, and CPU background removal.
+  No Qwen and no Fill in beta.1.
+
+AMD needs Windows 11, the latest AMD Adrenalin driver (reboot after
+installing it), and 32 GB of system RAM recommended. RX 7600/XT and
+RDNA2 or older are not supported by the beta.1 portable. Setup detects
+Nvidia with nvidia-smi first, then discrete AMD through DXGI; all six
+profiles — Nvidia 8 GB, Nvidia 12 GB, Nvidia 16 GB, AMD 8 GB, AMD 12 GB,
+AMD 16 GB — can be picked by hand. Changing vendor needs a fresh folder:
+Setup refuses to reuse or delete the other vendor's ComfyUI, models or
+output. **Help & limits → About → Copy diagnostics** names the profile,
+card, ComfyUI build/flags and Setup environment probe, and which logs to
+send back. Dynamic VRAM is not a default; after a HIP out-of-memory
+failure it is the named next test, so send the logs first. The legacy
+.ps1 installers are Nvidia-only and refuse AMD plainly — use Setup.
 
 ## Pick the job first
 
@@ -523,7 +548,7 @@ Removing a record or clearing the list never deletes an output PNG. A
 missing JSON file reads as empty; a corrupt one is first preserved beside
 it as a content-hashed `.corrupt-*.bak` backup that later writes do not
 overwrite. Output PNGs, sidecars and JSON writes are atomic, and new
-sidecars/History entries carry PanGen 1.5; old entries keep their recorded version.
+sidecars/History entries carry PanGen 1.6-beta.1; old entries keep their recorded version.
 
 **Saved prompts** (`app-data/presets.json`) keep a name, the prompt, and
 the full current settings. Saving the same name replaces it; Apply and
@@ -607,7 +632,7 @@ canvases are guarded, solid-background flood fill votes on the whole border
 instead of trusting a subject in one corner, and background cancellation is
 checked before saving. The loopback backend rejects foreign browser origins
 and non-loopback hosts, serves only strict non-hidden output PNGs (no
-traversal or symlinks), and `/health` reports version 1.5, build hash,
+traversal or symlinks), and `/health` reports version 1.6-beta.1, build hash,
 profile and startup/current config fingerprints.
 
 ## Licences
@@ -628,14 +653,14 @@ profile and startup/current config fingerprints.
   candidates to 1, and close and reopen PanGen after an OOM. On 8 GB, watch system
   RAM too; heavy disk swapping means close everything else.
 - **A model is missing:** open **Models** in the app and download the pack
-  there, or run `PanGen-Setup-1.5.exe` again and turn on the exact
+  there, or run `PanGen-Setup-1.6-beta.1.exe` again and turn on the exact
   toggle the error names. Either way partials resume and finished files
   are skipped at exact size. If a newly downloaded model does not appear
   in the chooser, close and reopen PanGen; a newly installed
   ComfyUI-GGUF node always needs that.
 - **Could not reach ComfyUI:** start PanGen again and wait for
-  ComfyUI to finish loading. Update the Nvidia driver if ComfyUI will not
-  start at all.
+  ComfyUI to finish loading. Update the graphics driver if ComfyUI will not
+  start at all; on AMD, send Copy diagnostics plus logs/setup.log, logs/launcher.log and the last ComfyUI error.
 - **Edit drifted or misspelled something:** that is the model regenerating
   the frame. Try another seed, a plainer instruction, or more candidates,
   and proofread text letter by letter.
@@ -644,7 +669,7 @@ profile and startup/current config fingerprints.
   A bad seam usually wants a slightly bigger mask, more feather, another
   seed, or a prompt describing the area's contents rather than an
   instruction.
-- **Upscale refused the size:** over 4x, over 64 MP final, or over 160 MP
+- **Upscale refused the size:** over 4x, over 64 MP final (32 MP on AMD 8 GB beta), or over 160 MP
   native. Pick 4x or a smaller width, or upscale the result again.
 - **Cutout edges look soft or wrong:** the AI matte is 1024x1024. A logo on
   one flat colour is usually cleaner with the solid-background flood fill.
@@ -697,7 +722,7 @@ The local backend is smoke-tested over real HTTP, including that its root
 address answers JSON rather than a page and that `/ui-info` gives the
 native window the profile, model chooser, preset sizes and create plans.
 
-PanGen tests also cover all three Qwen route contracts and workflow JSON, portrait/landscape/square geometry across presets, partial/shared model state, ComfyUI queue/timeout fakes, 5,000-row/corrupt History, HTTP origin/output/thumbnail guards, seeds, flood fill, mask guards, atomic writes and 16-bit grayscale. Just the logo tests cover key-colour choice, the optional prompt, explicit-only routing, key cleanup with counters, fake BiRefNet, missing/erroring BiRefNet flood fallback, trim keeping every visible pixel, cancel between stages, attempts/seeds/OOM retry, validation before Klein, batch failure isolation, custom folder/History/ZIP/Delete, intermediate naming, and presets/settings. Training prompt's quality evidence is the real-GPU 1.0 hard tests that promoted it; Updater tests cover numeric version comparison (1.10 over 1.9), draft/prerelease/malformed releases, missing Setup or digest, redirect hosts, size and SHA-256 refusal, skip/settings, notes excerpts and the update command line against an in-process fake — no test release was published. 1.5 itself (including a real update handoff, Just the logo on a real 12 GB 3060) and the v1 route still need their own real Windows/GPU check.
+PanGen tests also cover all three Qwen route contracts and workflow JSON, portrait/landscape/square geometry across presets, partial/shared model state, ComfyUI queue/timeout fakes, 5,000-row/corrupt History, HTTP origin/output/thumbnail guards, seeds, flood fill, mask guards, atomic writes and 16-bit grayscale. Just the logo tests cover key-colour choice, the optional prompt, explicit-only routing, key cleanup with counters, fake BiRefNet, missing/erroring BiRefNet flood fallback, trim keeping every visible pixel, cancel between stages, attempts/seeds/OOM retry, validation before Klein, batch failure isolation, custom folder/History/ZIP/Delete, intermediate naming, and presets/settings. Training prompt's quality evidence is the real-GPU 1.0 hard tests that promoted it; Updater tests cover numeric version comparison (1.10 over 1.9), draft/prerelease/malformed releases, missing Setup or digest, redirect hosts, size and SHA-256 refusal, skip/settings, notes excerpts and the update command line against an in-process fake — no test release was published. 1.5 itself (including a real update handoff, Just the logo on a real 12 GB 3060) and the v1 route still need their own real Windows/GPU check. The 1.6-beta.1 AMD profiles are untested on real AMD hardware; automated tests cover six-profile logic, detection fixtures, vendor routing and HIP error strings, not a GPU run.
 
 Not yet verified on Windows: the native window itself (built on Linux,
 never run on a real PC yet) — its layout at real display scaling, the

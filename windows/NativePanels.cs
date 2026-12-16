@@ -687,7 +687,7 @@ public sealed class NativeModelsDialog : Form
                     .Select(v => v.TryGetValue<string>(out var s) ? s : ""))
                 + " (CPU) into the app Python if missing.");
         if (NativeJson.Bool(pack, "profile_ok") != true)
-            lines.Add($"For the {string.Join("/", (NativeJson.Arr(pack, "profiles") ?? new JsonArray()).OfType<JsonValue>().Select(v => v.TryGetValue<string>(out var s) ? s : ""))} profile only; this install is {NativeJson.Str(_data, "profile")}.");
+            lines.Add($"For {string.Join(", ", (NativeJson.Arr(pack, "profiles") ?? new JsonArray()).OfType<JsonValue>().Select(v => Logic.ProfileDisplayName(v.TryGetValue<string>(out var s) ? s : "")))} only; this install is {Logic.ProfileDisplayName(NativeJson.Str(_data, "profile"))}.");
         lines.Add("");
         foreach (var f in (NativeJson.Arr(pack, "files") ?? new JsonArray()).OfType<JsonObject>())
         {

@@ -8,7 +8,7 @@ class TwelveGb(unittest.TestCase):
         self.assertEqual(w.PROFILES["12gb"]["unet"], "flux1-fill-dev-Q3_K_S.gguf")
         self.assertEqual(w.WALLPAPER_MODEL_ORDER["12gb"], ("q3_k_s", "q6_k"))
         self.assertEqual(w.DEFAULT_WALLPAPER_MODEL["12gb"], "q3_k_s")
-        self.assertEqual(w.MODEL_PACKS["qwen_outpaint"]["profiles"], ["16gb"])
+        self.assertEqual(w.MODEL_PACKS["qwen_outpaint"]["profiles"], ["16gb", "amd-16gb"])
         keys=[m["key"] for m in w.wallpaper_models("12gb", cfg={})]
         self.assertNotIn("qwen_outpaint", keys); self.assertNotIn("q8_0", keys)
     def test_sizes_between_8_and_16(self):
