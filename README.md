@@ -1,4 +1,4 @@
-# PanGen
+# PanGen 2.0
 
 Version 2.0.
 
@@ -56,10 +56,14 @@ and are not the stable download.
    the window stops both again and frees your VRAM.
 5. **Pick a job in the sidebar, then press Generate.** Wallpaper, Edit,
    Create and Upscale live on the left; History, Models and Settings are
-   at the bottom. **Best quality** is one on/off switch (on = Qwen, off =
-   fast Klein; PanGen picks the right model per task, and forcing a
-   specific model lives in **More options**). A missing model refuses
-   plainly — nothing is quietly substituted.
+   at the bottom. **Best quality** sits in the same group as the
+   **Generate** button, under the controls: on = Qwen best, off = Klein
+   fast for Edit/Create/Cut out a logo, and off = FLUX Fill for
+   Wallpaper (the switch says which, and hides where it cannot change
+   the model — Upscale, Paint an area, Remove background, and profiles
+   with no Qwen for that job). Forcing a specific model lives in
+   **More options**. A missing model refuses plainly — nothing is
+   quietly substituted.
    - **Wallpaper** — drop in a photo, choose iPhone, iPad, Ultrawide,
      Mac or More sizes, and PanGen generates the scene outward. Your
      photo is never cropped, and the original is composited back.
@@ -67,7 +71,8 @@ and are not the stable download.
      in one go), Paint an area, or Remove background.
    - **Create** — type words, pick Square, Tall or Wide (more sizes in
      More options).
-   - **Upscale** — drop in an image and pick 2x, 4x or 7680 wide.
+   - **Upscale** — drop in an image and pick the 2x, 4x, 7680 wide or
+     Custom width pill, then the RealESRGAN or Remacri pill.
      Every finished image also has an **Upscale** button in its detail
      panel and right-click menu, not just ultrawides.
 6. **Drop things in.** The drop area says **"Drop an image or a whole
@@ -238,7 +243,10 @@ Four tasks organise the sidebar: **Wallpaper**, **Edit**, **Create**,
 and **Upscale** (History / Models / Settings at the bottom). Only that
 job's controls appear. Wallpaper has iPhone / iPad / Ultrawide / Mac
 pills (the rest under More), the general background prompt filled in
-when the box is empty, and the **Best quality** switch. Edit contains
+when the box is empty, and the **Best quality** switch beside Generate.
+Hovering a sidebar task animates its icon (Wallpaper expands, the Edit
+pencil scribbles, Create sparkles twinkle, Upscale arrows expand) unless
+animations are off in Settings. Edit contains
 four modes in a 2x2 grid: Change something,
 **Cut out a logo** (transparent PNG, one go), Paint an area, and Remove
 background (transparent PNG). Create starts from a prompt and does not

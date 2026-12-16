@@ -746,11 +746,20 @@ Check(Logic.ChooseInstallDir("exe", true, "old", true, "new", true) == "exe"
           && src.Contains("ApplyBestQuality")
           && !src.Contains("fixed for Create"),
           "2.0 Best quality switch main screen, specific models in More options");
-    Check(src.Contains("7680x2160 ultrawide (exact)")
-          && src.Contains("4x (full native model pass)")
+    Check(src.Contains("\"7680 wide\"") && src.Contains("7680 × 2160 exact")
+          && src.Contains("Full native pass")
           && src.Contains("Custom width") && src.Contains("ApplyUpscaleDefault();")
-          && src.Contains("_upscaleChoice.MarkExplicit(UpscaleContext())"),
-          "exact 7680 default in the dropdown beside 2x, the full 4x and Custom; manual picks settle the input");
+          && src.Contains("_upscaleChoice.MarkExplicit(UpscaleContext())")
+          && src.Contains("_upscaleScaleButtons")
+          && !src.Contains("ComboBox _upscaleScale"),
+          "exact 7680 default as a pill beside 2x, the full 4x and Custom; manual picks settle the input");
+    Check(src.Contains("_generateGroup") && src.Contains("BestQualityApplies")
+          && src.Contains("On = Qwen best") && src.Contains("Off = Klein fast")
+          && src.Contains("Off = FLUX Fill") && src.Contains("Qwen pack missing")
+          && src.Contains("Math.Min(S(380), width)")
+          && src.Contains("Math.Min(S(480),width)")
+          && src.Contains("Ui.MeasureHeight(_subtitle"),
+          "refined 2.0: capped selects, measured sidebar subtext, Best quality grouped with Generate and honest per task");
     Check(src.Contains("RemoveOldLaunchers") && src.Contains("RemoveOldShortcuts")
           && src.Contains("OldUninstallKey") && src.Contains("Uninstall\\PanGen"),
           "Setup cleans its own old launcher, shortcuts and Apps entry");

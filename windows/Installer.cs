@@ -206,7 +206,12 @@ public sealed class InstallerForm : Form
             }
             var (tops, total) = LayoutLogic.Stack(stackRows, S(18), S(18));
             for (int i = 0; i < _rows.Count; i++)
-                _rows[i].Control.SetBounds(x, tops[i], width, heights[i]);
+                // The graphics-card select is capped and left-aligned;
+                // text rows and the folder path may use the column.
+                _rows[i].Control.SetBounds(x, tops[i],
+                    _rows[i].Control is ComboBox
+                        ? Math.Min(S(660), width) : width,
+                    heights[i]);
             _options.AutoScrollMinSize = new Size(0, total);
             _options.AutoScrollPosition = new Point(0,
                 Math.Clamp(scrollY, 0, Math.Max(0, total - _options.ClientSize.Height)));

@@ -894,6 +894,14 @@ public sealed class NativeChip : Button
 public sealed class PanTaskButton : Button
 {
     private readonly PanInteraction _state;
+    // Playful hover motion (2.0): each task icon does its own
+    // trick while hovered -- wallpaper expands/slides, the edit
+    // pencil scribbles, create sparkles twinkle, upscale arrows
+    // expand -- and the card lifts, then presses.  One timer per
+    // button, running only while hovered, honoured by the same
+    // Settings animations switch as every other playful motion.
+    private readonly System.Windows.Forms.Timer _animTimer = new() { Interval = 16 };
+    private float _animPhase;
     private string _detail, _icon;
     private bool _active;
     public string Key { get; }
@@ -933,6 +941,22 @@ public sealed class PanTaskButton : Button
         SetStyle(PanPaint.Painted, true);
         DoubleBuffered = true;
         _state = new PanInteraction(this);
+        _animTimer.Tick += (_, _) =>
+        {
+            _animPhase += 0.022f;
+            if (_animPhase >= 1f) _animPhase -= 1f;
+            Invalidate();
+        };
+        MouseEnter += (_, _) =>
+        {
+            if (PanMotion.Enabled && Enabled)
+            {
+                _animPhase = 0;
+                _animTimer.Start();
+            }
+        };
+        MouseLeave += (_, _) => { _animTimer.Stop(); _animPhase = 0; Invalidate(); };
+        Disposed += (_, _) => _animTimer.Dispose();
     }
 
     protected override void OnPaint(PaintEventArgs e)
@@ -942,28 +966,68 @@ public sealed class PanTaskButton : Button
         PanPaint.FillBackdrop(g, this);
         int Px(int v) => PanPaint.Px(this, v);
         var (fill, line) = PanPaint.Selectable(_active, Enabled, _state);
+        // Lift on hover, settle on press -- painted, never laid out,
+        // so neighbours never move.
+        int lift = !PanMotion.Enabled || !Enabled ? 0
+            : _state.Pressed ? -Px(1) : _state.Hover ? Px(2) : 0;
         // Sidebar tasks are plain text until picked: selected gets
         // the violet fill, hover a whisper, no heavy boxes.
         if (!_active && Enabled && !_state.Hover && !_state.Pressed)
         { fill = Theme.Panel; line = Theme.Panel; }
         else if (!_active && Enabled) line = fill;
         float radius = PanPaint.Scale(this, 13f);
-        PanPaint.Surface(g, ClientRectangle, radius, fill, line,
+        PanPaint.Surface(g, new Rectangle(0, -lift, Width, Height), radius, fill, line,
             Math.Max(1f, PanPaint.Scale(this, _active ? 1.25f : 1f)));
 
         int tile = Math.Max(Px(28), Math.Min(Px(42), Height - Px(20)));
-        var tileBounds = new Rectangle(Px(14), (Height - tile) / 2, tile, tile);
+        var tileBounds = new Rectangle(Px(14), (Height - tile) / 2 - lift, tile, tile);
         PanPaint.Surface(g, tileBounds, PanPaint.Scale(this, 11f),
             !Enabled ? Color.FromArgb(36, 38, 52)
                 : _active ? Color.FromArgb(66, 54, 104)
                 : _state.Hover ? Color.FromArgb(51, 56, 75) : Theme.Panel);
         int iconInset = Px(9);
-        PanIcons.Draw(g, Icon,
-            new Rectangle(tileBounds.X + iconInset, tileBounds.Y + iconInset,
-                tile - iconInset * 2, tile - iconInset * 2),
+        var iconBounds = new Rectangle(tileBounds.X + iconInset,
+            tileBounds.Y + iconInset, tile - iconInset * 2, tile - iconInset * 2);
+        var iconState = g.Save();
+        if (PanMotion.Enabled && Enabled && _state.Hover && !_state.Pressed)
+        {
+            // p is one smooth 0..1..0 pulse per hover cycle.
+            float p = (float)Math.Sin(Math.PI * _animPhase);
+            float wave = (float)Math.Sin(2 * Math.PI * _animPhase);
+            float cx = iconBounds.X + iconBounds.Width / 2f;
+            float cy = iconBounds.Y + iconBounds.Height / 2f;
+            g.TranslateTransform(cx, cy);
+            switch (Icon)
+            {
+                case "wallpaper":
+                    // The frame expands sideways and slides.
+                    g.TranslateTransform(Px(2) * wave, 0);
+                    g.ScaleTransform(1f + 0.20f * p, 1f + 0.08f * p);
+                    break;
+                case "edit":
+                    // The pencil scribbles.
+                    g.TranslateTransform(Px(2) * wave, Px(1) * p);
+                    g.RotateTransform(13f * wave);
+                    break;
+                case "create":
+                    // Sparkles twinkle.
+                    float twinkle = 0.88f + 0.30f * p;
+                    g.ScaleTransform(twinkle, twinkle);
+                    g.RotateTransform(9f * wave);
+                    break;
+                case "upscale":
+                    // The arrows push outward.
+                    float expand = 1f + 0.26f * p;
+                    g.ScaleTransform(expand, expand);
+                    break;
+            }
+            g.TranslateTransform(-cx, -cy);
+        }
+        PanIcons.Draw(g, Icon, iconBounds,
             !Enabled ? PanPaint.DisabledText
                 : _active ? Theme.AccentText : Color.FromArgb(190, 182, 218),
             Math.Max(1.3f, PanPaint.Scale(this, 1.7f)));
+        g.Restore(iconState);
 
         int x = tileBounds.Right + Px(12);
         int width = Math.Max(1, Width - Px(14) - x);
@@ -979,7 +1043,7 @@ public sealed class PanTaskButton : Button
         // Even a compact 58px card must hold a title and two detail
         // lines; taller cards just get the air back, centred.
         detail = Math.Min(detail, Math.Max(0, Height - Px(4) - title - gap));
-        int y = Math.Max(Px(2), (Height - title - gap - detail) / 2);
+        int y = Math.Max(Px(2), (Height - title - gap - detail) / 2) - lift;
         TextRenderer.DrawText(g, Text, Font, new Rectangle(x, y, titleWidth, title),
             !Enabled ? PanPaint.DisabledText : _active || _state.Hover ? Theme.Text : PanPaint.SoftText,
             TextFormatFlags.SingleLine | TextFormatFlags.EndEllipsis | TextFormatFlags.NoPrefix
