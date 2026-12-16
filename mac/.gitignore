@@ -1,0 +1,10 @@
+bin/
+obj/
+dist/
+*.zip
+*.part
+*.part.json
+models/
+Models/
+LoRAs/
+Engine/
