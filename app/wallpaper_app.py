@@ -60,9 +60,9 @@ COMFY_URL = os.environ.get("COMFYUI_URL", "http://127.0.0.1:8188").rstrip("/")
 HOST = "127.0.0.1"
 PORT = int(os.environ.get("WALLPAPER_APP_PORT", "8765"))
 # The one backend version.  The native program carries the same release
-# as Windows metadata 1.5.0.0; BACKEND_BUILD below still distinguishes
+# as Windows metadata 1.5.1.0; BACKEND_BUILD below still distinguishes
 # stale code within a version, because a version string alone cannot.
-VERSION = "1.5"
+VERSION = "1.5.1"
 
 # This file's hash, taken once at import.  The launcher hashes the
 # installed app/wallpaper_app.py on disk and compares, so a backend left
@@ -315,8 +315,9 @@ WALLPAPER_MODEL_DEFS = {
         "label": "FLUX.1 Fill Q3_K_S \u2014 Light / 8-12GB",
         "note": "5.24 GB. The 8GB and 12GB default (Q6_K at 9.86 GB would spill on 12GB). Softer generated detail, much less VRAM.",
     },
-    # Three explicit Qwen routes.  Training prompt became the 16 GB
-    # default in 1.1 after real-GPU hard tests; Original prompt keeps
+    # Three explicit Qwen routes.  Qwen v2 (called Training prompt
+    # until 1.5.1, display name only) became the 16 GB
+    # default in 1.1 after real-GPU hard tests; Qwen v2 · Original keeps
     # the development-v7/1.0 Current behaviour byte for byte in prompt,
     # geometry and workflow as a manual fallback.  V1 remains a test.
     # Internal keys and variants deliberately do not change, so old
@@ -326,7 +327,7 @@ WALLPAPER_MODEL_DEFS = {
         "engine": "qwen", "qwen_variant": "current", "size_table": "qwen",
         "auto_steps": 25, "prompt_route": "current",
         "filename_token": "qwen-current",
-        "label": "Qwen v2 \u00b7 Original prompt \u2014 staged whole-scene (v7)",
+        "label": "Qwen v2 \u00b7 Original \u2014 staged whole-scene (v7)",
         "note": "Manual fallback: the exact v7/1.0 Current route. Whole-scene v2 extension at about 1.75 MP a stage (Safe about 1 MP), staged automatically inside the LoRA training range, with PanGen's edge-completion instruction. Extreme frames can still invent objects or stretch a subject, and the generated area is lower resolution than the final file. Qwen Research License: non-commercial use only.",
     },
     "qwen_v2_training_prompt": {
@@ -334,16 +335,16 @@ WALLPAPER_MODEL_DEFS = {
         "engine": "qwen", "qwen_variant": "training", "size_table": "qwen",
         "auto_steps": 25, "prompt_route": "training",
         "filename_token": "qwen-training-prompt",
-        "label": "Qwen v2 \u00b7 Training prompt \u2014 staged whole-scene, ausboss prompt format",
-        "note": "The 16 GB default after real-GPU hard tests. Exactly the Original-prompt v2 LoRA, stages, geometry, seeds, steps and workflow; only the prompt changes to ausboss's training format. A blank or untouched default prompt sends the trigger alone; your own words are sent verbatim after 'Scene:' (a description of the whole picture fits the training captions best), with no PanGen edge-completion instruction. Extreme frames can still need another seed. Qwen Research License: non-commercial use only.",
+        "label": "Qwen v2 \u2014 staged whole-scene",
+        "note": "The 16 GB default after real-GPU hard tests. Exactly the Qwen v2 · Original LoRA, stages, geometry, seeds, steps and workflow; only the prompt changes to ausboss's training format. A blank or untouched default prompt sends the trigger alone; your own words are sent verbatim after 'Scene:' (a description of the whole picture fits the training captions best), with no PanGen edge-completion instruction. Extreme frames can still need another seed. Qwen Research License: non-commercial use only.",
     },
     "qwen_v1_zoom_out": {
         "file": "qwen_image_2.1_int8_convrot.safetensors", "installer_toggle": "Qwen 2.1 Outpaint",
         "engine": "qwen", "qwen_variant": "v1", "size_table": "qwen_v1",
         "auto_steps": 25, "prompt_route": "training",
         "filename_token": "qwen-v1-zoom-out",
-        "label": "Qwen v1 \u00b7 Big zoom-out test \u2014 older LoRA for very large extensions",
-        "note": "Test only, not proven better. The older ausboss v1 LoRA saw 924 pairs including extreme small-window zoom-outs, but trained at no more than about 1 MP. PanGen therefore runs one pass on the Safe canvas (about 1 MP; ultrawide 1920x544) even on Standard, so the generated area is softer and lower native resolution than v2. Training prompt format, original photo composited back. Needs the extra 159 MB v1 file in the Qwen pack. Qwen Research License: non-commercial use only.",
+        "label": "Qwen v1 \u00b7 Big zoom-out (test) \u2014 older LoRA for very large extensions",
+        "note": "Test only, not proven better. The older ausboss v1 LoRA saw 924 pairs including extreme small-window zoom-outs, but trained at no more than about 1 MP. PanGen therefore runs one pass on the Safe canvas (about 1 MP; ultrawide 1920x544) even on Standard, so the generated area is softer and lower native resolution than v2. ausboss's prompt format, original photo composited back. Needs the extra 159 MB v1 file in the Qwen pack. Qwen Research License: non-commercial use only.",
     },
 }
 WALLPAPER_MODEL_ORDER = {"16gb": ("qwen_v2_training_prompt", "qwen_outpaint",
@@ -379,7 +380,7 @@ def _qwen_variant(model=None, variant=None):
     """A route name from an explicit variant, a model dict, or a key.
 
     Minimal model dicts from older callers (just ``qwen_outpaint``)
-    still mean Original prompt; an unknown explicit variant is refused rather
+    still mean Qwen v2 · Original; an unknown explicit variant is refused rather
     than quietly running a different model.
     """
     wanted = variant
@@ -741,7 +742,7 @@ def resolve_wallpaper_model(requested=None, profile=None, cfg=None):
         raise ValueError(
             f'"{option["label"]}" is not installed{detail}. '
             f'Download or resume "{option["installer_toggle"]}" in Models, or '
-            f"run PanGen-Setup-1.5.exe again and turn it on there. "
+            f"run PanGen-Setup-1.5.1.exe again and turn it on there. "
             f"Installed wallpaper models: {installed}.")
     return option
 
@@ -868,7 +869,7 @@ def require_klein(cfg=None):
         raise ValueError(
             f'"{KLEIN_INSTALLER_TOGGLE}" is not installed, so Edit and '
             f"Create cannot run.{detail} Download or resume it in Models, "
-            f"or run PanGen-Setup-1.5.exe again and turn on "
+            f"or run PanGen-Setup-1.5.1.exe again and turn on "
             f'"{KLEIN_INSTALLER_TOGGLE}".')
     return True
 
@@ -3676,8 +3677,8 @@ def build_qwen_workflow(image_name, prompt, seed, steps=25, variant="current"):
     """Core-node Qwen 2.1 outpaint graph.  The Autogrow reference slot is
     the flat dotted API key ``images.image_1`` -- the nested/flat forms are
     silently dropped by ComfyUI.  No Set Latent Noise Mask (the LoRA card
-    warns it draws a visible rectangle at the seam).  Original prompt and
-    Training prompt return the identical graph for the same prompt;
+    warns it draws a visible rectangle at the seam).  Qwen v2 · Original and
+    Qwen v2 return the identical graph for the same prompt;
     v1 changes the LoRA filename and nothing else."""
     files = qwen_files_for(variant=variant)
     return {
@@ -4115,7 +4116,7 @@ def generate_qwen_one(source, preset_key, mode_key, prompt, seed, steps,
         "licence": "Qwen Research License - non-commercial use only",
         "outpaint_method": (
             "flat #808080 pad, one whole-scene Qwen 2.1 + ausboss "
-            "Outpaint LoRA v1 pass at about 1 MP, training prompt "
+            "Outpaint LoRA v1 pass at about 1 MP, ausboss prompt "
             "format, no latent noise mask, original composited back "
             "with the v4 seam (local gain, texture match, protected "
             "feather); explicit test route, not the default"
@@ -4124,7 +4125,7 @@ def generate_qwen_one(source, preset_key, mode_key, prompt, seed, steps,
             "ausboss Outpaint LoRA v2 pass, no latent noise "
             "mask, original composited back with the v4 seam "
             "(local gain, texture match, protected feather)"
-            + ("; training prompt, v2 geometry unchanged"
+            + ("; ausboss prompt format, v2 geometry unchanged"
                if variant == "training" else "")
             if count == 1 else
             f"flat #808080 pad, {count} nested whole-scene Qwen 2.1 + "
@@ -4134,7 +4135,7 @@ def generate_qwen_one(source, preset_key, mode_key, prompt, seed, steps,
             "then the original composited back with the v4 seam "
             "(local gain, texture match, protected feather) "
             "after every stage"
-            + ("; training prompt, v2 geometry unchanged"
+            + ("; ausboss prompt format, v2 geometry unchanged"
                if variant == "training" else "")),
         "outpaint_passes": count,
         "qwen_kept_fraction": round(plan["kept_fraction"], 6),
@@ -5359,10 +5360,10 @@ def _fill_pack(key, file_name, approx, minimum, description):
 MODEL_PACKS = {
     "qwen_outpaint": {
         "label": "Qwen 2.1 Outpaint",
-        "description": ("Recommended Extend models on 16GB: Training-prompt "
+        "description": ("Recommended Extend models on 16GB: Qwen v2 "
                         "staged ausboss Outpaint LoRA v2 by default, "
-                        "the original-prompt fallback, and the older v1 "
-                        "big-zoom-out test, about 17.6 GB in all. "
+                        "the Qwen v2 · Original fallback, and the older v1 "
+                        "big zoom-out (test), about 17.6 GB in all. "
                         "Core ComfyUI nodes only; weights download "
                         "separately and are never bundled."),
         "licence": _QWEN_LICENCE,
@@ -5794,7 +5795,7 @@ def model_packs_status(comfy_dir=None, packs=None, profile=None):
         "message": ("" if available else
                     "install.json does not point at a ComfyUI folder this "
                     "app can see, so model files cannot be listed or "
-                    "downloaded here. Run PanGen-Setup-1.5.exe first."),
+                    "downloaded here. Run PanGen-Setup-1.5.1.exe first."),
         "packs": result,
     }
 
@@ -6550,7 +6551,7 @@ def start_model_download(key, licence_accepted=False, comfy_dir=None,
     comfy = _comfy_dir(comfy_dir)
     if not comfy or not comfy.is_dir():
         raise ValueError("install.json does not point at a ComfyUI folder "
-                         "this app can see. Run PanGen-Setup-1.5.exe "
+                         "this app can see. Run PanGen-Setup-1.5.1.exe "
                          "first.")
     if pack.get("profiles") and profile not in pack["profiles"]:
         raise ValueError(f"{pack['label']} is for the "
@@ -6645,7 +6646,7 @@ def resolve_mask_model(requested=None, profile=None, cfg=None):
                 "Masked edit needs FLUX.1 Fill, and no FLUX Fill model "
                 "is installed. FLUX.2 Klein and Qwen cannot do a painted "
                 f'mask in this app. Download or resume "{toggle}" in Models, or '
-                f'run PanGen-Setup-1.5.exe again and turn on '
+                f'run PanGen-Setup-1.5.1.exe again and turn on '
                 f'"{toggle}".')
     comfy = _comfy_dir(cfg=cfg)
     if comfy and comfy.is_dir():
@@ -6954,7 +6955,7 @@ def require_upscale_model(key=None, cfg=None):
             f"({model['file']} is {status['state']} in ComfyUI "
             f"models/upscale_models), so AI upscale cannot run. "
             f'Download "{UPSCALE_INSTALLER_TOGGLE}" in Models, or run '
-            f"PanGen-Setup-1.5.exe again and turn on "
+            f"PanGen-Setup-1.5.1.exe again and turn on "
             f'"{UPSCALE_INSTALLER_TOGGLE}".')
     return model
 
@@ -6968,7 +6969,7 @@ def require_background_model(cfg=None):
         raise ValueError(
             "install.json does not point at a ComfyUI folder this app "
             f'can see, so the "{BACKGROUND_INSTALLER_TOGGLE}" model '
-            "cannot be found. Run PanGen-Setup-1.5.exe first.")
+            "cannot be found. Run PanGen-Setup-1.5.1.exe first.")
     if not status["installed"]:
         raise ValueError(
             f'"{BACKGROUND_INSTALLER_TOGGLE}" is not installed '
@@ -6976,7 +6977,7 @@ def require_background_model(cfg=None):
             f"models/{BACKGROUND_MODEL_FOLDER}), so the AI cutout "
             f'cannot run. Download "{BACKGROUND_INSTALLER_TOGGLE}" in '
             "Models (about 224 MB, plus the CPU onnxruntime package), "
-            "or run PanGen-Setup-1.5.exe again and turn on "
+            "or run PanGen-Setup-1.5.1.exe again and turn on "
             f'"{BACKGROUND_INSTALLER_TOGGLE}". The solid-background '
             "flood fill works without it.")
     return Path(status["path"])
@@ -7114,7 +7115,7 @@ def _job_worker(job_id, payload):
                 f'"{model["installer_toggle"]}" is not installed, so '
                 f'Make wallpaper cannot run. Download '
                 f'"{model["installer_toggle"]}" in Models, or run '
-                f'PanGen-Setup-1.5.exe again and turn it on there.')
+                f'PanGen-Setup-1.5.1.exe again and turn it on there.')
         mode_key = resolve_mode_key(
             preset_key, payload.get("resolution") or payload.get("mode"),
             engine=model.get("engine", "flux"))
@@ -8207,11 +8208,11 @@ def _ui_info():
                 "NOT full-res generation; the real photo is still "
                 "composited back at final size.")
     else:
-        note = ("16GB+ profile: Qwen v2 Training prompt generates the "
+        note = ("16GB+ profile: Qwen v2 generates the "
                 "whole scene at about 1.75 MP a stage (Safe about 1 MP), "
                 "staging automatically when a frame is too extreme for "
-                "one pass; Original prompt is the manual v7 fallback, "
-                "and the v1 big-zoom-out test is one softer "
+                "one pass; Qwen v2 · Original is the manual v7 fallback, "
+                "and Qwen v1 · Big zoom-out (test) is one softer "
                 "about-1 MP pass. FLUX Fill "
                 "Standard is full/working resolution built strip by "
                 "strip — iPhone 1328x2864, iPad 1328x1760, ultrawide "
@@ -8227,7 +8228,7 @@ def _ui_info():
     if models and all(m["installed"] is False for m in models):
         warnings.append(
             'Extend has no wallpaper model. Run '
-            'PanGen-Setup-1.5.exe again and turn on '
+            'PanGen-Setup-1.5.1.exe again and turn on '
             + ('"Qwen 2.1 Outpaint" or "FLUX.1 Fill Q6_K".'
                if ACTIVE_PROFILE == "16gb" else '"FLUX.1 Fill Q3_K_S".'))
     return {"ok": True, "app": "PanGen", "profile": ACTIVE_PROFILE,

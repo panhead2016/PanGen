@@ -12,5 +12,6 @@
     <Compile Include="../NativeLogic.cs" Link="NativeLogic.cs" />
     <Compile Include="../LayoutLogic.cs" Link="LayoutLogic.cs" />
     <Compile Include="../UpdateLogic.cs" Link="UpdateLogic.cs" />
+    <Compile Include="../InstallDetection.cs" Link="InstallDetection.cs" />
   </ItemGroup>
 </Project>

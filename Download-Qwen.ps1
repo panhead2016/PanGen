@@ -1,4 +1,4 @@
-# Download ONLY the PanGen 1.5 Qwen 2.1 Outpaint files into an existing
+# Download ONLY the PanGen 1.5.1 Qwen 2.1 Outpaint files into an existing
 # 16GB install. Five files, up to 4 at once, resumable, exact-size skip. Nothing deleted,
 # no reinstall, FLUX models untouched. Download functions are the same as
 # install.ps1.
@@ -46,7 +46,7 @@ function Test-DownloadComplete {
         [long]$MinimumBytes
     )
     if (Test-Path "$Destination.lgdownload.json") {
-        throw "A segmented download of this file is already in progress from Setup or Models, and this older script cannot safely continue it. Run PanGen-Setup-1.5.exe (same folder and choices) or use Models in the app - the partial resumes there: $Destination"
+        throw "A segmented download of this file is already in progress from Setup or Models, and this older script cannot safely continue it. Run PanGen-Setup-1.5.1.exe (same folder and choices) or use Models in the app - the partial resumes there: $Destination"
     }
     if (-not (Test-Path $Destination)) { return $false }
     $Local = (Get-Item $Destination).Length
@@ -190,7 +190,7 @@ function Download-FilesParallel {
     }
 }
 
-Write-Host "PanGen 1.5 - Qwen 2.1 Outpaint optional model download" -ForegroundColor Green
+Write-Host "PanGen 1.5.1 - Qwen 2.1 Outpaint optional model download" -ForegroundColor Green
 $ConfigPath = Join-Path $Root "install.json"
 if (-not (Test-Path $ConfigPath)) { throw "install.json not found. Put this in your existing PanGen folder and run Install.bat first." }
 $Config = Get-Content $ConfigPath -Raw | ConvertFrom-Json
@@ -221,4 +221,4 @@ $Items = @(
 )
 Download-FilesParallel -Items $Items -MaxConcurrent 4
 Write-Host ""
-Write-Host "Done. Start PanGen 1.5: Qwen v2 Training prompt is the Wallpaper default; Original prompt is the manual fallback and v1 stays an explicit test." -ForegroundColor Green
+Write-Host "Done. Start PanGen 1.5.1: Qwen v2 is the Wallpaper default; Qwen v2 - Original is the manual fallback and v1 stays an explicit test." -ForegroundColor Green

@@ -2012,7 +2012,7 @@ public static class NativeRerun
 /// The wallpaper model contract, read from the backend rather than
 /// guessed in the window.  On 16 GB the backend orders the picker
 /// qwen_v2_training_prompt (the 1.1 default), qwen_outpaint
-/// (Original prompt), qwen_v1_zoom_out, then FLUX, and each model may carry
+/// (Qwen v2 · Original), qwen_v1_zoom_out, then FLUX, and each model may carry
 /// qwen_variant, size_table (qwen / qwen_v1) and auto_steps.  The
 /// window keeps that order exactly, shows the label prefix before
 /// the long explanation, and only falls back to the key when an
@@ -2064,11 +2064,11 @@ public static class NativeModels
 
     /// The one-time 1.0-to-1.1 remembered-model migration.  PanGen
     /// 1.0 saved its Current default exactly like an explicit choice,
-    /// so an unmarked qwen_outpaint moves once to Training prompt
+    /// so an unmarked qwen_outpaint moves once to Qwen v2
     /// when that route is usable.  Other remembered models stay put,
     /// a missing/unusable remembered model uses the backend default,
     /// and the returned marker is always set: later explicit choices,
-    /// Original prompt included, are never overridden again.
+    /// Qwen v2 · Original included, are never overridden again.
     public static string? InitialPreferred(IEnumerable<JsonObject> models,
         string? remembered, string? backendDefault, bool migrated,
         out bool nowMigrated)

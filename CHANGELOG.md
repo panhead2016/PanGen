@@ -7,9 +7,9 @@ A panhead2016 production from Panhead Industries. All rights reserved, and sever
 - **0.1–0.24** are retroactive numbers for the development builds made before PanGen had proper version numbers.
 - Each separately packaged and delivered rebuild gets its own 0.x number, including builds that turned out broken and separately delivered hotfixes. Plans, research, and unbuilt ideas do not get version numbers.
 - **1.0** was the first numbered release.
-- **1.1, 1.2, 1.3, 1.4, 1.5…** are smaller releases and bugfixes.
+- **1.1, 1.2, 1.3, 1.4, 1.5, 1.5.1…** are smaller releases and bugfixes.
 - **2.0** will be the next major release.
-- These notes end at **PanGen 1.5**.
+- These notes end at **PanGen 1.5.1**.
 
 Model weights have always downloaded separately rather than being bundled with the program. Outputs are PNG.
 
@@ -474,6 +474,22 @@ The skillet can fetch its own updates now. One honest limit first, because it ma
 - Automated tests cover numeric version comparison, draft, prerelease and malformed releases, missing Setup and missing digest, foreign download and redirect addresses, exact-size and SHA-256 refusal, cancelled downloads leaving nothing behind, Skip and the startup tick, notes excerpts without checksum tables, model-pack detection, and the exact update command line, all against an in-process fake GitHub. The real public API's shape was checked with one request. No fake test release was published, and there is no setting or environment variable that can point the updater at another server.
 - The popup and About's update controls were rendered and inspected. No real Windows proof yet: a genuine newer release has not yet been downloaded, handed to Setup and relaunched on a real PC, because that needs the next release to exist. Setup is not code-signed, so Windows SmartScreen may warn the first time a downloaded Setup runs — More info, then Run anyway. PanGen does not try to talk Windows out of that warning.
 - A release that ever needs a new model file will still get it the normal way, in Models or Setup by hand with its licence ticks, never silently behind an update.
+
+## 1.5.1 — Setup remembers where it lives
+**December 15, 2026**
+
+Setup wrote down where it installed PanGen every single time, and then never read its own note. It does now. One honest limit first: **this is the first true updater jump test.** 1.5 has the updater and its version reader accepts a third number, so 1.5 should pop up for 1.5.1 by itself and update in place — but that genuine popup, download, handoff and relaunch has not happened on a real PC yet, because it needed this release to exist.
+
+### Added
+- Setup finds your existing install. An install beside Setup still comes first (a deliberate, portable choice), then the folder Setup registered in Windows Apps last time — so a custom folder on C: is remembered, no browsing every time — then the PanGen and old-name AppData defaults, then a fresh folder. The old-name registry entry is tried too. A stale, missing or corrupt entry is quietly ignored, never an error, and looking creates no registry entries or shortcuts: a ZIP install stays exactly as unregistered as it was.
+- The folder note says what is actually there. A registered older install is named ("PanGen 1.5 is already installed here — Setup will update it to 1.5.1 and reuse ComfyUI, models and output, never delete them"), the same version is a repair/reinstall and stays allowed, and a newer install is refused plainly rather than downgraded by habit. A version is only claimed for the folder Setup recorded it for; a folder you pick by hand always wins and is re-judged, and its saved profile is still restored.
+- Stable Setup will not install over an AMD beta folder. An amd-* profile or a beta version registered for that folder refuses it with the reason and "choose a different folder" — Install is disabled for that folder, nothing crashes, and Nvidia installs are unaffected. Update mode got the same cheap guard.
+- Cleaner model names, display only. **Qwen v2 · Training prompt is now just Qwen v2 — same route, cleaner name** (it still uses ausboss's prompt format, which its note explains). Qwen v2 · Original prompt is now **Qwen v2 · Original**, and Qwen v1 · Big zoom-out test is now **Qwen v1 · Big zoom-out (test)**, still plainly a test. Internal route IDs, prompts, geometry, workflows, remembered settings and History Rerun are unchanged; old History entries keep their recorded labels and rerun the exact route that made them. Klein, FLUX Fill and the upscalers keep their names.
+- Version 1.5.1 everywhere current work is recorded, including Windows metadata 1.5.1.0; the backend build-hash handshake remains. No generation, model or prompt changes.
+
+### QA and honest limits
+- Automated tests cover the registered install valid, stale, missing, corrupt and under the old key, the full priority order, older, same and newer wording, the AMD beta refusal, 1.5 reading v1.5.1 and expecting exactly `PanGen-Setup-1.5.1.exe`, and the model rename proving route IDs and prompt bytes unchanged. Setup fresh, with an existing install detected, and refusing an AMD folder, plus About, were rendered and inspected.
+- No real Windows proof yet: the real registry on a real PC, the true 1.5-to-1.5.1 updater jump, and SmartScreen's mood about an unsigned Setup all still need their own check. The pan knows where it lives; Windows may still ask who signed it. Nobody did.
 
 ---
 

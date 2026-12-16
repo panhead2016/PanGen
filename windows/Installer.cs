@@ -77,6 +77,10 @@ public sealed class InstallerForm : Form
     private string? _progressGeometry;
     private string? _profileRestoredFor;
     private bool _packsTouched;
+    // The install Setup registered last time (1.5.1), read once.
+    // Its version is only ever claimed for that exact folder.
+    private readonly RegisteredInstall? _registered = Install.Registered();
+    private bool _folderRefused;
 
     public InstallerForm()
     {
@@ -108,9 +112,12 @@ public sealed class InstallerForm : Form
         _progressPanel.Resize += (_, _) => LayoutProgress();
         DpiChanged += (_, _) => BeginInvoke(() => { LayoutOptions(); LayoutProgress(); });
 
-        // An install beside Setup first, then an existing old-name
-        // AppData install reused in place, otherwise the PanGen folder.
-        _folder.Text = Logic.ChooseInstallDir(Paths.ExeDir, Install.HasInstall(Paths.ExeDir),
+        // Priority (InstallDetection.ChooseInstallDir): an install
+        // beside Setup, then the registered install -- a custom
+        // folder is remembered at last -- then the AppData defaults,
+        // the old-name one reused in place, then a fresh folder.
+        _folder.Text = InstallDetection.ChooseInstallDir(Paths.ExeDir, Install.HasInstall(Paths.ExeDir),
+            _registered,
             Paths.OldDefaultInstallDir, Install.HasInstall(Paths.OldDefaultInstallDir),
             Paths.DefaultInstallDir, Install.HasInstall(Paths.DefaultInstallDir));
         _folderTimer.Tick += (_, _) => { _folderTimer.Stop(); RefreshFolder(); };
@@ -288,7 +295,7 @@ public sealed class InstallerForm : Form
             _packs[p] = c; Add(c, 4);
         }
         PackBox(Pack.Qwen, "Qwen 2.1 Outpaint — wallpapers, 16 GB only   ·   ~17.6 GB\r\n" +
-                           "Training-prompt v2 by default, the original-prompt fallback and the v1 big zoom-out test (159 MB) in one pack. Extreme frames staged automatically. Qwen Research License (non-commercial).");
+                           "Qwen v2 by default, the Qwen v2 · Original fallback and Qwen v1 · Big zoom-out (test, 159 MB) in one pack. Extreme frames staged automatically. Qwen Research License (non-commercial).");
         PackBox(Pack.Klein, "FLUX.2 Klein 4B — Edit + Create, recommended   ·   ~12.5 GB\r\n" +
                             "Edit screenshots and logos, and create general images. Apache 2.0, no licence gate.");
         PackBox(Pack.FillQ6, "FLUX.1 Fill Q6_K — required for masked/brush edits (16 GB; may spill on 12 GB)   ·   9.9 GB + shared ~5.7 GB\r\n" +
@@ -377,21 +384,28 @@ public sealed class InstallerForm : Form
         // Once per folder, so a profile picked by hand afterwards
         // is never talked over.
         string? restored = null;
+        string? savedProfile = root == "" ? null
+            : Install.Str(Install.ReadJson(root), "profile");
         if (root != "" && _profileRestoredFor != root)
         {
             _profileRestoredFor = root;
-            string? saved = Install.Str(Install.ReadJson(root), "profile");
-            if (saved is "16gb" or "12gb" or "8gb" && saved != Profile)
+            if (savedProfile is "16gb" or "12gb" or "8gb" && savedProfile != Profile)
             {
-                restored = saved;
-                ApplyProfileDefaults(saved, keepTouchedPacks: _packsTouched);
+                restored = savedProfile;
+                ApplyProfileDefaults(savedProfile, keepTouchedPacks: _packsTouched);
             }
         }
-        _folderNote.Text = comfy != null
-            ? "Existing install found here — ComfyUI, models and output will be reused, never deleted."
-            : File.Exists(Path.Combine(root, "install.json"))
-                ? "install.json found here, but no ComfyUI. ComfyUI will be downloaded; models and output are kept."
-                : "Fresh install. Models are big, so a drive with plenty of room is a good idea.";
+        // The verdict, re-judged for every folder change: a manual
+        // choice always wins, the registered version is claimed only
+        // for the registered folder itself, and an AMD beta or newer
+        // install refuses this folder (Install disabled, not a crash).
+        var verdict = InstallDetection.Verdict(Logic.Version,
+            _registered != null && InstallDetection.SameFolder(root, _registered.Folder)
+                ? _registered.DisplayVersion : null,
+            savedProfile, comfy != null,
+            root != "" && File.Exists(Path.Combine(root, "install.json")));
+        _folderRefused = verdict.Refused;
+        _folderNote.Text = verdict.Text;
         if (restored != null)
             _folderNote.Text += $" Profile restored from this install ({restored.Replace("gb", " GB")}).";
         RefreshTotal();
@@ -412,7 +426,7 @@ public sealed class InstallerForm : Form
             : $"Download: about {Logic.FormatSize(Logic.EstimateBytes(sel, _needsComfy))}" +
               (_needsComfy ? "  (including ComfyUI portable)" : "  (ComfyUI already here)") +
               " — less if some files are already downloaded.";
-        _primary.Enabled = _state != State.Options || sel.Count > 0;
+        _primary.Enabled = _state != State.Options || (sel.Count > 0 && !_folderRefused);
         LayoutOptions();
     }
 
@@ -506,6 +520,7 @@ public sealed class InstallerForm : Form
         }
         if (_state != State.Options) return;
         RefreshFolder();  // a just-typed folder: profile/Comfy state first
+        if (_folderRefused) { _folder.Focus(); return; }  // the note says why
         var root = _folder.Text.Trim();
         var sel = Selected;
         if (root == "")
@@ -1001,6 +1016,15 @@ public sealed class UpdateSetupForm : Form
         if (!File.Exists(Path.Combine(root, "install.json")))
             throw new IOException("That folder is not a PanGen install (no install.json), so "
                 + "update mode will not touch it. Run Setup normally to install there.");
+        // One cheap guard, obviously safe (1.5.1): the stable updater
+        // only ever runs from the stable app, but if it is ever pointed
+        // at an AMD beta folder by hand it refuses before touching a
+        // file, exactly as normal Setup does.
+        if (InstallDetection.IsAmdBeta(
+                Install.Str(Install.ReadJson(root), "profile"), null))
+            throw new IOException("That folder is a PanGen AMD beta install, so this "
+                + "stable Setup will not update it. Nothing was changed; use the AMD "
+                + "beta Setup for that folder.");
         string target = Path.Combine(root, Logic.AppName + ".exe");
         if (string.Equals(Path.GetFullPath(target), Path.GetFullPath(Paths.ExePath),
                 StringComparison.OrdinalIgnoreCase))

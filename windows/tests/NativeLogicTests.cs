@@ -1230,12 +1230,12 @@ static class NativeLogicTests
               "known work is waited for; only a pre-handshake backend has no work to report");
 
         // ---- whose process is it -----------------------------------------
-        const string installRoot = @"C:\Users\Pan Head\PanGen";
-        const string ownPython = @"C:\Users\Pan Head\PanGen\python_embeded\python.exe";
+        const string installRoot = @"C:\Users\Sample User\PanGen";
+        const string ownPython = @"C:\Users\Sample User\PanGen\python_embeded\python.exe";
         NativeProcessIdentity Proc(int pid, string? name, string? exe, string? cmd) =>
             new(pid, name, exe, cmd);
         var backend = Proc(10, "python", ownPython,
-            "\"" + ownPython + "\" -s \"C:\\Users\\Pan Head\\PanGen\\app\\wallpaper_app.py\"");
+            "\"" + ownPython + "\" -s \"C:\\Users\\Sample User\\PanGen\\app\\wallpaper_app.py\"");
         Check(NativeProcessOwnership.IsBackend(backend, installRoot)
               && NativeProcessOwnership.IsBackend(
                      backend with { ExePath = @"D:\Python312\python.exe" }, installRoot)
@@ -1246,7 +1246,7 @@ static class NativeLogicTests
               && !NativeProcessOwnership.IsBackend(backend with
                  {
                      CommandLine = "\"" + ownPython
-                         + "\" -s \"C:\\Users\\Pan Head\\PanGen\\app\\..\\..\\Other\\app\\wallpaper_app.py\"",
+                         + "\" -s \"C:\\Users\\Sample User\\PanGen\\app\\..\\..\\Other\\app\\wallpaper_app.py\"",
                  }, installRoot),
               "backend proof is this folder's exact script, spaces and dot-dot included");
         Check(!NativeProcessOwnership.IsBackend(backend with { CommandLine = null }, installRoot)
@@ -1258,7 +1258,7 @@ static class NativeLogicTests
                      Proc(78, "python", null, null), installRoot, trackedPid: 77),
               "no command line proves nothing; the tracked PID this launch started does");
         var comfy = Proc(11, "python", ownPython,
-            "\"" + ownPython + "\" -s \"C:\\Users\\Pan Head\\PanGen\\ComfyUI_windows_portable\\ComfyUI\\main.py\""
+            "\"" + ownPython + "\" -s \"C:\\Users\\Sample User\\PanGen\\ComfyUI_windows_portable\\ComfyUI\\main.py\""
             + " --listen 127.0.0.1 --port 8188");
         var oldComfy = Proc(12, "python", ownPython,
             "\"" + ownPython + "\" -s main.py --listen 127.0.0.1 --port 8188");
@@ -1287,21 +1287,21 @@ static class NativeLogicTests
         // panhead2016, 2026-12-15: Explorer opened in the background.  The
         // native window opens it now and brings forward the window
         // the shell says is showing exactly this folder.
-        const string outputFolder = @"C:\Users\Pan Head\PanGen\output";
+        const string outputFolder = @"C:\Users\Sample User\PanGen\output";
         Check(NativeExplorerFolder.SameFolder(
-                  "file:///C:/Users/Pan%20Head/PanGen/output", outputFolder)
+                  "file:///C:/Users/Sample%20User/PanGen/output", outputFolder)
               && NativeExplorerFolder.SameFolder(
-                     "file:///c:/users/pan%20head/pangen/output/", outputFolder)
+                     "file:///c:/users/sample%20user/pangen/output/", outputFolder)
               && NativeExplorerFolder.SameFolder(outputFolder, outputFolder + "\\")
               && NativeExplorerFolder.SameFolder(
                      "file://server/share/PanGen/output", @"\\server\share\PanGen\output"),
               "an Explorer file: URL meets the plain path, spaces, case and trailing slash included");
         Check(!NativeExplorerFolder.SameFolder(
-                   "file:///C:/Users/Pan%20Head/PanGen/output2", outputFolder)
+                   "file:///C:/Users/Sample%20User/PanGen/output2", outputFolder)
               && !NativeExplorerFolder.SameFolder(
-                     "file:///C:/Users/Pan%20Head/PanGen", outputFolder)
+                     "file:///C:/Users/Sample%20User/PanGen", outputFolder)
               && !NativeExplorerFolder.SameFolder(
-                     "file:///C:/Users/Pan%20Head/PanGen/output/old", outputFolder)
+                     "file:///C:/Users/Sample%20User/PanGen/output/old", outputFolder)
               && !NativeExplorerFolder.SameFolder("", outputFolder)
               && !NativeExplorerFolder.SameFolder(null, outputFolder)
               && !NativeExplorerFolder.SameFolder("about:blank", outputFolder),
@@ -1637,19 +1637,19 @@ static class NativeLogicTests
         // ---- PanGen 1.1: model variants, state, filters, counts ------
         var variants = Wire(new JsonArray(
             new JsonObject { ["key"] = "qwen_v2_training_prompt", ["engine"] = "qwen",
-                ["label"] = "Qwen v2 · Training prompt — staged", ["installed"] = true, ["default"] = true,
+                ["label"] = "Qwen v2 — staged whole-scene", ["installed"] = true, ["default"] = true,
                 ["qwen_variant"] = "training", ["size_table"] = "qwen", ["auto_steps"] = 25 },
             new JsonObject { ["key"] = "qwen_outpaint", ["engine"] = "qwen",
-                ["label"] = "Qwen v2 · Original prompt — staged", ["installed"] = true,
+                ["label"] = "Qwen v2 · Original — staged whole-scene (v7)", ["installed"] = true,
                 ["qwen_variant"] = "current", ["size_table"] = "qwen", ["auto_steps"] = 25 },
             new JsonObject { ["key"] = "qwen_v1_zoom_out", ["engine"] = "qwen",
-                ["label"] = "Qwen v1 · Big zoom-out test — safe", ["installed"] = true,
+                ["label"] = "Qwen v1 · Big zoom-out (test) — older LoRA", ["installed"] = true,
                 ["qwen_variant"] = "v1_zoom_out", ["size_table"] = "qwen_v1", ["auto_steps"] = 25 },
             new JsonObject { ["key"] = "q6_k", ["engine"] = "flux",
                 ["label"] = "FLUX.1 Fill Q6_K", ["installed"] = true, ["auto_steps"] = 28 }));
         Check(variants.OfType<JsonObject>().Select(NativeModels.ShortLabel).SequenceEqual(new[]
-                { "Qwen v2 · Training prompt", "Qwen v2 · Original prompt",
-                  "Qwen v1 · Big zoom-out test", "FLUX.1 Fill Q6_K" })
+                { "Qwen v2", "Qwen v2 · Original",
+                  "Qwen v1 · Big zoom-out (test)", "FLUX.1 Fill Q6_K" })
               && NativeModels.SizeTable(variants[2] as JsonObject) == "qwen_v1"
               && NativeModels.SizeTable(variants[0] as JsonObject) == "qwen"
               && NativeModels.SizeTable(variants[3] as JsonObject) == null,
@@ -1727,7 +1727,7 @@ static class NativeLogicTests
                     new NativeSettings { Action = "auto", Model = freshPick },
                     "extend this photo", "auto", true, "ultrawide", "x", null,
                     "photo.jpg", (100, 200)), "model") == "qwen_v2_training_prompt",
-              "old History routes restore exactly; Auto batch sends the displayed Training prompt");
+              "old History routes restore exactly; Auto batch sends the displayed Qwen v2");
 
         var historyRows = new[]
         {

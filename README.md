@@ -1,4 +1,4 @@
-# PanGen 1.5
+# PanGen 1.5.1
 
 > **Downloads:** grab `PanGen-Setup` from [Releases](https://github.com/panhead2016/PanGen/releases). Full history is in [CHANGELOG.md](CHANGELOG.md). Early source snapshots weren't kept, so the code here is the current source; the releases preserve the patch notes and the packages that survived. No licence is granted for the PanGen code itself; third-party models and software keep their own licences (see Licences below) and are not owned or relicenced by panhead2016. Models download separately and are never bundled.
 
@@ -17,7 +17,7 @@ labelled in the app instead of hidden.
 
 ## The program
 
-Run **`PanGen-Setup-1.5.exe`** to install or add models, then start
+Run **`PanGen-Setup-1.5.1.exe`** to install or add models, then start
 **`PanGen.exe`**. It is **its own native Windows app** — a real
 program window, with no browser, no web page, and no browser engine
 inside it. Behind the scenes it starts ComfyUI (minimised, so its log is
@@ -32,8 +32,15 @@ generation reloads its model. **Stop PanGen.bat** remains only as a rescue
 if something is left behind by a crash. The backend serves JSON and image files to this program only;
 there is no page at its address to open.
 
+Setup finds an existing install by itself (1.5.1): an install beside
+Setup first, then the folder Setup registered last time — a custom
+folder on C: is remembered, no browsing — then the AppData defaults.
+The folder note names the installed version when Setup recorded one,
+refuses to downgrade a newer install or overwrite an AMD beta folder,
+and a folder you pick by hand always wins.
+
 PanGen was called Local Generator before 2026-12-14. Point
-**PanGen-Setup-1.5.exe** at the same folder (an old AppData install is also
+**PanGen-Setup-1.5.1.exe** at the same folder (an old AppData install is also
 detected and reused in place): `install.json`, ComfyUI, models,
 downloads, output and `app-data/` (history, saved prompts, batch queue)
 all stay where they are and finished models are skipped at exact size.
@@ -323,11 +330,11 @@ The specialised outpaint pipeline, not Klein:
   (pixel-exact beyond it), so the photo's rectangle does not show.
   Anything the crop cut off -- fingers, hair, clothing, furniture,
   buildings, landscape, on any edge -- is asked for completed naturally
-  on Original-prompt Qwen and FLUX; Training prompt and the v1 test
+  on Qwen v2 · Original and FLUX; Qwen v2 and the v1 test
   deliberately omit PanGen's extra instruction. The seam repair never erases that
   continuation. This is automatic, single and batch.
-- For Training prompt (the default), either leave the default alone or
-  describe the whole picture in your own words. For Original prompt,
+- For Qwen v2 (the default), either leave the default alone or
+  describe the whole picture in your own words. For Qwen v2 · Original,
   describe the background, for example "wooden dock, calm lake, green
   trees, overcast sky"; PanGen adds its edge-completion instruction.
 - Qwen extends the whole scene on a flat `#808080` pad, 32px grid, about
@@ -344,27 +351,26 @@ The specialised outpaint pipeline, not Klein:
   earlier one finished. The status line says the coverage and stage count
   before it starts; expect about a pass a stage. The v2 Qwen sizes below are
   the final stage (v1 always uses the Safe column), and the sidecar records every stage behind it.
-- **Three explicit Qwen routes on 16 GB.** **Qwen v2 · Training prompt —
-  staged whole-scene, ausboss prompt format** is the default after
+- **Three explicit Qwen routes on 16 GB.** **Qwen v2 — staged whole-scene** (ausboss's prompt format) is the default after
   real-GPU hard tests and changes only the words:
   a blank or untouched PanGen background default sends ausboss's trigger
   alone, while your own prompt is outer-trimmed and otherwise sent
   verbatim after `Scene:` (a description of the whole picture best matches
   the training captions), with no PanGen edge-completion instruction or
-  silent punctuation. **Qwen v2 · Original prompt — staged whole-scene
+  silent punctuation. **Qwen v2 · Original — staged whole-scene
   (v7)** is the manual fallback and keeps the exact development-v7/1.0
-  Current prompt, geometry, stages, seam and workflow. **Qwen v1 · Big zoom-out test — older LoRA for very
-  large extensions** uses the older 924-pair LoRA and training prompt
+  Current prompt, geometry, stages, seam and workflow. **Qwen v1 · Big zoom-out (test) — older LoRA for very
+  large extensions** uses the older 924-pair LoRA and ausboss's prompt
   format in one pass on the Safe canvas (about 1 MP; ultrawide 1920x544)
   for both Standard and Safe, so its generated area is softer and lower
   native resolution. The original photo is composited back through the
   same seam on every route. No route is silently substituted, and an
   out-of-memory Safe retry stays on the route you picked (v1, already on
-  its Safe canvas, is not retried identically). If Training prompt is
+  its Safe canvas, is not retried identically). If Qwen v2 is
   unavailable, an installed FLUX model is the default; v1 becomes
   default only if it is the only usable wallpaper route. Required files
   are checked per route, so a missing v1 LoRA does not make v2 missing.
-  A 1.0 window remembered on Current moves once to Training prompt;
+  A 1.0 window remembered on Current moves once to Qwen v2;
   later explicit model choices stay put, and History Rerun restores the
   exact internal route recorded for an old result. Progress, filenames,
   sidecars and History name the actual route, files, prompt sent, passes
@@ -523,7 +529,7 @@ Removing a record or clearing the list never deletes an output PNG. A
 missing JSON file reads as empty; a corrupt one is first preserved beside
 it as a content-hashed `.corrupt-*.bak` backup that later writes do not
 overwrite. Output PNGs, sidecars and JSON writes are atomic, and new
-sidecars/History entries carry PanGen 1.5; old entries keep their recorded version.
+sidecars/History entries carry PanGen 1.5.1; old entries keep their recorded version.
 
 **Saved prompts** (`app-data/presets.json`) keep a name, the prompt, and
 the full current settings. Saving the same name replaces it; Apply and
@@ -607,7 +613,7 @@ canvases are guarded, solid-background flood fill votes on the whole border
 instead of trusting a subject in one corner, and background cancellation is
 checked before saving. The loopback backend rejects foreign browser origins
 and non-loopback hosts, serves only strict non-hidden output PNGs (no
-traversal or symlinks), and `/health` reports version 1.5, build hash,
+traversal or symlinks), and `/health` reports version 1.5.1, build hash,
 profile and startup/current config fingerprints.
 
 ## Licences
@@ -628,7 +634,7 @@ profile and startup/current config fingerprints.
   candidates to 1, and close and reopen PanGen after an OOM. On 8 GB, watch system
   RAM too; heavy disk swapping means close everything else.
 - **A model is missing:** open **Models** in the app and download the pack
-  there, or run `PanGen-Setup-1.5.exe` again and turn on the exact
+  there, or run `PanGen-Setup-1.5.1.exe` again and turn on the exact
   toggle the error names. Either way partials resume and finished files
   are skipped at exact size. If a newly downloaded model does not appear
   in the chooser, close and reopen PanGen; a newly installed
@@ -697,7 +703,7 @@ The local backend is smoke-tested over real HTTP, including that its root
 address answers JSON rather than a page and that `/ui-info` gives the
 native window the profile, model chooser, preset sizes and create plans.
 
-PanGen tests also cover all three Qwen route contracts and workflow JSON, portrait/landscape/square geometry across presets, partial/shared model state, ComfyUI queue/timeout fakes, 5,000-row/corrupt History, HTTP origin/output/thumbnail guards, seeds, flood fill, mask guards, atomic writes and 16-bit grayscale. Just the logo tests cover key-colour choice, the optional prompt, explicit-only routing, key cleanup with counters, fake BiRefNet, missing/erroring BiRefNet flood fallback, trim keeping every visible pixel, cancel between stages, attempts/seeds/OOM retry, validation before Klein, batch failure isolation, custom folder/History/ZIP/Delete, intermediate naming, and presets/settings. Training prompt's quality evidence is the real-GPU 1.0 hard tests that promoted it; Updater tests cover numeric version comparison (1.10 over 1.9), draft/prerelease/malformed releases, missing Setup or digest, redirect hosts, size and SHA-256 refusal, skip/settings, notes excerpts and the update command line against an in-process fake — no test release was published. 1.5 itself (including a real update handoff, Just the logo on a real 12 GB 3060) and the v1 route still need their own real Windows/GPU check.
+PanGen tests also cover all three Qwen route contracts and workflow JSON, portrait/landscape/square geometry across presets, partial/shared model state, ComfyUI queue/timeout fakes, 5,000-row/corrupt History, HTTP origin/output/thumbnail guards, seeds, flood fill, mask guards, atomic writes and 16-bit grayscale. Just the logo tests cover key-colour choice, the optional prompt, explicit-only routing, key cleanup with counters, fake BiRefNet, missing/erroring BiRefNet flood fallback, trim keeping every visible pixel, cancel between stages, attempts/seeds/OOM retry, validation before Klein, batch failure isolation, custom folder/History/ZIP/Delete, intermediate naming, and presets/settings. Qwen v2's quality evidence is the real-GPU 1.0 hard tests that promoted it; Updater tests cover numeric version comparison (1.10 over 1.9), draft/prerelease/malformed releases, missing Setup or digest, redirect hosts, size and SHA-256 refusal, skip/settings, notes excerpts and the update command line against an in-process fake — no test release was published. 1.5 itself (including a real update handoff, Just the logo on a real 12 GB 3060) and the v1 route still need their own real Windows/GPU check.
 
 Not yet verified on Windows: the native window itself (built on Linux,
 never run on a real PC yet) — its layout at real display scaling, the
