@@ -60,12 +60,17 @@ public sealed class PanPlayButton : Button
     private float _phase;
     private bool _hover, _pressed;
     public bool Active;
+    public bool Primary;
     public PanPlayButton(string text, string icon)
     {
         Text = text; _icon = icon; Font = Theme.Font(10.5f, bold: true);
         BackColor = Theme.Panel; ForeColor = Theme.Text; Cursor = Cursors.Hand;
         FlatStyle = FlatStyle.Flat; FlatAppearance.BorderSize = 0; AutoSize = false;
         TextAlign = ContentAlignment.MiddleLeft;
+        // Sizing only (Ui.ButtonSize): reserve the painted icon
+        // (12 + 22 + 10) plus air, or a row measures text alone and
+        // the label is squeezed/cut off (installer Install, 2.0).
+        Padding = new Padding(52, 12, 20, 12);
         SetStyle(ControlStyles.UserPaint | ControlStyles.AllPaintingInWmPaint | ControlStyles.OptimizedDoubleBuffer | ControlStyles.ResizeRedraw, true);
         DoubleBuffered = true;
         _timer.Tick += (_, _) =>
@@ -86,8 +91,11 @@ public sealed class PanPlayButton : Button
         PanPaint.FillBackdrop(g, this);
         int lift = PanMotion.Enabled && _hover && !_pressed ? PanPaint.Px(this, 2) : 0;
         var bounds = new Rectangle(0, -lift, Width, Height);
-        Color fill = Active ? Theme.AccentSoft : _hover ? Theme.Surface2 : Theme.Panel;
-        PanPaint.Surface(g, bounds, PanPaint.Scale(this, 11f), fill, Active ? PanPaint.AccentLine : Theme.Line, 1f);
+        Color fill = !Enabled ? (Primary ? Color.FromArgb(54, 48, 82) : PanPaint.DisabledFill)
+            : Primary ? (_pressed ? PanPaint.PrimaryPressed : _hover ? PanPaint.PrimaryHover : PanPaint.Primary)
+            : Active ? Theme.AccentSoft : _hover ? Theme.Surface2 : Theme.Panel;
+        PanPaint.Surface(g, bounds, PanPaint.Scale(this, 11f), fill,
+            Primary ? PanPaint.PrimaryLine : Active ? PanPaint.AccentLine : Theme.Line, 1f);
         int iconSize = PanPaint.Px(this, 22);
         var iconRect = new Rectangle(PanPaint.Px(this, 12), (Height - iconSize) / 2 - lift, iconSize, iconSize);
         float p = PanMotion.Enabled ? _phase : 0;
@@ -103,11 +111,12 @@ public sealed class PanPlayButton : Button
         }
         g.TranslateTransform(-cx, -cy);
         PanIcons.Draw(g, _icon == "settings" ? "sliders" : _icon == "models" ? "model" : _icon,
-            iconRect, Active ? Theme.AccentText : Theme.Text, Math.Max(1.4f, PanPaint.Scale(this, 1.7f)));
+            iconRect, Primary ? Color.White : Active ? Theme.AccentText : Theme.Text, Math.Max(1.4f, PanPaint.Scale(this, 1.7f)));
         g.Restore(state);
         int x = iconRect.Right + PanPaint.Px(this, 10);
         TextRenderer.DrawText(g, Text, Font, new Rectangle(x, -lift, Math.Max(1, Width - x - PanPaint.Px(this, 8)), Height),
-            Theme.Text, TextFormatFlags.VerticalCenter | TextFormatFlags.NoPrefix | TextFormatFlags.EndEllipsis);
+            !Enabled ? PanPaint.DisabledText : Primary ? Color.White : Theme.Text,
+            TextFormatFlags.VerticalCenter | TextFormatFlags.NoPrefix | TextFormatFlags.EndEllipsis);
         if (Focused && ShowFocusCues) PanPaint.FocusRing(g, this, PanPaint.Scale(this, 11f), Theme.Accent);
     }
 }
