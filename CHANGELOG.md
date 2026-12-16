@@ -7,9 +7,9 @@ A panhead2016 production from Panhead Industries. All rights reserved, and sever
 - **0.1–0.24** are retroactive numbers for the development builds made before PanGen had proper version numbers.
 - Each separately packaged and delivered rebuild gets its own 0.x number, including builds that turned out broken and separately delivered hotfixes. Plans, research, and unbuilt ideas do not get version numbers.
 - **1.0** was the first numbered release.
-- **1.1, 1.2, 1.3, 1.4, 1.5, 1.5.1, 1.6, 1.6.1, 1.6.2…** are smaller releases and bugfixes. An AMD **1.6-beta.1** pre-release also exists; stable 1.6 was Qwen Edit, 1.6.1 fixed the upscale, 1.6.2 restores the results pane and adds a plain-background repetition check, and the next AMD beta will be **1.7-beta**.
+- **1.1, 1.2, 1.3, 1.4, 1.5, 1.5.1, 1.6, 1.6.1, 1.6.2, 1.6.3…** are smaller releases and bugfixes. An AMD **1.6-beta.1** pre-release also exists; stable 1.6 was Qwen Edit, 1.6.1 fixed the upscale, 1.6.2 restores the results pane and adds a plain-background repetition check, 1.6.3 fixes that check's missed band shape, and the next AMD beta will be **1.7-beta**.
 - **2.0** will be the next major release.
-- These notes end at **PanGen 1.6.2**.
+- These notes end at **PanGen 1.6.3**.
 
 Model weights have always downloaded separately rather than being bundled with the program. Outputs are PNG.
 
@@ -541,6 +541,21 @@ History always survived closing PanGen; the main results pane just started blank
 ### QA and honest limits
 - 325 Python tests (5 skipped, Pillow 13.0.0) and 420 C# checks pass, and the Release build is clean. Restore was also rendered in Wine against a mock backend (matrix of missing, state, transparent, batch and custom-folder cards, before/after, 7680, delete, 5,000 records becoming exactly 60 thumbnails, duplicate replacement, empty History), plus main, Help and About. Wine and mocks are not real Windows, and cold thumbnail timing with real 7680 PNGs is unmeasured.
 - **The repetition check is not a general vertical fix.** Vertical single-sided top extension remains the harder case: ausboss v2 was trained on only 68 pairs, with direction counts undisclosed, so nobody can promise how much top-only extension it ever saw. Soft sunset or cloud strata can look like repeated bands and may retry when nothing was wrong; grainy photos may not flag at all; one band, bad anatomy and busy-scene weirdness are missed by design. A flagged photo can take up to three times as long. **The real-GPU retest is still pending** — the check is proven on measured synthetic and mock frames, not yet on the photo that prompted it. No claim of perfect.
+
+## 1.6.3 — The check learns the shape it missed
+**December 16, 2026**
+
+Plainly: 1.6.2's repetition check missed on its first real retest. The same plain studio photo came back with the same repeated bands above the head, and the check let it through — because it only counted two bands of the same kind, and this frame's profile was a pink plateau truncated by the frame edge, one deep lavender trough and one pink peak. Two pink bands, one qualifying band of either kind, a higher banding score than the frame 1.6.2 did flag, and no retry. That was a detector bug, and this release is the fix. The results pane restore from 1.6.2 is unchanged.
+
+### Fixed
+- **Bands are counted the way they actually repeat.** Beside the 1.6.2 rule (two bands of one kind), a frame now also flags on a strong oscillation of either kind, on a flat band truncated by the far frame edge repeated by a matching band inside, or on one strong band corroborated by a perpendicular pane-like shadow running the whole depth of the generated side, in the same colour channel. Thresholds were set from the measured miss (trough prominence 60, peak 35, edge swing 60, pane shadow 43) against the controls that must not flag: one soft band, one band with a subject continuing from the seam, clean sky, sunset strata in the photo itself, windows, siding, doors and carpet. Independent review tightened every new rule before shipping — far edge only, same-channel pane, weaker of both depth halves — after synthetic vignettes and curtain folds showed how the first draft could false-flag.
+- **Least-banded means least-banded.** The score now sums every interior swing of either kind and nothing else, so a pink-lavender-pink frame cannot outscore the frame it repeats and still be kept, and clean frames no longer score like failures.
+- Everything else about the check is as 1.6.2 left it: first attempt byte-for-byte the old path, at most two extra whole-candidate generative retries at deterministic seeds (kept at two deliberately — a third mostly buys time when the failure is systematic, and false flags burn full generations), least-banded kept, progress discloses the retry and now the reason is recorded in `repetition_qc`, the plain Scene sentence only after a flagged trigger-only training prompt, custom and Original words never rewritten, v1 and FLUX untouched, a check error never fails a finished generation, and no blur, colour or gradient fill anywhere. The original photo is still composited back exactly.
+- Version 1.6.3 everywhere current work is recorded, including Windows metadata 1.6.3.0; the backend build-hash handshake remains. Stable Setup and update mode still refuse AMD-beta folders; the AMD and Mac lines are untouched by this release, and the next AMD beta is still **1.7-beta**.
+
+### QA and honest limits
+- 335 Python tests (5 skipped, Pillow 13.0.0) and 420 C# checks pass, and the Release build is clean. The missed profile shape is encoded as synthetic fixtures — no real photo in the tests — beside the 1.6.2 controls, and both real measured frames now flag while the clean-sky frame still does not. Main, Help and About were rendered in Wine and inspected; Wine is not real Windows.
+- **Still not a general vertical fix, and still no claim of perfect.** The detector catches the band shapes it has now been shown; a new shape can miss again, soft sunset or cloud strata may still retry when nothing was wrong, grainy photos may not flag, and one band, anatomy and busy-scene weirdness remain missed by design. If every attempt bands, the least-banded is kept and the sidecar says so. A flagged photo can take up to three times as long. **The real-GPU retest is the proof** — the same photo and seed that exposed 1.6.2, judged above the head.
 
 ---
 

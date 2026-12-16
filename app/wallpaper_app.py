@@ -61,9 +61,9 @@ COMFY_URL = os.environ.get("COMFYUI_URL", "http://127.0.0.1:8188").rstrip("/")
 HOST = "127.0.0.1"
 PORT = int(os.environ.get("WALLPAPER_APP_PORT", "8765"))
 # The one backend version.  The native program carries the same release
-# as Windows metadata 1.6.2.0; BACKEND_BUILD below still distinguishes
+# as Windows metadata 1.6.3.0; BACKEND_BUILD below still distinguishes
 # stale code within a version, because a version string alone cannot.
-VERSION = "1.6.2"
+VERSION = "1.6.3"
 
 # This file's hash, taken once at import.  The launcher hashes the
 # installed app/wallpaper_app.py on disk and compares, so a backend left
@@ -747,7 +747,7 @@ def resolve_wallpaper_model(requested=None, profile=None, cfg=None):
         raise ValueError(
             f'"{option["label"]}" is not installed{detail}. '
             f'Download or resume "{option["installer_toggle"]}" in Models, or '
-            f"run PanGen-Setup-1.6.2.exe again and turn it on there. "
+            f"run PanGen-Setup-1.6.3.exe again and turn it on there. "
             f"Installed wallpaper models: {installed}.")
     return option
 
@@ -876,7 +876,7 @@ def require_klein(cfg=None):
             f"picked for Klein, and Create, cannot run.{detail} "
             "Qwen Edit is unaffected when its own pack is installed. "
             "Download or resume Klein in Models, "
-            f"or run PanGen-Setup-1.6.2.exe again and turn on "
+            f"or run PanGen-Setup-1.6.3.exe again and turn on "
             f'"{KLEIN_INSTALLER_TOGGLE}".')
     return True
 
@@ -1188,7 +1188,7 @@ def resolve_edit_model(requested=None, kind="edit", profile=None, cfg=None):
         raise ValueError(
             f'"Qwen" is not installed{detail}. Download or resume '
             f'"{option["pack_label"]}" in Models, or run '
-            f"PanGen-Setup-1.6.2.exe again and turn it on there. "
+            f"PanGen-Setup-1.6.3.exe again and turn it on there. "
             "PanGen will not quietly use Klein instead.")
     return option
 
@@ -4563,6 +4563,24 @@ def _qwen_composite_stage(frame, known_image, known_placement, source,
 # byte-for-byte what it always was.
 REPETITION_QC_MAX_RETRIES = 2
 REPETITION_QC_PROMINENCE = 10.0     # median-profile units, per band
+# 1.6.3: the 1.6.3 rule (two bands of one kind) missed a real retest
+# whose profile was pink plateau at the frame edge, one deep
+# lavender trough (prominence 60) and one pink peak (35): two pink
+# bands, but only one qualifying band of either kind, so it scored
+# higher than the flagged original and still did not flag.  Bands
+# are now also counted across kinds when both swings are strong,
+# an edge-truncated plateau counts beside a matching interior
+# band, and a perpendicular pane shadow corroborates one strong
+# band.  Thresholds sit between that measured failure (60/35,
+# edge swing 60, pane shadow about 50 in the far half) and the
+# controls that must not flag: one soft band (peak 41, gradient
+# trough 24, sloping edges), the photo strip itself (trough 14,
+# edge swings under 20) and clean sky (about 0).
+REPETITION_QC_STRONG_PROMINENCE = 30.0   # one band a pane shadow may back
+REPETITION_QC_OSCILLATION = 40.0         # both swings, cross-kind alone
+REPETITION_QC_EDGE_SWING = 28.0          # edge plateau to opposite band
+REPETITION_QC_EDGE_PLATEAU_RANGE = 3.0   # flat, not a sloping gradient
+REPETITION_QC_PANE_PROMINENCE = 30.0     # perpendicular shadow, both halves
 REPETITION_QC_PLAIN_CELLS = 0.55    # cells with no strong edge
 REPETITION_QC_SOURCE_TEXTURE = 3.0
 REPETITION_QC_GENERATED_TEXTURE = 3.0
@@ -4645,17 +4663,120 @@ def _qc_extrema(values, separation):
     return points
 
 
-def _qc_bands(region):
+def _qc_smoothed(raw):
+    count = len(raw)
+    radius = max(2, round(count / 48))
+    prefix = [0.0]
+    for value in raw:
+        prefix.append(prefix[-1] + value)
+    return [(prefix[min(count, i + radius + 1)]
+             - prefix[max(0, i - radius)])
+            / (min(count, i + radius + 1) - max(0, i - radius))
+            for i in range(count)]
+
+
+def _qc_profile_bands(values, far_at_start=True):
+    """Interior bands of both kinds, plus edge-truncated plateaus.
+
+    Prominence is the smaller swing to the neighbouring opposite
+    extrema, so a band riding a steep gradient is not inflated.
+    An edge band needs a genuinely flat plateau at the frame edge
+    (a sloping gradient endpoint is not a band) swinging hard to
+    the first opposite interior extremum.
+    """
+    count = len(values)
+    points = _qc_extrema(values, max(4, round(count * 0.07)))
+    bands = []
+    for j, (i, kind) in enumerate(points):
+        if not 0 < j < len(points) - 1:
+            continue
+        left, right = values[points[j - 1][0]], values[points[j + 1][0]]
+        prominence = (min(values[i] - left, values[i] - right)
+                      if kind == "peak"
+                      else min(left - values[i], right - values[i]))
+        if prominence > 0:
+            bands.append({"kind": kind,
+                          "at_fraction": round(i / max(1, count - 1), 3),
+                          "prominence": round(prominence, 1)})
+    edge_bands = []
+    interior = [(i, kind) for j, (i, kind) in enumerate(points)
+                if 0 < j < len(points) - 1]
+    window = max(3, round(count * 0.12))
+    # Only the far edge: a plateau at the seam is the photo's own
+    # background continuing, not a truncated band.
+    for at_start in (far_at_start,):
+        edge = values[:window] if at_start else values[-window:]
+        if max(edge) - min(edge) > REPETITION_QC_EDGE_PLATEAU_RANGE:
+            continue
+        endpoint = values[0] if at_start else values[-1]
+        # The first interior extremum the profile swings to.
+        # The first real swing, skipping negligible wiggles on the
+        # plateau itself (prominence under the score floor).
+        real = [(i, kind) for i, kind in interior
+                if any(b["at_fraction"] == round(i / max(1, count - 1), 3)
+                       and b["prominence"] >= 6.0 for b in bands)]
+        if not real:
+            continue
+        target = real[0] if at_start else real[-1]
+        if abs(values[target[0]] - endpoint) < REPETITION_QC_EDGE_SWING:
+            continue
+        swing = abs(values[target[0]] - endpoint)
+        kind = "peak" if endpoint > values[target[0]] else "trough"
+        edge_bands.append({"kind": kind,
+                           "at_fraction": 0.0 if at_start else 1.0,
+                           "prominence": round(swing, 1), "edge": True})
+    return bands, edge_bands
+
+
+def _qc_pane_prominence(small, pixels):
+    # Returns {channel: prominence}; a pane shadow only ever
+    # corroborates a band in its own channel, so a luminance
+    # vignette cannot testify about a colour band.
+    """Strongest perpendicular (pane-shadow) swing, both depth halves.
+
+    The median colour of each column, read in the far and near
+    halves of the side separately and taking the weaker: a fake
+    pane shadow runs the whole depth, while a subject continuing
+    from the seam occupies only the near half and must not testify.
+    """
+    half = max(1, small.height // 2)
+    weakest = None
+    for rows in (range(0, half), range(half, small.height)):
+        rows = list(rows)
+        if not rows:
+            continue
+        profile = [tuple(_median([pixels[y * small.width + x][c]
+                                   for y in rows]) for c in range(3))
+                   for x in range(small.width)]
+        channels = {"luminance": [sum(p) / 3.0 for p in profile],
+                    "red-blue": [p[0] - p[2] for p in profile],
+                    "red-green": [p[0] - p[1] for p in profile],
+                    "green-blue": [p[1] - p[2] for p in profile]}
+        best = {}
+        for name, raw in channels.items():
+            bands, _ = _qc_profile_bands(_qc_smoothed(raw))
+            best[name] = max([b["prominence"] for b in bands],
+                             default=0.0)
+        weakest = (best if weakest is None else
+                   {name: min(weakest[name], best[name])
+                    for name in best})
+    return {name: round(value, 1)
+            for name, value in (weakest or {}).items()}
+
+
+def _qc_bands(region, far_at_start=True, corroborate=True):
     """The strongest repeated-band reading of one oriented side.
 
     The profile is the median colour of each row across the side,
     smoothed hard, read as luminance and as the three colour
     differences: the real failure was mostly a red-minus-blue
     oscillation (pink bands in lavender) that luminance alone
-    understated.  Prominence is the smaller swing to the
-    neighbouring troughs or peaks, so a band truncated by an edge
-    or riding a steep gradient is not inflated.  ``repeated`` needs
-    two bands of one kind in one channel at full prominence.
+    understated.  ``repeated`` is any of: two bands of one kind at
+    full prominence (the 1.6.3 rule); two strong swings of either
+    kind, which is what a pink-lavender-pink profile actually is;
+    an edge-truncated plateau beside a matching interior band; or
+    one strong band corroborated by a perpendicular pane shadow.
+    One soft band alone, however strong, is still not repetition.
     """
     small = region.convert("RGB").resize(
         (min(region.width, 160), min(region.height, 384)), Image.BOX)
@@ -4670,48 +4791,52 @@ def _qc_bands(region):
         "red-green": [p[0] - p[1] for p in profile],
         "green-blue": [p[1] - p[2] for p in profile],
     }
-    count = len(profile)
-    radius = max(2, round(count / 48))
+    pane_by_channel = (_qc_pane_prominence(small, pixels)
+                       if corroborate else {})
     best = None
     for name, raw in channels.items():
-        prefix = [0.0]
-        for value in raw:
-            prefix.append(prefix[-1] + value)
-        values = [(prefix[min(count, i + radius + 1)]
-                   - prefix[max(0, i - radius)])
-                  / (min(count, i + radius + 1) - max(0, i - radius))
-                  for i in range(count)]
-        points = _qc_extrema(values, max(4, round(count * 0.07)))
-        for wanted in ("peak", "trough"):
-            bands = []
-            for j, (i, kind) in enumerate(points):
-                if kind != wanted or not 0 < j < len(points) - 1:
-                    continue
-                left, right = values[points[j - 1][0]], values[points[j + 1][0]]
-                prominence = (min(values[i] - left, values[i] - right)
-                              if wanted == "peak"
-                              else min(left - values[i], right - values[i]))
-                if prominence > 0:
-                    bands.append({"at_fraction": round(i / max(1, count - 1), 3),
-                                  "prominence": round(prominence, 1)})
-            qualifying = [b for b in bands
-                          if b["prominence"] >= REPETITION_QC_PROMINENCE]
-            reading = {
-                "channel": name, "kind": wanted, "bands": bands,
-                "qualifying": len(qualifying),
-                "repeated": len(qualifying) >= 2,
-                # Continuous, for choosing the least-banded attempt:
-                # a clean gradient scores about nothing, one soft
-                # band some, repeated bands most.
-                "score": round(sum(max(0.0, b["prominence"] - 6.0)
-                                   for b in bands), 1),
-            }
-            rank = (reading["repeated"], reading["qualifying"],
-                    reading["score"])
-            if best is None or rank > best[0]:
-                best = (rank, reading)
+        bands, edge_bands = _qc_profile_bands(
+            _qc_smoothed(raw), far_at_start=far_at_start)
+        pane = pane_by_channel.get(name, 0.0)
+        qualifying = [b for b in bands
+                      if b["prominence"] >= REPETITION_QC_PROMINENCE]
+        strong = [b for b in bands
+                  if b["prominence"] >= REPETITION_QC_STRONG_PROMINENCE]
+        oscillation = [b for b in bands
+                       if b["prominence"] >= REPETITION_QC_OSCILLATION]
+        same_kind = any(
+            sum(1 for b in qualifying if b["kind"] == kind) >= 2
+            for kind in ("peak", "trough"))
+        edge_match = any(
+            b["kind"] == edge["kind"]
+            and b["prominence"] >= REPETITION_QC_STRONG_PROMINENCE
+            for edge in edge_bands for b in bands)
+        pane_match = bool(strong) and pane >= REPETITION_QC_PANE_PROMINENCE
+        repeated = bool(same_kind or len(oscillation) >= 2 or edge_match
+                        or pane_match)
+        reason = ("same-kind bands" if same_kind else
+                  "strong oscillation" if len(oscillation) >= 2 else
+                  "edge band repeated" if edge_match else
+                  "band with pane shadow" if pane_match else None)
+        strongest = max(bands, key=lambda b: b["prominence"], default=None)
+        reading = {
+            "channel": name,
+            "kind": strongest["kind"] if strongest else "peak",
+            "bands": bands, "edge_bands": edge_bands,
+            "pane_prominence": pane,
+            "qualifying": len(qualifying),
+            "repeated": repeated, "reason": reason,
+            # Continuous, for choosing the least-banded attempt:
+            # every interior swing counts, whichever kind, so a
+            # pink-lavender-pink frame cannot outscore the frame
+            # it repeats and still be kept as "least banded".
+            "score": round(sum(max(0.0, b["prominence"] - 6.0)
+                               for b in bands), 1),
+        }
+        rank = (reading["repeated"], reading["score"])
+        if best is None or rank > best[0]:
+            best = (rank, reading)
     return best[1]
-
 
 def _qwen_repetition_assessment(frame, source, placement):
     """Measure every generated side of a finished v2 frame.
@@ -4758,8 +4883,16 @@ def _qwen_repetition_assessment(frame, source, placement):
         if eligible:
             oriented = _qc_oriented(region, side)
             photo_side = _qc_oriented(strip, side)
-            photo_bands = _qc_bands(photo_side)
-            bands = _qc_bands(oriented)
+            # _qc_oriented puts the far edge first except on the
+            # left, where rotation lands it last.  The photo strip
+            # is measured without pane corroboration: the subject's
+            # own head is a perpendicular shadow there, and it must
+            # never switch the check off.
+            far_at_start = side != "left"
+            photo_bands = _qc_bands(photo_side,
+                                    far_at_start=far_at_start,
+                                    corroborate=False)
+            bands = _qc_bands(oriented, far_at_start=far_at_start)
             reading.update({
                 "photo_plain_cells": round(
                     _qc_plain_cell_fraction(photo_side), 3),
@@ -5110,9 +5243,11 @@ def generate_qwen_one(source, preset_key, mode_key, prompt, seed, steps,
     info["repetition_qc"] = {
         "checked": not any(a.get("check_error") for a in attempts),
         "method": ("near-plain photo beside a large generated side, "
-                   "soft generated side, and at least two prominent "
-                   "bands in its median colour profile; at most two "
-                   "extra whole-candidate attempts, least-banded kept"),
+                   "soft generated side, and repeated bands in its "
+                   "median colour profile (same-kind, strong "
+                   "oscillation, edge-truncated, or band plus pane "
+                   "shadow); at most two extra whole-candidate "
+                   "attempts, least-banded kept"),
         "stage_count": stage_count,
         "attempts_run": len(attempts),
         "retries_used": len(attempts) - 1,
@@ -7580,7 +7715,7 @@ def model_packs_status(comfy_dir=None, packs=None, profile=None):
         "message": ("" if available else
                     "install.json does not point at a ComfyUI folder this "
                     "app can see, so model files cannot be listed or "
-                    "downloaded here. Run PanGen-Setup-1.6.2.exe first."),
+                    "downloaded here. Run PanGen-Setup-1.6.3.exe first."),
         "packs": result,
     }
 
@@ -8363,7 +8498,7 @@ def start_model_download(key, licence_accepted=False, comfy_dir=None,
     comfy = _comfy_dir(comfy_dir)
     if not comfy or not comfy.is_dir():
         raise ValueError("install.json does not point at a ComfyUI folder "
-                         "this app can see. Run PanGen-Setup-1.6.2.exe "
+                         "this app can see. Run PanGen-Setup-1.6.3.exe "
                          "first.")
     if pack.get("profiles") and profile not in pack["profiles"]:
         raise ValueError(f"{pack['label']} is for the "
@@ -8462,7 +8597,7 @@ def resolve_mask_model(requested=None, profile=None, cfg=None):
                 "Masked edit needs FLUX.1 Fill, and no FLUX Fill model "
                 "is installed. FLUX.2 Klein and Qwen cannot do a painted "
                 f'mask in this app. Download or resume "{toggle}" in Models, or '
-                f'run PanGen-Setup-1.6.2.exe again and turn on '
+                f'run PanGen-Setup-1.6.3.exe again and turn on '
                 f'"{toggle}".')
     comfy = _comfy_dir(cfg=cfg)
     if comfy and comfy.is_dir():
@@ -8984,7 +9119,7 @@ def require_upscale_model(key=None, cfg=None):
             f"({model['file']} is {status['state']} in ComfyUI "
             f"models/upscale_models), so AI upscale cannot run. "
             f'Download "{UPSCALE_INSTALLER_TOGGLE}" in Models, or run '
-            f"PanGen-Setup-1.6.2.exe again and turn on "
+            f"PanGen-Setup-1.6.3.exe again and turn on "
             f'"{UPSCALE_INSTALLER_TOGGLE}".')
     return model
 
@@ -8998,7 +9133,7 @@ def require_background_model(cfg=None):
         raise ValueError(
             "install.json does not point at a ComfyUI folder this app "
             f'can see, so the "{BACKGROUND_INSTALLER_TOGGLE}" model '
-            "cannot be found. Run PanGen-Setup-1.6.2.exe first.")
+            "cannot be found. Run PanGen-Setup-1.6.3.exe first.")
     if not status["installed"]:
         raise ValueError(
             f'"{BACKGROUND_INSTALLER_TOGGLE}" is not installed '
@@ -9006,7 +9141,7 @@ def require_background_model(cfg=None):
             f"models/{BACKGROUND_MODEL_FOLDER}), so the AI cutout "
             f'cannot run. Download "{BACKGROUND_INSTALLER_TOGGLE}" in '
             "Models (about 224 MB, plus the CPU onnxruntime package), "
-            "or run PanGen-Setup-1.6.2.exe again and turn on "
+            "or run PanGen-Setup-1.6.3.exe again and turn on "
             f'"{BACKGROUND_INSTALLER_TOGGLE}". The solid-background '
             "flood fill works without it.")
     return Path(status["path"])
@@ -9146,7 +9281,7 @@ def _job_worker(job_id, payload):
                 f'"{model["installer_toggle"]}" is not installed, so '
                 f'Make wallpaper cannot run. Download '
                 f'"{model["installer_toggle"]}" in Models, or run '
-                f'PanGen-Setup-1.6.2.exe again and turn it on there.')
+                f'PanGen-Setup-1.6.3.exe again and turn it on there.')
         mode_key = resolve_mode_key(
             preset_key, payload.get("resolution") or payload.get("mode"),
             engine=model.get("engine", "flux"))
@@ -10465,7 +10600,7 @@ def _ui_info():
     if models and all(m["installed"] is False for m in models):
         warnings.append(
             'Extend has no wallpaper model. Run '
-            'PanGen-Setup-1.6.2.exe again and turn on '
+            'PanGen-Setup-1.6.3.exe again and turn on '
             + ('"Qwen 2.1 Outpaint" or "FLUX.1 Fill Q6_K".'
                if ACTIVE_PROFILE == "16gb" else '"FLUX.1 Fill Q3_K_S".'))
     return {"ok": True, "app": "PanGen", "profile": ACTIVE_PROFILE,

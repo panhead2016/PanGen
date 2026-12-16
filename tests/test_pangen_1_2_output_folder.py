@@ -21,7 +21,7 @@ class OutputFolderTests(unittest.TestCase):
         self.data.mkdir(parents=True,exist_ok=True)
         (self.data/"history.json").write_text(json.dumps(entries))
     def test_default_change_persist_reset_unicode(self):
-        self.assertEqual(w.VERSION,"1.6.2")
+        self.assertEqual(w.VERSION,"1.6.3")
         state=w.output_folder_state(); self.assertTrue(state["is_default"]); self.assertTrue(self.default.is_dir())
         state=w.set_output_folder(str(self.custom))
         self.assertTrue(self.custom.is_dir()); self.assertFalse(state["is_default"])
@@ -55,7 +55,7 @@ class OutputFolderTests(unittest.TestCase):
         result=w.JOBS[job]["results"][0]
         self.assertTrue((self.custom/result["file"]).is_file())
         sidecar=json.loads(w._sidecar_file(result["result_id"]).read_text())
-        self.assertEqual(sidecar["version"],"1.6.2"); self.assertEqual(sidecar["output_dir"],str(self.custom.resolve()))
+        self.assertEqual(sidecar["version"],"1.6.3"); self.assertEqual(sidecar["output_dir"],str(self.custom.resolve()))
         entries=w.load_history(); self.assertEqual(entries[0]["output_dir"],str(self.custom.resolve()))
         self.assertTrue(entries[0]["exists"]); self.assertTrue(entries[1]["exists"])
         self.assertEqual(entries[1]["output_dir"],str(self.default)); self.assertEqual(entries[1]["version"],"1.1")
@@ -88,8 +88,8 @@ class OutputFolderTests(unittest.TestCase):
         self.assertIn("never deleted by the uninstaller",(ROOT/"windows/Uninstaller.cs").read_text())
         installer=(ROOT/"windows/Installer.cs").read_text()
         self.assertNotIn("output-folder.json",installer)  # update never touches the setting
-        self.assertIn('Version = "1.6.2"',(ROOT/"windows/Logic.cs").read_text())
-        self.assertIn("1.6.2.0",(ROOT/"windows/LocalGenerator.csproj").read_text())
+        self.assertIn('Version = "1.6.3"',(ROOT/"windows/Logic.cs").read_text())
+        self.assertIn("1.6.3.0",(ROOT/"windows/LocalGenerator.csproj").read_text())
         src=(ROOT/"app/wallpaper_app.py").read_text()
         self.assertEqual(src.count("require_output_folder()"),8)  # 7 workers + output_folder()
         self.assertIn("_active_generation_jobs()",src)
