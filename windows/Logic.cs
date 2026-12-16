@@ -11,7 +11,7 @@ namespace LocalGenerator;
 
 public enum RunMode { Launcher, Installer, Uninstaller }
 
-public enum Pack { Qwen, FillQ6, FillQ8, FillQ3, Klein, Upscale, BackgroundRemoval }
+public enum Pack { Qwen, QwenEdit, FillQ6, FillQ8, FillQ3, Klein, Upscale, BackgroundRemoval }
 
 /// One DXGI adapter, reduced to the facts profile selection needs.
 /// The P/Invoke that fills this lives in Common.cs; the selection
@@ -37,7 +37,7 @@ public static class Logic
     /// the versioned deliverable names in build.sh are pinned to it
     /// by the tests.  This never replaces the backend build-hash
     /// handshake, which is what proves the code on disk is running.
-    public const string Version = "1.6-beta.1";
+    public const string Version = "1.7-beta.1";
     public const string DisplayName = AppName + " " + Version;
     public const string SetupFileName = "PanGen-Setup-" + Version + ".exe";
     /// The name before 2026-12-14, for migration only: detecting an
@@ -138,10 +138,10 @@ public static class Logic
     public static string ProfilePickerLabel(string profile) =>
         ProfileDisplayName(profile) + (NormalizeProfile(profile) switch
         {
-            "16gb" => " — Qwen outpainting, full-resolution iPhone/iPad attempts",
-            "12gb" => " — larger Klein and FLUX Q3_K_S sizes, CPU text encoders, tiled VAE; no Qwen",
+            "16gb" => " — Qwen wallpapers and Edit, full-resolution iPhone/iPad attempts",
+            "12gb" => " — larger Klein and FLUX Q3_K_S sizes, optional Qwen Edit; no Qwen wallpaper",
             "8gb" => " — CPU text encoders, tiled VAE (32 GB RAM recommended)",
-            "amd-16gb" => " — beta: Qwen test path, Klein, upscale; Fill Q6_K experimental",
+            "amd-16gb" => " — beta: Qwen wallpaper/Edit test path, Klein, upscale; Fill Q6_K experimental",
             "amd-12gb" => " — beta: Klein, upscale; Fill Q3_K_S experimental; no Qwen",
             _ => " — beta: reduced Klein sizes, upscale, background removal; no Qwen or Fill",
         });
@@ -154,12 +154,12 @@ public static class Logic
         string name = ProfileDisplayName(id);
         return id switch
         {
-            "amd-16gb" => $"{name} profile — AMD beta, untested on real AMD hardware: the same Qwen INT8 ConvRot + ausboss test path as Nvidia 16 GB (Training prompt about 1.75 MP a stage, Safe about 1 MP; test Safe first and check the picture is not black), Klein FP8 Edit/Create, core tiled upscale and CPU background removal. FLUX.1 Fill Q6_K is experimental and unticked in Setup; Q8_0 is disabled. Windows 11, latest Adrenalin driver, 32 GB system RAM recommended.",
-            "amd-12gb" => $"{name} profile — AMD beta, untested on real AMD hardware: Klein FP8 with its text encoder on CPU, edits about 1 MP (Safe 0.6 MP), tiled VAE, upscale and CPU background removal. FLUX.1 Fill Q3_K_S is experimental and unticked in Setup; Qwen, Q6_K and Q8_0 are disabled. Windows 11, latest Adrenalin driver, 32 GB system RAM recommended.",
-            "amd-8gb" => $"{name} profile — AMD beta, untested on real AMD hardware: Klein FP8 only, text encoder on CPU, tiled VAE, reduced sizes (768 square, edits about 0.6 MP), upscale capped at 32 MP final, and CPU background removal. Qwen and FLUX.1 Fill are not available on this profile in beta.1, and RX 7600/XT and RDNA2 are not supported.",
-            "12gb" => $"{name} profile: Klein's text encoder runs on CPU, edits generate at about 1 MP (Safe 0.6 MP), and Create generates bigger than 8GB (1248 square, 1632x912 landscape) with tiled VAE and no --lowvram. Extend is FLUX.1 Fill Q3_K_S (Q6_K at 9.86 GB would spill on 12GB; Qwen stays 16GB-only) with CPU text encoders and tiled VAE: iPhone 896x1952, iPad 1152x1536, ultrawide 2496x704, Mac 1632x1056, 16:9 frames 1760x992, all native. This is NOT full-res generation; the real photo is still composited back at final size. Untested on a real 3060 12GB yet.",
-            "8gb" => $"{name} profile: Klein's text encoder runs on CPU and edits generate at about 1 MP (Safe 0.6 MP), so expect slower runs and keep system RAM free. Extend is FLUX.1 Fill Q3_K_S with CPU text encoders and tiled VAE: iPhone 768x1664, iPad 960x1280, ultrawide 2048x576, Mac 1360x880, 16:9 frames 1456x816, all native. This is NOT full-res generation; the real photo is still composited back at final size.",
-            _ => $"{name} profile: Qwen Extend generates the whole scene at about 1.75 MP a stage (Safe about 1 MP), staging automatically when a frame is too extreme for one pass. FLUX Fill Standard is full/working resolution built strip by strip — iPhone 1328x2864, iPad 1328x1760, ultrawide 3760x1056, Mac 3024x1968, 3840x2160, 2560x1440, 1920x1088 — and can be very slow. Direct 7680x2160 generation is never claimed.",
+            "amd-16gb" => $"{name} profile — AMD beta, untested on real AMD hardware: the same Qwen INT8 ConvRot + ausboss test path as Nvidia 16 GB (Qwen v2 about 1.75 MP a stage, Safe about 1 MP; test Safe first and check the picture is not black), Qwen Edit and Just the logo from the same pack as an experimental test path (Standard about 2.36 MP, Safe about 0.98 MP; Safe first), Klein FP8 Edit/Create, core tiled upscale and CPU background removal. FLUX.1 Fill Q6_K is experimental and unticked in Setup; Q8_0 is disabled. Windows 11, latest Adrenalin driver, 32 GB system RAM recommended.",
+            "amd-12gb" => $"{name} profile — AMD beta, untested on real AMD hardware: Klein FP8 with its text encoder on CPU, edits about 1 MP (Safe 0.6 MP), tiled VAE, upscale and CPU background removal. FLUX.1 Fill Q3_K_S is experimental and unticked in Setup; Qwen, Q6_K and Q8_0 are disabled. Qwen Edit is not offered here: RTX 3060 CUDA results do not prove Windows ROCm INT8, and no credible single-card Windows AMD 12 GB edit run was found, so Klein stays the editor. Windows 11, latest Adrenalin driver, 32 GB system RAM recommended.",
+            "amd-8gb" => $"{name} profile — AMD beta, untested on real AMD hardware: Klein FP8 only, text encoder on CPU, tiled VAE, reduced sizes (768 square, edits about 0.6 MP), upscale capped at 32 MP final, and CPU background removal. Qwen and FLUX.1 Fill are not available on this profile in the AMD beta, and RX 7600/XT and RDNA2 are not supported.",
+            "12gb" => $"{name} profile: Klein's text encoder runs on CPU, edits generate at about 1 MP (Safe 0.6 MP), and Create generates bigger than 8GB (1248 square, 1632x912 landscape) with tiled VAE and no --lowvram. Optional Qwen Edit (17.29 GB, unticked) does smarter Edit and Just the logo at about 1 MP, slow and not yet run in PanGen on a real 3060; no Qwen wallpaper. Extend is FLUX.1 Fill Q3_K_S (Q6_K at 9.86 GB would spill on 12GB) with CPU text encoders and tiled VAE: iPhone 896x1952, iPad 1152x1536, ultrawide 2496x704, Mac 1632x1056, 16:9 frames 1760x992, all native. This is NOT full-res generation; the real photo is still composited back at final size. Untested on a real 3060 12GB yet.",
+            "8gb" => $"{name} profile: Klein is the edit model (Qwen is not offered: its text encoder alone is 9.35 GB); Klein's text encoder runs on CPU and edits generate at about 1 MP (Safe 0.6 MP), so expect slower runs and keep system RAM free. Extend is FLUX.1 Fill Q3_K_S with CPU text encoders and tiled VAE: iPhone 768x1664, iPad 960x1280, ultrawide 2048x576, Mac 1360x880, 16:9 frames 1456x816, all native. This is NOT full-res generation; the real photo is still composited back at final size.",
+            _ => $"{name} profile: Qwen Extend generates the whole scene at about 1.75 MP a stage (Safe about 1 MP), staging automatically when a frame is too extreme for one pass. FLUX Fill Standard is full/working resolution built strip by strip — iPhone 1328x2864, iPad 1328x1760, ultrawide 3760x1056, Mac 3024x1968, 3840x2160, 2560x1440, 1920x1088 — and can be very slow. Direct 7680x2160 generation is never claimed. Edit and Just the logo default to the same Qwen pack when installed (no new download), with Klein (fast) beside it.",
         };
     }
 
@@ -167,6 +167,17 @@ public static class Logic
     // on 8 GB while a 3060 12 GB (~12,282 MiB) gets 12 GB.
     public static string ProfileForVram(int vramMib) =>
         vramMib >= 14000 ? "16gb" : vramMib >= 11500 ? "12gb" : "8gb";
+
+    /// Setup's graphics line, always naming the profile selected
+    /// now -- a hand-picked profile must not leave "the safe 8 GB
+    /// profile is selected" standing under a 12 GB choice.
+    public static string GpuProfileNote(string name, int vramMib, string profile)
+    {
+        string selected = ProfileDisplayName(profile) + " profile selected";
+        return vramMib > 0
+            ? $"Detected: {name}, {vramMib:N0} MiB VRAM. {selected}."
+            : $"Could not detect the graphics card. {selected}. Change it if you know better.";
+    }
 
     public static string ProfileFor(string vendor, int vramMib) =>
         vendor == "amd" ? "amd-" + ProfileForVram(vramMib)
@@ -195,7 +206,7 @@ public static class Logic
 
     public static string[] ComfyArgs(string profile) => ComfyVramArgs(profile);
 
-    /// Why an AMD card is outside the beta.1 portable promise, or null.
+    /// Why an AMD card is outside the AMD beta portable promise, or null.
     /// RX 7600/XT (gfx1102) is not in the ROCm 7.2.1 Windows matrix
     /// found for the portable; RDNA2 and older are not either.
     public static string? ExcludedAmdReason(string? name)
@@ -205,13 +216,13 @@ public static class Logic
         if (!m.Success) return null;
         int model = int.Parse(m.Groups[1].Value);
         if (model == 7600)
-            return "RX 7600/XT is not supported by the AMD beta.1 portable "
+            return "RX 7600/XT is not supported by the AMD beta portable "
                 + "(its gfx1102 architecture is not in the Windows ROCm "
                 + "matrix found for that build). PanGen will not pretend "
                 + "otherwise.";
         if (model < 7000)
             return "RDNA2 and older AMD cards are not supported by the "
-                + "AMD beta.1 portable. PanGen will not pretend otherwise.";
+                + "AMD beta portable. PanGen will not pretend otherwise.";
         return null;
     }
 
@@ -277,7 +288,9 @@ public static class Logic
         return (line[..i].Trim(), mib);
     }
 
-    // Recommended defaults. 16GB: Qwen (the wallpaper default) + Klein,
+    // Recommended defaults.  QwenEdit is in none of them: 17.29 GB,
+    // slow and untested in PanGen is an explicit tick, never a
+    // surprise.  16GB: Qwen (wallpaper and edit) + Klein,
     // FLUX Fill Q6_K left unchecked (it is still required for masked/brush
     // edits, so its description says so). 8/12GB: Klein (the edit-focused
     // route), Q3_K_S unchecked. The two small add-ons — AI Upscale and
@@ -287,21 +300,30 @@ public static class Logic
             ? new HashSet<Pack> { Pack.Qwen, Pack.Klein, Pack.Upscale, Pack.BackgroundRemoval }
             : new HashSet<Pack> { Pack.Klein, Pack.Upscale, Pack.BackgroundRemoval };
 
-    /// Which packs Setup may offer.  Nvidia is exactly 1.5 (Qwen/Q8
-    /// only at 16 GB, everything else offered).  AMD beta.1: Qwen
-    /// AMD 16 GB only, Fill Q6_K experimental at AMD 16 GB, Q3_K_S
-    /// experimental at AMD 12 GB, no Fill at AMD 8 GB, Q8_0 never.
-    /// Experimental packs are enabled but never default-ticked.
+    /// Which packs Setup may offer.  Nvidia matches stable 1.6.1:
+    /// Qwen/Q8 only at 16 GB, the optional Qwen Edit trio only at
+    /// 12 GB, everything else offered.  AMD beta: Qwen (wallpaper
+    /// and experimental Edit, one pack) AMD 16 GB only -- no AMD
+    /// 12 GB Qwen Edit pack, because RTX 3060 CUDA evidence does
+    /// not prove Windows ROCm INT8 -- Fill Q6_K experimental at
+    /// AMD 16 GB, Q3_K_S experimental at AMD 12 GB, no Fill at
+    /// AMD 8 GB, Q8_0 never.  Experimental packs are enabled but
+    /// never default-ticked.
     public static bool PackEnabled(string profile, Pack pack)
     {
         string id = NormalizeProfile(profile);
         if (ProfileVendor(id) == "nvidia")
-            return pack is not (Pack.Qwen or Pack.FillQ8) || id == "16gb";
+            return pack switch
+            {
+                Pack.Qwen or Pack.FillQ8 => id == "16gb",
+                Pack.QwenEdit => id == "12gb",
+                _ => true,
+            };
         return pack switch
         {
             Pack.Qwen or Pack.FillQ6 => id == "amd-16gb",
             Pack.FillQ3 => id == "amd-12gb",
-            Pack.FillQ8 => false,
+            Pack.FillQ8 or Pack.QwenEdit => false,
             _ => true,
         };
     }
@@ -309,6 +331,7 @@ public static class Logic
     public static bool IsFill(Pack p) => p is Pack.FillQ6 or Pack.FillQ8 or Pack.FillQ3;
     // Add-ons alone are not a wallpaper install.
     public static bool IsWallpaper(Pack p) => p == Pack.Qwen || IsFill(p);
+    public static bool IsQwen(Pack p) => p is Pack.Qwen or Pack.QwenEdit;
 
     // The upscale pack bundles 4x_foolhardy_Remacri (CC BY-NC-SA 4.0,
     // personal/non-commercial) alongside RealESRGAN (BSD-3-Clause), so it
@@ -332,6 +355,7 @@ public static class Logic
     public static long PackBytes(Pack p) => p switch
     {
         Pack.Qwen => 17_609_000_000L, // includes the 159 MB v1 LoRA in the same pack
+        Pack.QwenEdit => 17_290_000_000L, // the base trio exactly: 7.26 + 9.35 + 0.68 GB
         Pack.FillQ6 => 9_860_000_000L,
         Pack.FillQ8 => 12_700_000_000L,
         Pack.FillQ3 => 5_240_000_000L,
@@ -351,14 +375,22 @@ public static class Logic
     {
         var set = packs.ToHashSet();
         long total = set.Sum(PackBytes);
+        // Both Qwen packs can never be ticked on one profile, but
+        // the estimate still counts their shared trio once.
+        if (set.Contains(Pack.Qwen) && set.Contains(Pack.QwenEdit))
+            total -= PackBytes(Pack.QwenEdit);
         if (set.Any(IsFill)) total += FillSharedBytes;
         if (needsComfy)
             total += ProfileVendor(profile) == "amd" ? AmdComfyBytes : ComfyBytes;
         return total;
     }
 
-    public static string InstallMode(bool wallpaper, bool logoGeneral) =>
-        wallpaper && logoGeneral ? "all" : logoGeneral ? "logo_general" : "wallpaper";
+    public static string InstallMode(bool wallpaper, bool logoGeneral,
+        bool qwenEdit = false) =>
+        wallpaper && (logoGeneral || qwenEdit) ? "all"
+        : logoGeneral ? "logo_general"
+        : qwenEdit ? "qwen_edit"   // never "wallpaper" for an edit-only pack
+        : "wallpaper";
 
     // The Fill file install.json should name, best first, or null when no
     // Fill pack was selected this run.

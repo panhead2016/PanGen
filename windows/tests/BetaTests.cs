@@ -2,7 +2,7 @@ using System;
 using System.Linq;
 using LocalGenerator;
 
-// 1.6-beta.1: six profiles, detection fixtures, beta versions,
+// 1.7-beta.1: six profiles, detection fixtures, beta versions,
 // vendor routing and Nvidia regression.  No AMD hardware is claimed:
 // these are the pure rules the beta must obey before one runs it.
 static class BetaTests
@@ -18,7 +18,7 @@ static class BetaTests
                   new[] { "16gb", "12gb", "8gb", "amd-16gb", "amd-12gb", "amd-8gb" })
               && Logic.ProfileIds.All(id => Logic.ProfilePickerLabel(id)
                   .StartsWith(Logic.ProfileDisplayName(id))),
-              "beta: six exact clean profile names, Nvidia 1.5 order then AMD");
+              "beta: six exact clean profile names, Nvidia order then AMD");
         Check(ids.All(id => Logic.NormalizeProfile(id) == id)
               && Logic.NormalizeProfile(" AMD-16GB ") == "amd-16gb"
               && Logic.NormalizeProfile("amd-24gb") == "8gb"
@@ -40,7 +40,8 @@ static class BetaTests
         var excluded = One("AMD Radeon RX 7600 XT", 16);
         var rdna2 = One("AMD Radeon RX 6800 XT", 16);
         Check(excluded is { Excluded: true } && excluded.Warning!.Contains("not supported")
-              && rdna2 is { Excluded: true } && rdna2.Warning!.Contains("RDNA2"),
+              && rdna2 is { Excluded: true } && rdna2.Warning!.Contains("RDNA2")
+              && !excluded.Warning!.Contains("AMD AMD") && !rdna2.Warning!.Contains("AMD AMD"),
               "beta: RX 7600/XT and RDNA2 excluded plainly");
         var mixed = Logic.SelectAmdGpu(new[]
         {
@@ -60,7 +61,7 @@ static class BetaTests
         Check(Logic.ComfyArgs("16gb").Length == 0
               && Logic.ComfyArgs("12gb").SequenceEqual(new[] { "--vram-headroom", "0.5" })
               && Logic.ComfyArgs("8gb").SequenceEqual(new[] { "--lowvram", "--vram-headroom", "0.5" }),
-              "beta: Nvidia ComfyUI flags byte for byte 1.5");
+              "beta: Nvidia ComfyUI flags byte for byte stable");
         Check(Logic.ComfyArgs("amd-16gb").SequenceEqual(
                   new[] { "--windows-standalone-build", "--disable-async-offload" })
               && Logic.ComfyArgs("amd-12gb").SequenceEqual(new[] {
@@ -97,8 +98,14 @@ static class BetaTests
               && !Logic.DefaultPacks("amd-12gb").Contains(Pack.Qwen),
               "beta: AMD model gates, experimental Fill always unticked");
         Check(Logic.PackEnabled("16gb", Pack.Qwen) && Logic.PackEnabled("16gb", Pack.FillQ8)
-              && Logic.PackEnabled("8gb", Pack.FillQ6) && !Logic.PackEnabled("12gb", Pack.Qwen),
-              "beta: Nvidia pack offers exactly 1.5");
+              && !Logic.PackEnabled("16gb", Pack.QwenEdit)
+              && Logic.PackEnabled("12gb", Pack.QwenEdit)
+              && !Logic.DefaultPacks("12gb").Contains(Pack.QwenEdit)
+              && Logic.PackEnabled("8gb", Pack.FillQ6) && !Logic.PackEnabled("12gb", Pack.Qwen)
+              && !Logic.PackEnabled("amd-16gb", Pack.QwenEdit)
+              && !Logic.PackEnabled("amd-12gb", Pack.QwenEdit)
+              && !Logic.PackEnabled("amd-8gb", Pack.QwenEdit),
+              "beta: Nvidia stable 1.6.1 packs; AMD Qwen 16 GB only, no AMD QwenEdit pack");
 
         PanVersion V(string s) { PanVersion.TryParse(s, out var v); return v; }
         Check(V("1.5") < V("1.6-beta.1") && V("1.6-beta.1") < V("1.6-beta.2")
@@ -110,14 +117,31 @@ static class BetaTests
               "beta: 1.5 < 1.6-beta.1 < beta.2 < full 1.6, hash and text preserve beta");
         Check(new[] { "1.6-beta", "1.6-rc.1", "1.6-alpha.1", "1.6-beta.x", "1.6-beta.1.2" }
                   .All(s => !PanVersion.TryParse(s, out _))
-              && !UpdateRules.ShouldPrompt(V("1.5"), V("1.6-beta.1"), null)
-              && UpdateRules.ShouldPrompt(V("1.6"), V("1.6-beta.1"), null)
-              && !UpdateRules.ShouldPrompt(V("1.6"), V("1.6-beta.1"), "1.6")
-              && UpdateRules.ShouldPrompt(V("1.7"), V("1.6-beta.1"), "1.6"),
-              "beta: narrow suffix only, no downgrade popup, full 1.6 prompts");
-        Check(Logic.Version == "1.6-beta.1" && Logic.SetupFileName == "PanGen-Setup-1.6-beta.1.exe"
+              && V("1.7-beta.1") > V("1.6.1") && V("1.7-beta.1") > V("1.6")
+              && V("1.7-beta.1") < V("1.7")
+              && !UpdateRules.ShouldPrompt(V("1.6.1"), V("1.7-beta.1"), null)
+              && !UpdateRules.ShouldPrompt(V("1.7"), V("1.7-beta.1"), null)
+              && !UpdateRules.ShouldPrompt(V("1.8"), V("1.7-beta.1"), null)
+              && UpdateRules.BetaStableRefusal(V("1.6.1"), V("1.7-beta.1")) == null
+              && UpdateRules.BetaStableRefusal(V("1.7"), V("1.7-beta.1"))!
+                    .Contains("will not install stable over this")
+              && UpdateRules.BetaStableRefusal(V("1.8"), V("1.7-beta.1")) != null
+              && UpdateRules.ShouldPrompt(V("1.8"), V("1.7"), null),
+              "beta: 1.7-beta.1 > stable 1.6.1, < 1.7; stable never prompts a beta");
+        Check(Logic.Version == "1.7-beta.1" && Logic.SetupFileName == "PanGen-Setup-1.7-beta.1.exe"
               && ids.All(id => Logic.ProfileNote(id).StartsWith(Logic.ProfileDisplayName(id)))
               && Logic.ProfileNote("amd-16gb").Contains("untested on real AMD hardware"),
               "beta: version and honest profile notes");
+        Check(Logic.ProfileNote("amd-12gb").Contains("Klein")
+              && Logic.ProfileNote("amd-16gb").Contains("Safe")
+              && UpdateModels.Detected("C:\\ComfyUI", _ => true, "amd-16gb")
+                    .Contains(Pack.Qwen)
+              && !UpdateModels.Detected("C:\\ComfyUI", _ => true, "amd-16gb")
+                    .Contains(Pack.QwenEdit)
+              && !UpdateModels.Detected("C:\\ComfyUI", _ => true, "amd-12gb")
+                    .Any(x => x is Pack.Qwen or Pack.QwenEdit or Pack.FillQ8)
+              && UpdateModels.Detected("C:\\ComfyUI", _ => true, "12gb")
+                    .Contains(Pack.QwenEdit),
+              "beta: update model reporting is six-profile aware");
     }
 }

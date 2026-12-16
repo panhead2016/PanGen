@@ -1,4 +1,4 @@
-# PanGen 1.6-beta.1 installer
+# PanGen 1.7-beta.1 installer
 # Downloads official ComfyUI portable (Nvidia) and only the model files for
 # the modes chosen below. Nothing is uploaded anywhere.
 $ErrorActionPreference = "Stop"
@@ -45,7 +45,7 @@ function Test-DownloadComplete {
         [long]$MinimumBytes
     )
     if (Test-Path "$Destination.lgdownload.json") {
-        throw "A segmented download of this file is already in progress from Setup or Models, and this older script cannot safely continue it. Run PanGen-Setup-1.6-beta.1.exe (same folder and choices) or use Models in the app - the partial resumes there: $Destination"
+        throw "A segmented download of this file is already in progress from Setup or Models, and this older script cannot safely continue it. Run PanGen-Setup-1.7-beta.1.exe (same folder and choices) or use Models in the app - the partial resumes there: $Destination"
     }
     if (-not (Test-Path $Destination)) { return $false }
     $Local = (Get-Item $Destination).Length
@@ -189,10 +189,10 @@ function Download-FilesParallel {
     }
 }
 
-Write-Host "PanGen 1.6-beta.1 - one-time setup" -ForegroundColor Green
+Write-Host "PanGen 1.7-beta.1 - one-time setup" -ForegroundColor Green
 Write-Host "PanGen is its own native Windows app; ComfyUI and a local backend"
 Write-Host "run behind the scenes, and the models download separately below."
-Write-Host "This legacy script is Nvidia-only. For AMD 8 GB / AMD 12 GB / AMD 16 GB beta profiles, close this and run PanGen-Setup-1.6-beta.1.exe instead."
+Write-Host "This legacy script is Nvidia-only. For AMD 8 GB / AMD 12 GB / AMD 16 GB beta profiles, close this and run PanGen-Setup-1.7-beta.1.exe instead."
 Write-Host "You need a current Nvidia driver. Disk needed depends on the GPU profile below."
 Write-Host ""
 
@@ -226,7 +226,7 @@ if (Test-Path $SavedConfig) {
             Write-Host "Profile restored from this install: $Profile"
         }
     } catch { Write-Host "Existing install.json could not be read; using the detected profile." -ForegroundColor Yellow }
-    if ($SavedProfile -like "amd-*") { throw "This is an AMD beta install. This legacy script is Nvidia-only; run PanGen-Setup-1.6-beta.1.exe instead. Nothing was changed." }
+    if ($SavedProfile -like "amd-*") { throw "This is an AMD beta install. This legacy script is Nvidia-only; run PanGen-Setup-1.7-beta.1.exe instead. Nothing was changed." }
 }
 if ($VramMiB -gt 0) {
     Write-Host "Detected: $GpuName, $VramMiB MiB VRAM"
@@ -235,7 +235,7 @@ if ($VramMiB -gt 0) {
 }
 Write-Host "Selected profile: $Profile"
 Write-Host "  16gb = FLUX Fill Q6_K recommended (Q8_0 can spill and crawl on 16GB), Full Res iPhone/iPad attempts"
-Write-Host "  12gb = FLUX Fill Q3_K_S, larger Klein/Extend sizes, CPU text encoders, tiled VAE; no Qwen"
+Write-Host "  12gb = FLUX Fill Q3_K_S, larger Klein/Extend sizes, CPU text encoders, tiled VAE; optional Qwen Edit in Setup/Models, no Qwen wallpaper"
 Write-Host "  8gb  = FLUX Fill Q3_K_S, CPU text encoders, tiled VAE, smaller native resolutions"
 $Override = Read-Host "Press Enter to keep $Profile, or type 8, 12 or 16 to override"
 if ($Override -eq "8") { $Profile = "8gb" }
@@ -285,7 +285,7 @@ if ($InstallLogo) { Write-Host "Logo/General model files: about 12.5 GB (FLUX.2 
 $InstallQwen = $false
 if ($InstallWallpaper -and $Profile -eq "16gb") {
     Write-Host ""
-    Write-Host "Recommended wallpaper models: Qwen 2.1 Outpaint, about 17.6 GB."
+    Write-Host "Recommended Qwen 2.1 Outpaint + Edit, about 17.6 GB."
     Write-Host "Training-prompt staged v2 is the default. The same pack keeps"
     Write-Host "the original-prompt v7 fallback and the older v1 big-zoom-out"
     Write-Host "LoRA test (one softer about-1 MP pass). V1 is never chosen"
@@ -432,7 +432,7 @@ $Config | ConvertTo-Json | Set-Content -Path (Join-Path $Root "install.json") -E
 New-Item -ItemType Directory -Force -Path (Join-Path $Root "output") | Out-Null
 
 Write-Host ""
-Write-Host "PanGen 1.6-beta.1 setup finished." -ForegroundColor Green
+Write-Host "PanGen 1.7-beta.1 setup finished." -ForegroundColor Green
 Write-Host "Next: start 'PanGen.exe' (or 'Start PanGen.bat')."
 Write-Host "It is a native Windows app, not a browser page. The exe is not code-signed,"
 Write-Host "so Windows SmartScreen may warn the first time: More info, then Run anyway."

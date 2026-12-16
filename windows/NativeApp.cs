@@ -34,6 +34,9 @@ public sealed class NativeMainForm : Form
         public Bitmap? Bitmap;      // oriented, exact size; WebP via the backend
         public string? PreviewError; // why there is no picture, if there is none
         public string? OutputFile;   // set only when this input IS an output PNG
+        public string? ResultId;     // 1.6.1 verified-by-backend identification
+        public string? GenerationId;
+        public string? UpscaleNote;  // state summary or plain reason
     }
 
     private sealed class BeforeSource
@@ -48,6 +51,14 @@ public sealed class NativeMainForm : Form
     private readonly UpdateCoordinator _updates;
     private NativeUiInfo _info = NativeUiInfo.Mirrored("16gb");
     private JsonArray _models = new();
+    // Backend-owned edit/logo rows and the two explicit picks (null
+    // = dynamic default, decided by those rows at run time).
+    private List<JsonObject> _editModels = new();
+    private string? _editModelPick;
+    private string? _logoModelPick;
+    private string? _routeErrorKind;
+    private bool _syncingEditModel;
+    private bool _backendFailed;
     private bool? _kleinInstalled;
     // False on a fresh window: a missing model is only ever named
     // once panhead2016 picks a task, adds an image, applies saved work
@@ -137,6 +148,10 @@ public sealed class NativeMainForm : Form
     private readonly ComboBox _model;
     private readonly Label _modelNote;
     private readonly Label _modelFixed;
+    private readonly Label _editModelLabel;
+    private readonly ComboBox _editModel;
+    private readonly Label _editModelNote;
+    private readonly Label _logoCaption;
     private readonly TextBox _seed;
     private readonly TextBox _steps;
     private readonly NumericUpDown _guidance;
@@ -238,15 +253,15 @@ public sealed class NativeMainForm : Form
             if (_rerunToApply is { } accepted)
             {
                 _rerunToApply = null;
-                ApplyRerun(accepted.Rerun, accepted.ClearBatch);
+                _ = ApplyRerun(accepted.Rerun, accepted.ClearBatch);
             }
         };
         var presets = NativeUi.Button("Saved prompts");
         presets.Click += (_, _) =>
         {
             using var d = new NativePresetsDialog(_api,
-                () => (_prompt!.Text, CaptureSettings()),
-                (settings, prompt) => { _pendingRerun = null; ApplySettings(settings, prompt); Status("Saved prompt applied."); },
+                () => (_prompt!.Text, CaptureConcreteSettings()),
+                (settings, prompt) => { _pendingRerun = null; ApplySettings(settings, prompt, legacy: true); Status("Saved prompt applied."); },
                 MutationBlock);
             d.ShowDialog(this);
         };
@@ -314,7 +329,7 @@ public sealed class NativeMainForm : Form
         // 2x2, in NativeTasks.EditModes order: Just the logo beside
         // Whole image on the top row, because a pinball screenshot
         // is the job it exists for and it should not be the fourth
-        // thing a user has to read.
+        // thing a dad has to read.
         foreach (var (key, text, detail) in new[]
         {
             ("whole", "Whole image", "Original size"),
@@ -436,11 +451,8 @@ public sealed class NativeMainForm : Form
         // Details & advanced where a one-press job would never meet it.
         _trimLogo = NativeUi.Check("Trim empty transparent margins");
         _trimLogo.Checked = true;
-        _logoPanel.Controls.AddRange(new Control[]
-        {
-            _trimLogo,
-            Caption("Klein isolates the logo, then PanGen removes the background. Klein redraws the whole frame, so proofread spelling and colours."),
-        });
+        _logoCaption = Caption("The picked model isolates the logo, then PanGen removes the background. It redraws the whole frame, so proofread spelling and colours.");
+        _logoPanel.Controls.AddRange(new Control[] { _trimLogo, _logoCaption });
         _trimLogo.CheckedChanged += (_, _) =>
         {
             if (_applying) return;
@@ -525,10 +537,30 @@ public sealed class NativeMainForm : Form
         _modelNote.TextAlign = ContentAlignment.TopLeft;
         _modelFixed = NativeUi.Text("", 9.5f, muted: true);
         _modelFixed.TextAlign = ContentAlignment.TopLeft;
+        // Edit's model is main-screen too, after the edit modes and
+        // before the prompt -- one combo serving Whole image, Just
+        // the logo and an Auto edit, each with its own remembered
+        // pick.  Missing Qwen stays selectable (no bounce like the
+        // wallpaper picker): the backend refusal names the pack.
+        _editModelLabel = Section("Model");
+        _editModel = NativeUi.Combo();
+        _editModelNote = NativeUi.Text("", 9f, muted: true);
+        _editModelNote.TextAlign = ContentAlignment.TopLeft;
+        _editModel.SelectedIndexChanged += (_, _) =>
+        {
+            if (_applying || _syncingEditModel) return;
+            if (EditModelContext() is not { } context) return;
+            _modelGuidanceEngaged = true;
+            if (context == "logo") _logoModelPick = SelectedKey(_editModel);
+            else _editModelPick = SelectedKey(_editModel);
+            SyncEditModelPicker();
+            LayoutComposer();
+            Changed();
+        };
         _seed = NativeUi.Box(); _seed.PlaceholderText = "Random";
         _steps = NativeUi.Box(); _steps.PlaceholderText = "Auto";
         _guidance = NativeUi.Number(1, 60, 30);
-        _transparent = NativeUi.Check("Also save a best-effort transparent version (Edit/Create only; flood fill from a plain solid background — Klein output itself is opaque, original PNG always kept)");
+        _transparent = NativeUi.Check("Also save a best-effort transparent version (Edit/Create only; flood fill from a plain solid background — the edit itself is opaque, original PNG always kept)");
         _ultra7680 = NativeUi.Check("Size an ultrawide Extend final file to 7680x2160 (Lanczos resize, NOT native 7680 generation; use the Upscale tool for a real AI upscale)");
         _fallback = NativeUi.Check("If Extend runs out of VRAM, retry once in Safe mode and label it");
         _fallback.Checked = true;
@@ -539,7 +571,9 @@ public sealed class NativeMainForm : Form
         _alsoMake["iphone"].Text = "iPhone"; _alsoMake["ipad"].Text = "iPad";
         _alsoMake["ultrawide"].Text = "Ultrawide"; _alsoMake["mac"].Text = "Mac";
         BuildAdvanced();
-        _resolution.SelectedIndexChanged += (_, _) => { UpdateSizeDetail(); ScheduleBatchSave(); };
+        // The backend plan is per resolution mode now, so a change
+        // re-asks the route instead of relabelling a stale plan.
+        _resolution.SelectedIndexChanged += (_, _) => Changed();
         _attempts.ValueChanged += (_, _) => ScheduleBatchSave();
         _guidance.ValueChanged += (_, _) => ScheduleBatchSave();
         _model.SelectedIndexChanged += (_, _) =>
@@ -567,6 +601,7 @@ public sealed class NativeMainForm : Form
             _actionLabel, _imageLabel, _drop, _dropButtons, _promptLabel, _promptHost,
             _useBackgroundPrompt, _maskPanel, _upscalePanel,
             _backgroundPanel, _logoPanel, _outputLabel, _moreSizes, _output, _modelLabel, _model,
+            _editModelLabel, _editModel, _editModelNote,
             _routeNote,
             _advancedToggle, _advanced,
         });
@@ -1086,7 +1121,9 @@ public sealed class NativeMainForm : Form
             _input != null, _batch.Count, _mask != null,
             H(_maskState), _clearInput.Visible, _clearInput.Text,
             task == "wallpaper" && _prompt.Text != NativeTasks.BackgroundPrompt,
-            H(_routeNote), H(_routeDetail), H(_sizeDetail), H(_modelNote), H(_modelFixed));
+            EditModelContext(), SelectedKey(_editModel), _routeErrorKind,
+            H(_routeNote), H(_routeDetail), H(_sizeDetail), H(_modelNote),
+            H(_modelFixed), H(_editModelNote), H(_logoCaption));
     }
 
     private void LayoutComposerIfGeometryChanged()
@@ -1173,7 +1210,8 @@ public sealed class NativeMainForm : Form
         // up front, and never the control being typed into (above).
         var taskControls = new List<Control> { _imageLabel, _drop, _dropButtons, _promptLabel,
             _promptHost, _useBackgroundPrompt, _maskPanel, _upscalePanel, _backgroundPanel,
-            _logoPanel, _outputLabel, _moreSizes, _output, _modelLabel, _model };
+            _logoPanel, _outputLabel, _moreSizes, _output, _modelLabel, _model,
+            _editModelLabel, _editModel, _editModelNote };
         taskControls.AddRange(_editModeButtons);
         taskControls.AddRange(_sizeButtons);
 
@@ -1313,7 +1351,10 @@ public sealed class NativeMainForm : Form
             _trimLogo.Width = width;
             ((ResponsiveCheckBox)_trimLogo).FitHeight();
             _trimLogo.SetBounds(0, 0, width, _trimLogo.Height);
-            var caption = _logoPanel.Controls.OfType<Label>().First(l => (string?)l.Tag == "caption");
+            var caption = _logoCaption;
+            string stage1 = NativeEditModel.Short(NativeEditModel.Effective(
+                _logoModelPick, _editModels, "logo"));
+            caption.Text = $"{stage1} isolates the logo, then PanGen removes the background. {stage1} redraws the whole frame, so proofread spelling and colours.";
             int py = _trimLogo.Height + S(7);
             py += FitLabel(caption, width, 0, py);
             Place(_logoPanel, py, 14);
@@ -1353,9 +1394,14 @@ public sealed class NativeMainForm : Form
             "background" => SelectedKey(_backgroundMethod) == "solid"
                 ? "No model — solid-background flood fill."
                 : "BiRefNet AI cutout, on the CPU.",
-            "logo" => "FLUX.2 Klein 4B, then background removal — fixed for Just the logo.",
+            "logo" => NativeEditModel.Label(_editModels, NativeEditModel.Effective(
+                    _logoModelPick, _editModels, "logo"))
+                + ", then background removal — picked above for Just the logo.",
             "extend" => "The selected wallpaper model above.",
-            _ => "FLUX.2 Klein 4B — fixed for Edit and Create.",
+            "edit" => NativeEditModel.Label(_editModels, NativeEditModel.Effective(
+                    _editModelPick, _editModels, "edit"))
+                + " — picked above for Edit. Fixed steps; the wallpaper steps override does not apply.",
+            _ => "FLUX.2 Klein 4B — fixed for Create.",
         };
         void Model()
         {
@@ -1363,6 +1409,14 @@ public sealed class NativeMainForm : Form
             _modelLabel.Text = "Model";
             PlaceLabel(_modelLabel, 7);
             Place(_model, Ui.FieldHeight(_model), compact ? 10 : 14);
+        }
+        void EditModel()
+        {
+            if (EditModelContext() == null) return;
+            SyncEditModelPicker();
+            PlaceLabel(_editModelLabel, 7);
+            Place(_editModel, Ui.FieldHeight(_editModel), 6);
+            if (_editModelNote.Text != "") PlaceLabel(_editModelNote, compact ? 10 : 14);
         }
 
         switch (task)
@@ -1391,7 +1445,9 @@ public sealed class NativeMainForm : Form
                 Image(); Upscale();
                 break;
             case "auto":
-                Image(); Prompt(88); Sizes(); Model();
+                // An Auto edit (or its plain refusal) shows the same
+                // picker before the prompt; Extend keeps its own.
+                Image(); EditModel(); Prompt(88); Sizes(); Model();
                 break;
             default: // Edit
                 Image();
@@ -1403,8 +1459,8 @@ public sealed class NativeMainForm : Form
                 Grid(_editModeButtons, 2, 56, 14);
                 if (editMode == "mask_edit") { Mask(); Prompt(78); }
                 else if (editMode == "background") Background();
-                else if (editMode == "logo") { Prompt(78); Logo(); }
-                else Prompt(92);
+                else if (editMode == "logo") { EditModel(); Prompt(78); Logo(); }
+                else { EditModel(); Prompt(92); }
                 break;
         }
 
@@ -1458,7 +1514,7 @@ public sealed class NativeMainForm : Form
         Field("Steps (blank = auto)", _steps, 1, 3);
         Field("FLUX Fill guidance", _guidance, 2, 3);
         _advancedNote = Caption(
-            "Auto steps: Qwen 25 a stage, FLUX Fill 28, Klein fixed at 4 (distilled — a steps override only applies to Extend). Guidance 30 is the official FLUX Fill value and does not apply to Qwen or Klein. Klein edits have no strength, denoise, negative prompt, or CFG control: the official reference-edit graph does not support them meaningfully.");
+            "Auto steps: Qwen wallpaper 25 a stage, FLUX Fill 28. Edit steps are fixed and a wallpaper override is ignored there: Qwen Edit 25, Qwen Just the logo 40, Klein 4 (distilled). Guidance 30 is the official FLUX Fill value and does not apply to Qwen or Klein. Edits have no strength, denoise, negative prompt, or CFG control: the official graphs do not support them meaningfully.");
         _alsoMakeLabel = Section("Also make for each photo");
         _alsoMakeNote = Caption(
             "Extra fixed frames per photo, on top of the output size above. Extend batches only — an Edit prompt and a background prompt are different things, so Edit batches stay original-size. Candidates above means candidates per image (per frame, when also-make is on). A fixed seed is offset per photo so a batch does not reuse one seed for every photo.");
@@ -1490,7 +1546,7 @@ public sealed class NativeMainForm : Form
         if (_modelNote.Visible) y += FitLabel(_modelNote, width, 0, y) + S(10);
         bool generative = kind is "edit" or "create" or "extend" or "mask_edit" or "logo" || _route == null;
         // Guidance is FLUX Fill's; a missing route no longer shows it
-        // for a mode already known to be Klein's.
+        // for a mode already known not to be Fill's.
         var visibleFields = _advancedFields.Where(f =>
             generative && (f.Field != _guidance || kind is "extend" or "mask_edit" or "auto")
             && (f.Field != _attempts || kind is not ("upscale" or "background"))).ToList();
@@ -1722,16 +1778,20 @@ public sealed class NativeMainForm : Form
         try
         {
             var health = await _api.GetAsync("/health");
+            _backendFailed = false;
             ApplyOutputFolder(await _api.GetOptionalAsync("/output-folder"));
             _profile = Logic.NormalizeProfile(NativeJson.Str(health, "profile") ?? "16gb");
             _subtitle.Text = Logic.Version + "  ·  " + Logic.ProfileDisplayName(_profile)
                 + "  ·  nothing is uploaded";
             _models = NativeJson.Arr(health, "wallpaper_models") ?? new JsonArray();
+            _editModels = NativeEditModel.Rows(health);
             // Preset/create-plan sizes from /ui-info; mirrored constants
             // only if an older backend is still running (see NativeUiInfo).
             _info = NativeUiInfo.FromJson(await _api.GetOptionalAsync("/ui-info"))
                 ?? NativeUiInfo.Mirrored(_profile);
             _info.Profile = _profile;
+            if (_editModels.Count == 0)
+                _editModels = _info.EditModels;
             string? rememberedModel = NativeJson.Str(_restored?.Settings, "model");
             string? initialModel = NativeModels.InitialPreferred(
                 _models.OfType<JsonObject>(), rememberedModel,
@@ -1745,7 +1805,7 @@ public sealed class NativeMainForm : Form
             _health.Text = "Ready  ·  " + Logic.DisplayName + "  ·  "
                 + Logic.ProfileDisplayName(_profile) + "  ·  running on this PC";
             _healthDetail = $"{Logic.ProfileDisplayName(_profile)} profile ({_profile})  ·  ComfyUI {NativeJson.Str(health, "comfyui")}"
-                + $"  ·  Edit/Create model {NativeJson.Str(health, "klein_model")}"
+                + $"  ·  Klein model {NativeJson.Str(health, "klein_model")}"
                 + (_info.FromServer ? "" : "  ·  size labels built in");
             // No startup banner about missing models, ever: a model the
             // user deliberately did not install is not news, and the
@@ -1761,6 +1821,7 @@ public sealed class NativeMainForm : Form
         }
         catch (Exception e)
         {
+            _backendFailed = true;
             _log.Write("Health failed: " + e);
             _health.Text = "PanGen backend not answering — " + e.Message;
             ShowBanner("Could not reach the local backend. Close PanGen and start it again; Stop PanGen.bat is the rescue if that does not clear it. " + e.Message);
@@ -1775,6 +1836,11 @@ public sealed class NativeMainForm : Form
         {
             var health = await _api.GetAsync("/health");
             _models = NativeJson.Arr(health, "wallpaper_models") ?? _models;
+            // A pack just downloaded updates a dynamic default here;
+            // an explicit pick is a string in its own field and stays.
+            if (NativeEditModel.Rows(health) is { Count: > 0 } editRows)
+                _editModels = editRows;
+            SyncEditModelPicker();
             _kleinInstalled = NativeModelGuidance.KleinInstalled(
                 await _api.GetOptionalAsync("/models"),
                 NativeJson.Bool(NativeJson.Obj(health, "installed_modes"), "logo_general"));
@@ -1845,6 +1911,85 @@ public sealed class NativeMainForm : Form
         LayoutComposer();
     }
 
+    /// Which edit pick the one visible combo is serving, if any:
+    /// Whole image and Just the logo by their own modes, Auto only
+    /// when the backend routed it to Edit -- its plain refusal
+    /// included, so missing Qwen never hides the control that would
+    /// let panhead2016 pick Klein.
+    private string? EditModelContext()
+    {
+        string task = CurrentTask();
+        if (task == "edit")
+            return CurrentEditMode() switch
+            {
+                "logo" => "logo",
+                "mask_edit" or "background" => null,
+                _ => "edit",
+            };
+        if (task == "auto"
+            && (NativeJson.Str(_route, "route") ?? _routeErrorKind) == "edit")
+            return "edit";
+        return null;
+    }
+
+    private void SyncEditModelPicker()
+    {
+        if (EditModelContext() is not { } context) return;
+        if (NativeEditModel.PendingPicker(_editModels.Count, _backendFailed)
+                is { } pending)
+        {
+            _syncingEditModel = true;
+            try
+            {
+                _editModel.Items.Clear();
+                _editModel.Items.Add(new Choice("", pending.Label));
+                _editModel.SelectedIndex = 0;
+                _editModel.Enabled = false;
+            }
+            finally { _syncingEditModel = false; }
+            _editModelNote.Text = pending.Note;
+            _editModelNote.ForeColor = Theme.Muted;
+            return;
+        }
+        _editModel.Enabled = true;
+        string effective = NativeEditModel.Effective(
+            context == "logo" ? _logoModelPick : _editModelPick,
+            _editModels, context);
+        var choices = _editModels.Select(row => new Choice(
+            NativeJson.Str(row, "key") ?? "",
+            (NativeJson.Str(row, "label") ?? "")
+            + (NativeJson.Bool(row, "installed") == false
+                ? "  ·  not installed" : ""))).ToList();
+        if (choices.All(c => c.Key != effective))
+            // A rerun or queue from a bigger card: visible and
+            // refused plainly by the backend, never swapped.
+            choices.Insert(0, new Choice(effective,
+                NativeEditModel.Short(effective)
+                + $"  ·  not available on {Logic.ProfileDisplayName(_profile)}"));
+        _syncingEditModel = true;
+        try
+        {
+            if (!_editModel.Items.OfType<Choice>()
+                    .Select(c => c.Key + "\0" + c.Label)
+                    .SequenceEqual(choices.Select(c => c.Key + "\0" + c.Label)))
+            {
+                _editModel.Items.Clear();
+                _editModel.Items.AddRange(choices.Cast<object>().ToArray());
+            }
+            SelectKey(_editModel, effective);
+        }
+        finally { _syncingEditModel = false; }
+        var row = NativeEditModel.Row(_editModels, effective);
+        _editModelNote.Text = row != null
+            ? NativeJson.Str(row, "note") ?? ""
+            : Logic.NormalizeProfile(_profile) == "amd-12gb"
+                ? "Qwen Edit is not offered on AMD 12 GB: Nvidia CUDA evidence does not prove Windows ROCm INT8, and no credible single-card 12 GB AMD run was found. Pick Klein (fast)."
+                : "Qwen Edit is not offered on an 8 GB profile: its text encoder alone is 9.35 GB. Pick Klein (fast).";
+        _editModelNote.ForeColor = row == null
+            || NativeJson.Bool(row, "installed") == false
+            ? NativeUi.Bad : Theme.Muted;
+    }
+
     // ---- settings -----------------------------------------------------------
 
     private static string? SelectedKey(ComboBox combo) => (combo.SelectedItem as Choice)?.Key;
@@ -1877,9 +2022,22 @@ public sealed class NativeMainForm : Form
         UpscaleModel = SelectedKey(_upscaleModel) ?? "realesrgan",
         BackgroundMethod = SelectedKey(_backgroundMethod) ?? "ai",
         TrimLogo = _trimLogo.Checked,
+        EditModel = _editModelPick,
+        LogoModel = _logoModelPick,
     };
 
-    private void ApplySettings(JsonObject? json, string? prompt, bool engage = true)
+    /// What a job, saved prompt or queue snapshot writes down: only
+    /// the relevant dynamic default made concrete (the refreshed
+    /// route's exact key when it named one), so removing a pack
+    /// later cannot change that work, and unrelated work freezes
+    /// nothing.
+    private NativeSettings CaptureConcreteSettings() =>
+        NativeEditModel.Concrete(CaptureSettings(), _editModels,
+            NativeJson.Str(_route, "route") ?? _routeErrorKind,
+            NativeJson.Str(_route, "edit_model_key"));
+
+    private void ApplySettings(JsonObject? json, string? prompt, bool engage = true,
+        bool legacy = false)
     {
         if (engage) _modelGuidanceEngaged = true;   // a saved prompt, history tweak or resumed queue is a choice
         // The words showing belong to the task showing; a preset or
@@ -1889,6 +2047,9 @@ public sealed class NativeMainForm : Form
         // real words.
         if (engage) RememberPrompt();
         var s = CaptureSettings().With(json);
+        if (legacy) s = NativeEditModel.Legacy(json, s);
+        _editModelPick = s.EditModel;
+        _logoModelPick = s.LogoModel;
         _applying = true;
         try
         {
@@ -1932,6 +2093,7 @@ public sealed class NativeMainForm : Form
         // the next ultrawide getting its exact 7680x2160 default.
         if (engage && json?.ContainsKey("upscale_scale") == true)
             _upscaleChoice.MarkExplicit(UpscaleContext());
+        SyncEditModelPicker();
         UpdateToolUi();
         ModelNote();
         _ = RefreshRouteAsync();
@@ -2036,9 +2198,18 @@ public sealed class NativeMainForm : Form
         return Convert.ToBase64String(NativeImages.PngBytes(flat));
     }
 
-    private NativeMissingModel? CurrentMissingModel() => NativeModelGuidance.For(
-        NativeJson.Str(_route, "route"), EffectiveAction(),
-        _modelGuidanceEngaged, _kleinInstalled, _models);
+    private NativeMissingModel? CurrentMissingModel()
+    {
+        string kind = NativeJson.Str(_route, "route") ?? _routeErrorKind
+            ?? EffectiveAction();
+        return NativeModelGuidance.For(
+            NativeJson.Str(_route, "route") ?? _routeErrorKind,
+            EffectiveAction(), _modelGuidanceEngaged, _kleinInstalled,
+            _models, _editModels,
+            NativeEditModel.Effective(
+                kind == "logo" ? _logoModelPick : _editModelPick,
+                _editModels, kind == "logo" ? "logo" : "edit"));
+    }
 
     // ---- closing ------------------------------------------------------------
     // panhead2016, 2026-12-14: "Can the Stop PanGen.bat just process when I
@@ -2172,7 +2343,7 @@ public sealed class NativeMainForm : Form
         if (_route == null) return $"Generate {_batch.Count} photos";
         var outputs = NativePayload.BatchOutputs(
             NativeJson.Str(_route, "route") ?? "", NativeJson.Str(_route, "preset"),
-            CaptureSettings());
+            CaptureConcreteSettings());
         int remaining = _batch.Count(i => NativeBatchStore.Todo(i, outputs).Count > 0);
         return remaining == 0 ? "All photos done"
             : remaining == _batch.Count ? $"Generate {_batch.Count} photos"
@@ -2221,24 +2392,39 @@ public sealed class NativeMainForm : Form
                 hasImage: _input != null || _batch.Count > 0,
                 hasMask: _mask != null,
                 batch: _batch.Count > 0,
-                inputSize: _batch.Count == 0 ? _input?.Size : null));
+                inputSize: _batch.Count == 0 ? _input?.Size : null,
+                sourceResultId: _batch.Count == 0 ? _input?.ResultId : null));
             if (seq != _routeSeq) return;
+            _backendFailed = false;
+            // The route answer carries fresh backend rows, so files
+            // changed externally update picker, guidance and the
+            // concrete pick together (the routed key still wins).
+            if (NativeEditModel.Rows(r) is { Count: > 0 } freshRows)
+                _editModels = freshRows;
             if (NativeJson.Bool(r, "ok") == true && _batch.Count > 0
                 && NativeJson.Str(r, "route") == "create")
             {
-                _route = null;
+                _route = null; _routeErrorKind = null;
                 _routeError = $"Create ignores images, so there is no batch to run. Pick Make wallpaper, Edit image, or Upscale for these {_batch.Count} photos, or clear the batch.";
             }
-            else if (NativeJson.Bool(r, "ok") == true) { _route = r; _routeError = null; }
-            else { _route = null; _routeError = NativeJson.Str(r, "error") ?? "The local backend refused that route."; }
+            else if (NativeJson.Bool(r, "ok") == true)
+            { _route = r; _routeError = null; _routeErrorKind = null; }
+            else
+            {
+                _route = null;
+                _routeErrorKind = NativeJson.Str(r, "route");
+                _routeError = NativeJson.Str(r, "error") ?? "The local backend refused that route.";
+            }
         }
         catch (Exception e)
         {
             if (seq != _routeSeq) return;
+            _backendFailed = true;
             answered = false;
-            _route = null;
+            _route = null; _routeErrorKind = null;
             _routeError = "Could not reach the local backend to work out the route. " + e.Message;
         }
+        SyncEditModelPicker();
         RenderRouteNote(answered);
         UpdateSizeDetail();
     }
@@ -2283,13 +2469,16 @@ public sealed class NativeMainForm : Form
             "extend" => $"Make wallpaper  ·  {Size(NativeJson.Str(_route, "preset") ?? output)}  ·  {model}\r\nYour photo stays whole and uncropped.",
             "mask_edit" => $"Paint an area  ·  {Original()}  ·  FLUX.1 Fill\r\nOnly the painted area changes.",
             "background" => $"Remove background  ·  transparent PNG  ·  {Original()}",
-            "logo" => "Just the logo  ·  transparent PNG  ·  FLUX.2 Klein + background removal\r\n"
+            "logo" => "Just the logo  ·  transparent PNG  ·  "
+                + (NativeJson.Str(_route, "edit_model_label") ?? "Klein (fast)")
+                + " + background removal\r\n"
                 + (_trimLogo.Checked
                     ? "Empty transparent margins trimmed."
                     : "Original frame kept, margins and all."),
             "upscale" => UpscaleSummary(),
             "create" => $"Create image  ·  {Size(output)}  ·  FLUX.2 Klein",
-            _ => $"Edit image  ·  {Original()}  ·  FLUX.2 Klein",
+            _ => $"Edit image  ·  {Original()}  ·  "
+                + (NativeJson.Str(_route, "edit_model_label") ?? "Klein (fast)"),
         };
         if (CurrentTask() == "auto") summary = "Auto chose:  " + summary;
         return _batch.Count > 0 ? $"{_batch.Count} photos  ·  " + summary : summary;
@@ -2301,15 +2490,12 @@ public sealed class NativeMainForm : Form
         string target = scale == NativeUpscale.Ultrawide7680 ? "7680 × 2160 exact"
             : scale == "4" ? "full 4x"
             : scale == "custom" ? $"custom width {_upscaleWidth.Text.Trim()}px" : "2x";
-        string note = NativeJson.Str(_route, "note") ?? "";
-        int at = note.IndexOf("final file ", StringComparison.Ordinal);
-        if (at >= 0 && _batch.Count == 0)
-        {
-            string final = note[(at + 11)..].Trim().TrimEnd('.').Split(' ')[0].Replace("x", " × ");
-            if (scale != NativeUpscale.Ultrawide7680) target += $"  ·  {final}";
-        }
+        if (_batch.Count == 0 && NativeUpscale.PlanFinal(_route) is { } final
+            && scale != NativeUpscale.Ultrawide7680)
+            target += $"  ·  {final.W} × {final.H}";
         string model = SelectedKey(_upscaleModel) == "remacri" ? "Remacri 4x" : "RealESRGAN x4plus";
-        return $"Upscale  ·  {target}  ·  {model}";
+        return $"Upscale  ·  {target}  ·  {model}\r\n"
+            + NativeUpscale.MethodLabel(_route, _batch.Count > 0) + ".";
     }
 
     private void UpdateSizeDetail()
@@ -2463,7 +2649,8 @@ public sealed class NativeMainForm : Form
             : null;
     }
 
-    private async Task SetInputAsync(byte[] bytes, string name, string? outputFile = null)
+    private async Task SetInputAsync(byte[] bytes, string name, string? outputFile = null,
+        string? resultId = null)
     {
         _modelGuidanceEngaged = true;
         ClearBatch(refresh: false, deleteSaved: true);
@@ -2519,6 +2706,25 @@ public sealed class NativeMainForm : Form
                         ? "paint the area again, then Generate."
                         : "press Generate."),
                 pending.Rerun, pending.Summary, pending.Note));
+        // 1.6.1: identify after the preview, sequence-guarded -- any
+        // format, because a lossless BMP/WebP copy has the exact
+        // pixels too and the route must say state before Generate.
+        // A manual replacement identifies fresh -- a stale parent ID
+        // never sticks -- and the worker reverifies the pixel hash.
+        {
+            try
+            {
+                var body = new JsonObject
+                    { ["image_base64"] = Convert.ToBase64String(bytes) };
+                if (resultId != null) body["source_result_id"] = resultId;
+                var found = await _api.PostAsync("/upscale-identify", body);
+                if (seq != _inputSeq || _input == null) return;
+                _input.ResultId = NativeJson.Str(found, "result_id");
+                _input.GenerationId = NativeJson.Str(found, "generation_id");
+                _input.UpscaleNote = NativeJson.Str(found, "note");
+            }
+            catch { /* plain route wording still tells the truth */ }
+        }
         _ = RefreshRouteAsync();
     }
 
@@ -2541,21 +2747,27 @@ public sealed class NativeMainForm : Form
         _ = RefreshRouteAsync();
     }
 
-    private async Task UseAsInputAsync(string file)
+    private async Task UseAsInputAsync(string file, string? resultId = null)
     {
         if (MutationBlock() is { } blocked) { Status(blocked); return; }
         if (_batch.Count > 0 && MessageBox.Show(this,
                 "Use this result as the next input? That clears the current batch queue and its saved copy (finished PNGs stay in the output folder).",
                 Logic.AppName, MessageBoxButtons.YesNo, MessageBoxIcon.Question) != DialogResult.Yes)
             return;
-        var bytes = await _api.OutputAsync(file);
+        // A known result loads from its own recorded folder, never a
+        // same-named file elsewhere; unrecorded old rows keep /output.
+        byte[]? bytes = null;
+        if (NativeUpscale.IsResultId(resultId)
+            && await _api.GetOptionalAsync("/result-data/" + resultId) != null)
+            bytes = await _api.BytesAsync("/result-data/" + resultId + "/png");
+        else bytes = await _api.OutputAsync(file);
         if (bytes == null) { Status("That output file could not be loaded."); return; }
         _pendingRerun = null;   // a fresh input and a fresh prompt, not the rerun
         RememberPrompt();
         if (CurrentTask() is "create" or "auto") { _action = "edit"; _tool = null; }
         _prompt.Text = CurrentTask() == "wallpaper" ? NativeTasks.BackgroundPrompt : "";
         RememberPrompt();
-        await SetInputAsync(bytes, file, outputFile: file);
+        await SetInputAsync(bytes, file, outputFile: file, resultId: resultId);
         FillOutputs(SelectedKey(_output) ?? "auto");
         UpdateToolUi();
         await RefreshRouteAsync();
@@ -2630,14 +2842,28 @@ public sealed class NativeMainForm : Form
         string Missing() => known == null ? "is not available on this PC" : "is not installed";
         switch (rerun.Route)
         {
-            case "create" or "edit":
+            case "create":
                 return ("FLUX.2 Klein", _kleinInstalled == false
                     ? $"\"{NativeModelGuidance.KleinToggle}\" is not installed, so this cannot run yet — download it in Models."
                     : null);
-            case "logo":
-                return ("FLUX.2 Klein + background removal", _kleinInstalled == false
-                    ? $"\"{NativeModelGuidance.KleinToggle}\" is not installed, so Just the logo cannot run yet — download it in Models."
-                    : null);
+            case "edit" or "logo":
+            {
+                // Exact or plainly refused: a missing or wrong-profile
+                // Qwen rerun is never a Klein rerun in disguise.
+                string key = rerun.Route == "logo"
+                    ? rerun.Settings.LogoModel ?? NativeEditModel.Klein
+                    : rerun.Settings.EditModel ?? NativeEditModel.Klein;
+                var row = NativeEditModel.Row(_editModels, key);
+                string label = NativeEditModel.Label(_editModels, key)
+                    + (rerun.Route == "logo" ? " + background removal" : "");
+                if (_editModels.Count > 0 && row == null)
+                    return (label,
+                        $"Qwen Edit is not offered on the {_profile} profile, so this rerun cannot run here. Nothing was substituted.");
+                if (row != null && NativeJson.Bool(row, "installed") == false)
+                    return (label,
+                        $"\"{NativeJson.Str(row, "pack_label")}\" is not installed, so this rerun cannot run yet — download it in Models. Nothing was substituted.");
+                return (label, null);
+            }
             case "upscale":
                 return (rerun.Settings.UpscaleModel == "remacri"
                     ? "Remacri 4x" : "RealESRGAN x4plus", null);
@@ -2682,7 +2908,7 @@ public sealed class NativeMainForm : Form
     /// so the next step happens instead of being described from the
     /// far corner.  Cancelling the picker leaves the banner and
     /// every setting exactly as they are.
-    private void ApplyRerun(NativeHistoryRerun rerun, bool clearBatch)
+    private async Task ApplyRerun(NativeHistoryRerun rerun, bool clearBatch)
     {
         if (clearBatch) ClearBatch(refresh: false);
         if (rerun.NeedsMask) { _mask?.Dispose(); _mask = null; }
@@ -2702,7 +2928,51 @@ public sealed class NativeMainForm : Form
                 : $"Rerun ready — add the original photo again{source}"
                     + (rerun.NeedsMask
                         ? ", then paint the area again (history copied neither)."
-                        : ". History never copied it.");
+                        : ". No stored original is available for this result.");
+        // 1.6.1: a rerun with a KNOWN input replaces whatever is
+        // loaded, and if that input is gone no other image is kept in
+        // its place.  Edit/logo and old entries have no stored input
+        // and keep the current-image/picker semantics above.
+        if (NativeRerun.StoredInput(rerun) is { } storedKind)
+        {
+            bool loaded = false;
+            try
+            {
+                if (storedKind == "parent" && rerun.ParentResultId is { } parent)
+                {
+                    var row = await _api.GetAsync("/result-data/" + parent);
+                    if (NativeJson.Str(row, "file") is { } parentFile
+                        && await _api.BytesAsync("/result-data/" + parent + "/png") is { } parentBytes)
+                    {
+                        await SetInputAsync(parentBytes, parentFile,
+                            outputFile: parentFile, resultId: parent);
+                        loaded = _input != null;
+                        next = _input?.GenerationId != null
+                            ? "Rerun ready — the parent wallpaper was loaded with its full-resolution data, replacing any image that was loaded. Press Generate, or tweak anything first."
+                            : "Rerun ready — the parent PNG was loaded, but its pixels or full-resolution data no longer match, so Upscale will use the finished pixels only. Press Generate, or tweak anything first.";
+                    }
+                }
+                else if (rerun.ResultId is { } rid)
+                {
+                    var stored = await _api.GetAsync("/result-data/" + rid + "/original");
+                    if (NativeJson.Str(stored, "image_base64") is { } b64)
+                    {
+                        await SetInputAsync(Convert.FromBase64String(b64),
+                            NativeJson.Str(stored, "source_name") ?? rerun.SourceName ?? "Original photo");
+                        loaded = _input != null;
+                        next = "Rerun ready — your stored original photo was loaded back, replacing any image that was loaded. Press Generate, or tweak anything first.";
+                    }
+                }
+            }
+            catch { /* handled below: never keep a different image */ }
+            if (!loaded)
+            {
+                if (_input != null) ClearInput();
+                next = storedKind == "parent"
+                    ? "Rerun ready — the parent PNG is no longer in its recorded folder, so no other image was kept in its place. Add the parent again."
+                    : $"Rerun ready — the stored original could not be loaded, so no other image was kept in its place. Add the original photo again{source}.";
+            }
+        }
         Status("");
         ShowBanner(NativeRerun.BannerText(next, rerun, summary, note));
         if (rerun.NeedsImage && _input == null) PickPhotos(append: false, single: true);
@@ -2985,10 +3255,16 @@ public sealed class NativeMainForm : Form
         if (_batch.Count == 0) return;
         try
         {
+            var snapshot = CaptureConcreteSettings();
+            // Pin the queue's own pick live as well: a pack removed
+            // later must not rewrite this queue on its next save.
+            if (snapshot.Action == "logo") _logoModelPick = snapshot.LogoModel;
+            else if (snapshot.Action is "edit" or "auto")
+                _editModelPick = snapshot.EditModel;
             NativeBatchStore.Save(_root, new NativeBatchState
             {
                 Prompt = _prompt.Text,
-                Settings = CaptureSettings().ToJson(),
+                Settings = snapshot.ToJson(),
                 Items = _batch,
             });
         }
@@ -3044,7 +3320,7 @@ public sealed class NativeMainForm : Form
                     : "Interrupted when the window closed — will run again";
             }
         FillOutputs("auto");
-        ApplySettings(state.Settings, state.Prompt);
+        ApplySettings(state.Settings, state.Prompt, legacy: true);
         ShowBatch();
         Status($"Restored the saved batch queue: {_batch.Count} photos, {done} already done (skipped on Generate)"
             + (failed > 0 ? $", {failed} failed or partial (Retry failed)" : "")
@@ -3160,14 +3436,16 @@ public sealed class NativeMainForm : Form
             actions.Controls.Add(b);
             return b;
         }
-        Make("Use as next input", () => UseAsInputAsync(file));
+        Make("Use as next input", () => UseAsInputAsync(file,
+            NativeJson.Str(result, "result_id") ?? NativeJson.Str(result, "history_id")));
         if (kind == "logo")
             Make("Upscale…", () => UpscaleResultAsync(file));
         else if (routeKind != "upscale"
             && NativeUpscale.IsUltrawideFrame(NativeJson.Size(result["final_file_resolution"])))
             Make("Upscale to 7680x2160", async () =>
             {
-                await UseAsInputAsync(file);
+                await UseAsInputAsync(file,
+                    NativeJson.Str(result, "result_id") ?? NativeJson.Str(result, "history_id"));
                 if (_input?.OutputFile != file) return;   // cancelled, or a job is running
                 await SelectTaskAsync("upscale");
                 _applying = true;
@@ -3186,11 +3464,11 @@ public sealed class NativeMainForm : Form
         Make("Set as wallpaper", () => SetWallpaperAsync(file));
         Make("Open output folder", () => OpenOutputAsync(NativeJson.Str(result, "output_dir")));
         Make("Save a copy…", () => SaveCopyAsync(file));
-        // The opaque Klein stage, kept as the fallback when the
+        // The opaque stage-1 picture, kept as the fallback when the
         // cutout ate an edge.  Named for what it is, never as
         // another transparent version -- the card's own PNG is that.
         if (kind == "logo" && NativeJson.Str(result, "intermediate_file") is { Length: > 0 } intermediate)
-            Make("Klein intermediate (opaque)…", () => SaveCopyAsync(intermediate));
+            Make(NativeEditModel.IntermediateLabel(result) + "…", () => SaveCopyAsync(intermediate));
         else if (NativeJson.Str(result, "transparent_file") is { } transparent)
             Make("Transparent (best-effort)…", () => SaveCopyAsync(transparent));
         // Quiet, last, and red only in its text: history entry and
@@ -3693,7 +3971,7 @@ public sealed class NativeMainForm : Form
                 starting.Rerun, starting.Summary, starting.Note));
 
         _batchHeadline.Text = ""; _batchDetail.Text = "";
-        var settings = CaptureSettings();
+        var settings = CaptureConcreteSettings();
         var snapshot = _input;
         var before = snapshot == null ? null : new BeforeSource { Bytes = snapshot.Bytes };
         Status("Preparing…");
@@ -3705,7 +3983,8 @@ public sealed class NativeMainForm : Form
                 imageBase64: snapshot == null ? null : Convert.ToBase64String(snapshot.Bytes),
                 maskBase64: routeKind == "mask_edit" ? ExportMask() : null,
                 sourceName: snapshot?.Name,
-                inputSize: snapshot?.Size);
+                inputSize: snapshot?.Size,
+                sourceResultId: snapshot?.ResultId);
             var label = routeKind switch
             {
                 "mask_edit" => "Paint an area",
@@ -3741,7 +4020,7 @@ public sealed class NativeMainForm : Form
 
     private async Task GenerateBatchAsync(string prompt, bool onlyFailed)
     {
-        var settings = CaptureSettings();
+        var settings = CaptureConcreteSettings();
         var routeKind = NativeJson.Str(_route, "route") ?? "";
         var outputs = NativePayload.BatchOutputs(routeKind, NativeJson.Str(_route, "preset"), settings);
         // Resume is the default: a photo (or one frame of it) already

@@ -7,9 +7,9 @@ A panhead2016 production from Panhead Industries. All rights reserved, and sever
 - **0.1–0.24** are retroactive numbers for the development builds made before PanGen had proper version numbers.
 - Each separately packaged and delivered rebuild gets its own 0.x number, including builds that turned out broken and separately delivered hotfixes. Plans, research, and unbuilt ideas do not get version numbers.
 - **1.0** was the first numbered release.
-- **1.1, 1.2, 1.3, 1.4, 1.5…** are smaller releases and bugfixes.
+- **1.1, 1.2, 1.3, 1.4, 1.5, 1.5.1, 1.6…** are smaller releases and bugfixes. An AMD **1.6-beta.1** pre-release also exists; stable 1.6 was Qwen Edit, 1.6.1 fixes the upscale, and this AMD beta is **1.7-beta.1**.
 - **2.0** will be the next major release.
-- **1.6-beta.1** is a beta, not a full release. These notes end at **PanGen 1.6-beta.1**.
+- **1.7-beta.1** is an AMD beta, not a full release. These notes end at **PanGen 1.7-beta.1**.
 
 Model weights have always downloaded separately rather than being bundled with the program. Outputs are PNG.
 
@@ -531,6 +531,121 @@ will pop up for.
   and AMD 8/12 GB anything. Windows 11, the latest Adrenalin driver
   and 32 GB of system RAM are the beta requirements. One 16 GB pass
   would not prove the other tiers or architectures.
+
+## 1.5.1 — Setup remembers where it lives
+**December 15, 2026**
+
+Setup wrote down where it installed PanGen every single time, and then never read its own note. It does now. One honest limit first: **this is the first true updater jump test.** 1.5 has the updater and its version reader accepts a third number, so 1.5 should pop up for 1.5.1 by itself and update in place — but that genuine popup, download, handoff and relaunch has not happened on a real PC yet, because it needed this release to exist.
+
+### Added
+- Setup finds your existing install. An install beside Setup still comes first (a deliberate, portable choice), then the folder Setup registered in Windows Apps last time — so a custom folder on C: is remembered, no browsing every time — then the PanGen and old-name AppData defaults, then a fresh folder. The old-name registry entry is tried too. A stale, missing or corrupt entry is quietly ignored, never an error, and looking creates no registry entries or shortcuts: a ZIP install stays exactly as unregistered as it was.
+- The folder note says what is actually there. A registered older install is named ("PanGen 1.5 is already installed here — Setup will update it to 1.5.1 and reuse ComfyUI, models and output, never delete them"), the same version is a repair/reinstall and stays allowed, and a newer install is refused plainly rather than downgraded by habit. A version is only claimed for the folder Setup recorded it for; a folder you pick by hand always wins and is re-judged, and its saved profile is still restored.
+- Stable Setup will not install over an AMD beta folder. An amd-* profile or a beta version registered for that folder refuses it with the reason and "choose a different folder" — Install is disabled for that folder, nothing crashes, and Nvidia installs are unaffected. Update mode got the same cheap guard.
+- Cleaner model names, display only. **Qwen v2 · Training prompt is now just Qwen v2 — same route, cleaner name** (it still uses ausboss's prompt format, which its note explains). Qwen v2 · Original prompt is now **Qwen v2 · Original**, and Qwen v1 · Big zoom-out test is now **Qwen v1 · Big zoom-out (test)**, still plainly a test. Internal route IDs, prompts, geometry, workflows, remembered settings and History Rerun are unchanged; old History entries keep their recorded labels and rerun the exact route that made them. Klein, FLUX Fill and the upscalers keep their names.
+- Version 1.5.1 everywhere current work is recorded, including Windows metadata 1.5.1.0; the backend build-hash handshake remains. No generation, model or prompt changes.
+
+### QA and honest limits
+- Automated tests cover the registered install valid, stale, missing, corrupt and under the old key, the full priority order, older, same and newer wording, the AMD beta refusal, 1.5 reading v1.5.1 and expecting exactly `PanGen-Setup-1.5.1.exe`, and the model rename proving route IDs and prompt bytes unchanged. Setup fresh, with an existing install detected, and refusing an AMD folder, plus About, were rendered and inspected.
+- No real Windows proof yet: the real registry on a real PC, the true 1.5-to-1.5.1 updater jump, and SmartScreen's mood about an unsigned Setup all still need their own check. The pan knows where it lives; Windows may still ask who signed it. Nobody did.
+
+## 1.6 — Qwen does the editing
+**December 16, 2026**
+
+Klein was fast and did not always listen. Qwen listens better. One honest limit first: **Qwen Edit has not been run in PanGen on a real GPU yet** — the graph is ComfyUI's official core Qwen-Image 2.1 base Image Edit template, unit-tested node for node, but speed, memory and quality on a real card are still the real check.
+
+### Added
+- **Qwen** beside **Klein (fast)** in a visible Model picker after the edit modes and before the prompt, for Whole image, Just the logo and an Auto edit. Whole image and Just the logo remember separate picks, and neither is the wallpaper model. Qwen is the base Qwen-Image 2.1 instruction editor: no outpaint LoRA, no prompt enhancer, no mask, your instruction sent exactly as typed, CFG 1, Euler/simple, 25 fixed steps for Edit and 40 for Just the logo. The wallpaper steps override is ignored there, and the size line says so.
+- **16 GB: zero new downloads** if the Qwen pack is installed — Edit uses the exact INT8 trio already on disk (7.26 + 9.35 + 0.68 = 17.29 GB), LoRAs not required. Qwen is the dynamic default for Whole image and Just the logo when installed, Klein otherwise. Standard is a 1536 pixel budget (about 2.36 MP, 32px grid), Safe 992.
+- **12 GB: an optional, unticked Qwen 2.1 Edit (12GB) pack** in Setup and Models, 17.29 GB with the Qwen Research License tick, Edit and Just the logo only — **no Qwen wallpaper**. About 1 MP (992 budget, Safe 768) and slow; measured on real RTX 3060 12 GB cards in ComfyUI with 32 GB system RAM, 16 GB RAM untested, and not yet run in PanGen itself. Whole image still defaults to Klein; Just the logo defaults to Qwen once the pack is installed, because lettering is what it was downloaded for.
+- **8 GB: Klein only.** Qwen's text encoder alone is 9.35 GB, and the app says so instead of offering a download that cannot work.
+- Explicit means explicit. A missing Qwen stays selectable and refuses plainly, naming its pack in Models — PanGen never quietly uses Klein instead. Downloading Qwen later updates a default nobody picked; an explicit pick stays. Old History, saved prompts and queues were Klein and rerun Klein exactly; new History Rerun restores the exact model that ran, and a missing or wrong-profile model is named, never substituted. Batch tokens tell Qwen work from Klein work, with Klein's old tokens unchanged.
+- Just the logo kept its whole second stage — least-present key colour, key cleanup, BiRefNet, flood fallback, trim, transparent PNG and the opaque intermediate, now named for the model that made it. Qwen's stage-1 prompt is fidelity first: same position, same size, exact spelling, everything else replaced by the key colour. Candidates, seeds, real sampler steps, terminal progress, cancel before saving, batches, History, sidecars and one out-of-VRAM Safe retry with the same seed and model work for both models. A computed 1024px side is stepped around, extreme shapes under a 128px short side are refused, the actual native size is recorded, and the final file is the exact original size.
+- A reused ComfyUI folder too old for Qwen Edit's `QwenImage21Cache` node (ComfyUI v0.37 or newer has it; Setup downloads the latest portable but reuses an existing folder) is named plainly before anything is uploaded. The cache is never silently dropped. Shared Qwen files are removal-safe per profile, so removing one profile's pack never keeps 17.29 GB for a pack that card cannot run, or deletes files a usable pack still needs.
+- Help & limits says when to use which, that the whole frame is regenerated and faces and text can drift, and the plain prompt tips: one clear instruction, name what to keep, exact words in quotes. Wallpaper, Create, Paint area and Remove background are unchanged — Klein Edit/Create graphs, the Qwen wallpaper graph and Klein's logo prompt are pinned byte for byte by golden hashes.
+- Version 1.6 everywhere current work is recorded, including Windows metadata 1.6.0.0; the backend build-hash handshake remains. Numbering, plainly: an AMD 1.6-beta.1 pre-release already exists, stable 1.6 is Qwen Edit, and the next AMD beta will be 1.7-beta. Stable Setup and update mode both refuse an AMD beta folder (an amd-* profile or a beta version registered for that exact folder), so this release cannot wipe an AMD install; choose a different folder for stable.
+
+### QA and honest limits
+- 276 Python tests and 397 C# checks cover the catalog, resolver, defaults, route plans, the Qwen graph with no LoRA, verbatim prompts, geometry guards, fake-ComfyUI Edit and logo workers, out-of-VRAM and cancel, History and Rerun, packs and shared removal, goldens, settings, legacy files, payloads, batch tokens and Help.
+- Qwen's documented ratios stop at 16:9/9:16. No invented aspect cap was added — ultrawide screenshots, panoramas and wide logos are real work, the pixel budget is fixed, out-of-VRAM retries once in Safe, and only the 128px short-side floor refuses — but extreme shapes are unverified and can drift or fail.
+- No real GPU proof yet, said again because it is the whole point of the next check: one Qwen edit and one logo on a real 16 GB card, proofread at zoom, before a huge batch. The whole frame is regenerated either way, so faces, exact text and fine detail can drift. Raster PNG, never vector.
+
+## 1.6.1 — The upscale uses the real photo
+**December 16, 2026**
+
+The flaw, plainly: panhead2016 caught it. A Qwen ultrawide final is 3754×1056, so a 4096px original was composited in at about 1056px tall — and Upscale then stretched that shrunken copy to 2160, throwing away subject detail that was sitting right there. The same class of loss hit iPhone, iPad, Mac and 16:9 whenever the original was bigger than its placement. That was not a perfect upscale. This release is the fix, and the honest limits are below rather than hidden.
+
+### Fixed
+- **Full-resolution wallpaper state.** Every new wallpaper (Qwen and FLUX Fill) keeps, in local `app-data/result-data` and never leaving this PC: the raw native final-stage frame before any Lanczos sizing, the immediate previous stage at its own canvas size when staged, the exact original file bytes deduplicated by hash, and native-coordinate placements. Generation pixels, geometry, graphs and prompts are unchanged; the PNG gains one small `PanGen-Result-ID` text chunk, disclosed here.
+- **State upscale.** Upscaling that exact file renders frame, previous stage and original each from their real source, mapped directly native → target with no double rounding, and rejoins them with the seam remeasured at the target size (a generation-time correspondence refusal stays sticky). Beyond the feather the original is pixel-exact direct rendering; the feather band is a blend; detail beyond the original is model-invented and labelled. A layer needing over 4x gets disclosed cascaded model passes instead of a refusal or a stretch, and a pass over 160 MP is tiled with overlap. The 64 MP final cap stays. A state derivative carries the same generation forward, so 2x then 2x does not fall back. The exact target inherits the native canvas rounding, recorded per layer.
+- **Identification without guessing.** A known ID plus exact size and pixel hash, or a unique exact-pixel match: renamed, copied, moved and losslessly recompressed files work. Copies whose pixels changed (edits, resizes, JPEGs, most screenshots and clipboard copies), pre-1.6.1 wallpapers and pictures from elsewhere use the finished pixels only, and the route note says which before Generate. No attach-original guesswork for old wallpapers — their sidecars cannot prove the placement.
+- **JSON out of the output folder.** Outputs are PNGs only; sidecars live in app-data, and a batch ZIP still includes each sidecar inside the exported ZIP. PanGen's own old sidecars in recorded folders are moved once, exact bytes verified before any source is unlinked; foreign or uncertain JSON is never touched, conflicts keep both, and Delete never deletes loose output JSON.
+- Plain upscale fixes: a websocket activity listener so a long upscale cannot look inactive, wrong returned sizes refused instead of stretched, strict whole-pixel custom width, exact grayscale kept grayscale, fully transparent pictures skip the GPU, structured route plans, and phase progress by layer/pass/tile/seam.
+- Models shows the wallpaper-data total and **Clear wallpaper upscale data…** (PNGs, History and sidecars stay; ComfyUI's own copies are not removed). Disk, honestly: several MB per Qwen wallpaper, FLUX can be more, and 2,000 wallpapers can be many GB, potentially tens. Clearing History is not a disk clear-out. Setup/update preserve app-data; the default uninstall keeps it, and the opt-in everything box names wallpaper upscale data and copied originals. Stable Setup/update still refuse AMD-beta folders; the next AMD beta is **1.7-beta**.
+
+### QA and honest limits
+- 293 Python tests and 402 C# checks; synthetic and mock-ComfyUI tests prove the 7680 geometry (original 3116,0,1444,2160; known 1640,0,4400,2160), byte-exact direct original beyond the feather, cascades, tiling shape, identity, lifecycle and migration. They do **not** prove real-GPU Remacri seam quality, cascade crunch, tiling seams, 12/8 GB behaviour or RAM on huge targets — judge the first real one at zoom. Texture grain is not byte-deterministic. No claim of perfect.
+
+## 1.7-beta.1 — AMD beta catches up, still untested on real AMD hardware
+**December 16, 2026**
+
+Numbering, plainly: an AMD **1.6-beta.1** pre-release already existed,
+then stable 1.5.1, 1.6 and 1.6.1 followed, so this AMD beta is
+**1.7-beta.1**. **No AMD card has run it yet.** The six profiles,
+official ComfyUI AMD portable, unsupported RX 7600/XT and RDNA2-or-older
+blocks, diagnostics, Windows 11, latest Adrenalin and 32 GB RAM
+recommendation are unchanged. Changing vendor still needs a fresh folder.
+
+### Ported from stable
+- **Install detection (stable 1.5.1), adapted.** Beta Setup reads its
+  registered folder and version, ignores stale or corrupt entries,
+  restores the saved profile, refuses a downgrade, and refuses a stable
+  or unproven folder plainly instead of overwriting it. A portable beta
+  folder is proved by its amd-* profile or the comfy_build /
+  detected_vendor markers only beta Setup writes. Stable Setup already
+  refuses beta folders. Clean wallpaper names: **Qwen v2**,
+  **Qwen v2 · Original**, **Qwen v1 · Big zoom-out (test)**; internal
+  IDs unchanged.
+- **Qwen Edit and Just the logo (stable 1.6).** Base Qwen-Image 2.1
+  instruction editing, no ausboss LoRA, ComfyUI's official recipe,
+  verbatim prompt, cache-node preflight, 25 Edit / 40 logo steps,
+  separate remembered picks, explicit missing-model refusal with no
+  silent Klein, exact Rerun, and the same logo cleanup pipeline.
+  **AMD 16 GB** uses the same INT8 trio and stable 16 GB sizes
+  (Standard 1536, about 2.36 MP; Safe 992) and is **experimental and
+  untested on real AMD** — test Safe first and check the picture is not
+  black. **AMD 12 GB stays Klein Edit/logo:** Nvidia CUDA evidence does
+  not prove Windows ROCm INT8, and no credible single-card 12 GB AMD
+  Qwen-Image 2.1 INT8 run was found. AMD 8 GB stays Klein only. Nvidia
+  profiles match stable, including the optional unticked 17.29 GB
+  Nvidia 12 GB Qwen Edit pack and no Qwen wallpaper on 12 GB.
+- **Full-resolution upscale and JSON out of output (stable 1.6.1).**
+  New wallpapers keep raw native frame, previous stage where staged,
+  exact original bytes and placements in local app-data; state upscale
+  renders each layer from its real source with a remeasured seam,
+  disclosed cascades and tiling, strict ID/pixel-hash identification,
+  and plain refusal instead of guessing. AMD 8 GB keeps its 32 MP final
+  cap; other profiles keep 64 MP. Outputs are PNGs only, sidecars live
+  in app-data with verified migration, foreign JSON is untouched, and
+  Models shows wallpaper-data storage and clear-out.
+
+### Updater safety
+- Betas are manual. 1.7-beta.1 is newer than stable 1.6/1.6.1, so they
+  are never offered as an update. A future newer stable is named
+  plainly by a manual check and logged on startup, but this beta never
+  downloads or installs stable over its own folder. Anyone on
+  1.6-beta.1 should use this beta Setup by hand, not a stable update.
+
+### QA and honest limits
+- Automated Python and C# tests plus Wine mock-UI renders cover the six
+  profiles, unsupported blocks, detection and refusals, updater ordering,
+  the AMD 16/12 GB Qwen decision, and the full-resolution geometry.
+  Mock UI proves UI only. **All real AMD behaviour remains unverified:**
+  detection on a real card, the current AMD portable, Qwen INT8
+  wallpaper and Edit, Klein FP8, GGUF Fill speed, upscale seams and
+  driver behaviour. One card passing would not prove the other tiers.
+- Version 1.7-beta.1 everywhere current work is recorded; Assembly/File
+  version is 1.7.0.0 because those fields cannot carry a beta suffix.
+  Models download separately and outputs stay PNG.
 
 ---
 

@@ -211,16 +211,18 @@ class DeleteResultTests(unittest.TestCase):
     def _result(self, name="12gb-logo-20261214-210000-seed7.png",
                 companion=None, sidecar=True, thumb=True):
         Image.new("RGB", (8, 8), (200, 0, 0)).save(self.output / name)
+        self._info = {"file": name, "kind": "edit",
+                      "transparent_file": companion,
+                      "final_file_resolution": [8, 8]}
         if sidecar:
-            (self.output / (name + ".json")).write_text("{}")
+            w._write_sidecar(self.output / (name + ".json"), self._info,
+                             data_dir=self.data)
         if thumb:
             (self.data / "thumbs").mkdir(parents=True, exist_ok=True)
             (self.data / "thumbs" / (name[:-4] + ".jpg")).write_bytes(b"jpg")
         if companion:
             Image.new("RGBA", (8, 8)).save(self.output / companion)
-        return w.record_history(
-            {"file": name, "kind": "edit", "transparent_file": companion},
-            {}, self.data)
+        return w.record_history(self._info, {}, self.data)
 
     def _delete(self, name, entry_id=None):
         return w.delete_result(name, entry_id, self.output, self.data)
@@ -237,7 +239,7 @@ class DeleteResultTests(unittest.TestCase):
             "transparent_files": [companion],
             "deleted_transparent_file": True})
         self.assertEqual(sorted(p.name for p in self.output.iterdir()),
-                         sorted([other["file"], other["file"] + ".json"]))
+                         [other["file"]])
         self.assertFalse((self.output / companion).exists())
         self.assertEqual([e["id"] for e in
                           w.load_history(self.data, self.output)],
@@ -285,7 +287,7 @@ class DeleteResultTests(unittest.TestCase):
             with self.assertRaisesRegex(OSError, "open in another program"):
                 self._delete(entry["file"], entry["id"])
         self.assertTrue((self.output / entry["file"]).is_file())
-        self.assertTrue((self.output / (entry["file"] + ".json")).is_file())
+        self.assertTrue(w._sidecar_file(entry["id"], self.data).is_file())
         self.assertEqual(len(w.load_history(self.data, self.output)), 2)
 
     def test_companion_owned_elsewhere_is_kept(self):

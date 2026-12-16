@@ -70,6 +70,13 @@ public sealed class UpdateCoordinator
                 _log.Write("Update check: " + result.Error + " (silent on startup)");
                 return;
             }
+            if (result.Kind == UpdateCheckKind.BetaManual)
+            {
+                // A newer stable is news for the log and the manual
+                // check, never a popup that could install it here.
+                _log.Write("Update check: " + result.Error);
+                return;
+            }
             if (result.Release is not { } release)
             {
                 _log.Write($"Update check: no newer full release than PanGen {Logic.Version} is available.");
@@ -99,6 +106,12 @@ public sealed class UpdateCoordinator
 
     public void Prompt(UpdateRelease release)
     {
+        PanVersion.TryParse(Logic.Version, out var running);
+        if (UpdateRules.BetaStableRefusal(release.Version, running) is { } refusal)
+        {
+            _log.Write(refusal);
+            return;
+        }
         if (_prompting || _owner.IsDisposed || !_owner.Visible) return;
         _prompting = true;
         try

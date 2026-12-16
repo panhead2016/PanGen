@@ -62,16 +62,16 @@ class TempDirs:
 
 class RouteContractTests(TempDirs, unittest.TestCase):
     def test_version_order_labels_fields_and_profiles(self):
-        self.assertEqual(w.VERSION, "1.6-beta.1")
+        self.assertEqual(w.VERSION, "1.7-beta.1")
         self.assertEqual(w.WALLPAPER_MODEL_ORDER["16gb"],
                          QWEN_KEYS + ("q6_k", "q8_0", "q3_k_s"))
         self.assertEqual(w.WALLPAPER_MODEL_ORDER["12gb"], ("q3_k_s", "q6_k"))
         self.assertEqual(w.WALLPAPER_MODEL_ORDER["8gb"],
                          ("q3_k_s", "q6_k", "q8_0"))
         labels = {
-            "qwen_outpaint": "Qwen v2 · Original prompt — staged whole-scene (v7)",
-            "qwen_v2_training_prompt": "Qwen v2 · Training prompt — staged whole-scene, ausboss prompt format",
-            "qwen_v1_zoom_out": "Qwen v1 · Big zoom-out test — older LoRA for very large extensions",
+            "qwen_outpaint": "Qwen v2 · Original — staged whole-scene (v7)",
+            "qwen_v2_training_prompt": "Qwen v2 — staged whole-scene",
+            "qwen_v1_zoom_out": "Qwen v1 · Big zoom-out (test) — older LoRA for very large extensions",
         }
         variants = {"qwen_outpaint": ("current", "qwen"),
                     "qwen_v2_training_prompt": ("training", "qwen"),
@@ -267,7 +267,7 @@ class ModelStateTests(TempDirs, unittest.TestCase):
         self.assertEqual(pack["profiles"],["16gb", "amd-16gb"]); self.assertIn("never bundled",pack["description"])
         for name in ("install.ps1","Download-Qwen.ps1","README.md","CHANGELOG.md"):
             text=(ROOT/name).read_text()
-            self.assertIn("PanGen 1.6-beta.1",text,name); self.assertIn("17.6",text,name)
+            self.assertIn("PanGen 1.7-beta.1",text,name); self.assertIn("17.6",text,name)
             self.assertNotIn("PanGen v8",text)
         for name in ("install.ps1","Download-Qwen.ps1"):
             text=(ROOT/name).read_text(); self.assertIn(v1["url"],text); self.assertIn("140000000",text)
@@ -275,7 +275,7 @@ class ModelStateTests(TempDirs, unittest.TestCase):
             self.assertNotRegex(text,r'"[^"\n]*\$[A-Za-z_][A-Za-z0-9_]*:')
         comfy,cfg=self.cfg(); install_pack(comfy,"qwen_outpaint",only={w.QWEN_FILES["lora"]})
         status=w.model_packs_status(comfy,profile="16gb")
-        self.assertEqual(status["version"],"1.6-beta.1")
+        self.assertEqual(status["version"],"1.7-beta.1")
         self.assertGreater(status["disk_total"],0); self.assertEqual(status["disk_free"],status["disk_free_bytes"])
         self.assertGreater(status["present_bytes"],0)
         self.assertGreater(next(p for p in status["packs"] if p["key"]=="qwen_outpaint")["present_bytes"],0)
@@ -299,7 +299,7 @@ class WorkerTests(TempDirs, unittest.TestCase):
                        files=list(w.qwen_files_for(variant=w.WALLPAPER_MODEL_DEFS[key]["qwen_variant"]).values()))
             calls=[]
             self.patch("resolve_wallpaper_model",lambda requested=None,profile=None,cfg=None,model=model:model)
-            def generate(source,preset,mode,prompt,seed,steps,ultra,progress,model=None,cancel_event=None):
+            def generate(source,preset,mode,prompt,seed,steps,ultra,progress,model=None,cancel_event=None,state_out=None):
                 calls.append((mode,prompt,seed,steps,model["key"]))
                 if len(calls)==1: raise RuntimeError("CUDA out of memory")
                 variant=model["qwen_variant"]
@@ -329,8 +329,8 @@ class WorkerTests(TempDirs, unittest.TestCase):
             self.assertTrue(all(c[3:]==(25,key) for c in calls))
             result=w.JOBS[job]["results"][0]
             self.assertIn(model["filename_token"],result["file"])
-            sidecar=json.loads((w.OUTPUT_DIR/(result["file"]+".json")).read_text())
-            self.assertEqual((sidecar["version"],sidecar["model_key"],sidecar["passes"]),("1.6-beta.1",key,1))
+            sidecar=json.loads(w._sidecar_file(result["result_id"]).read_text())
+            self.assertEqual((sidecar["version"],sidecar["model_key"],sidecar["passes"]),("1.7-beta.1",key,1))
             entry=next(e for e in w.load_history() if e["file"]==result["file"])
             self.assertEqual(entry["settings"]["model"],key); self.assertEqual(entry["settings"]["seed"],0)
             self.assertEqual(entry["prompt"],"  whole picture  ")
@@ -428,7 +428,7 @@ class HistoryImageTests(TempDirs, unittest.TestCase):
             "prompt_route":"training","prompt_sent":"sent","passes":1,"seed":0},
             {"prompt":"mine","settings":{"action":"extend"}},data)
         entries=w.load_history(data,out); self.assertEqual(len(entries),5000)
-        self.assertEqual(entries[0]["version"],"1.6-beta.1"); self.assertEqual(entries[-1]["id"],"4998")
+        self.assertEqual(entries[0]["version"],"1.7-beta.1"); self.assertEqual(entries[-1]["id"],"4998")
         self.assertNotIn("version",entries[-1])
         corrupt=b"{broken"; (data/"history.json").write_bytes(corrupt)
         self.assertEqual(w.load_history(data,out),[])
@@ -507,15 +507,15 @@ class HttpTests(TempDirs, unittest.TestCase):
 
     def test_version_health_origin_host_and_bad_posts(self):
         call,config,root=self.server()
-        self.assertEqual(call("/")[2]["version"],"1.6-beta.1")
+        self.assertEqual(call("/")[2]["version"],"1.7-beta.1")
         health=call("/health")[2]
         self.assertEqual((health["version"],health["profile"],health["config_changed"]),
-                         ("1.6-beta.1",w.ACTIVE_PROFILE,False))
+                         ("1.7-beta.1",w.ACTIVE_PROFILE,False))
         self.assertEqual(health["config_fingerprint"],health["startup_config_fingerprint"])
         config["comfy_dir"]="/changed"
         health=call("/health")[2]; self.assertTrue(health["config_changed"])
         self.assertNotEqual(health["current_config_fingerprint"],health["startup_config_fingerprint"])
-        self.assertEqual(call("/ui-info")[2]["version"],"1.6-beta.1")
+        self.assertEqual(call("/ui-info")[2]["version"],"1.7-beta.1")
         self.assertEqual(call("/",headers={"Origin":"https://evil.example"})[0],403)
         self.assertEqual(call("/",headers={"Origin":"null"})[0],403)
         self.assertEqual(call("/",headers={"Origin":"http://127.0.0.1:8765"})[0],200)
@@ -574,7 +574,7 @@ class AdversarialQaTests(TempDirs, unittest.TestCase):
         self.assertNotIn("_stop_comfy_prompt(prompt_id, queue_state)", src)
         self.assertIn("No blind /interrupt here", src)
         self.assertIn("did not retry the", src)
-        self.assertEqual(w.SETUP_FILE, "PanGen-Setup-1.6-beta.1.exe")
+        self.assertEqual(w.SETUP_FILE, "PanGen-Setup-1.7-beta.1.exe")
         self.assertNotIn("PanGen-Setup.exe", src)
 
 

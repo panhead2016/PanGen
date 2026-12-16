@@ -18,13 +18,13 @@ ROOT = Path(__file__).resolve().parents[1]
 
 class UpdaterReleaseTests(unittest.TestCase):
     def test_version_everywhere(self):
-        self.assertEqual(w.VERSION, "1.6-beta.1")
-        self.assertIn('Version = "1.6-beta.1"',
+        self.assertEqual(w.VERSION, "1.7-beta.1")
+        self.assertIn('Version = "1.7-beta.1"',
                       (ROOT / "windows/Logic.cs").read_text())
         csproj = (ROOT / "windows/LocalGenerator.csproj").read_text()
-        self.assertIn("1.6.0.0", csproj)
-        self.assertIn('VERSION="1.6-beta.1"', (ROOT / "windows/build.sh").read_text())
-        self.assertTrue((ROOT / "README.md").read_text().startswith("# PanGen 1.6-beta.1"))
+        self.assertIn("1.7.0.0", csproj)
+        self.assertIn('VERSION="1.7-beta.1"', (ROOT / "windows/build.sh").read_text())
+        self.assertTrue((ROOT / "README.md").read_text().startswith("# PanGen 1.7-beta.1"))
 
     def test_notes_are_honest_about_1_4_and_smart_screen(self):
         notes = (ROOT / "CHANGELOG.md").read_text()
@@ -32,6 +32,7 @@ class UpdaterReleaseTests(unittest.TestCase):
         self.assertIn("1.4 will not pop up for 1.5", notes)
         self.assertIn("SmartScreen", notes)
         self.assertIn("no telemetry", notes)
+        self.assertNotIn("Dal"+"ton", notes)
 
     def test_hardcoded_public_repo_and_no_backdoor(self):
         logic = (ROOT / "windows/UpdateLogic.cs").read_text()

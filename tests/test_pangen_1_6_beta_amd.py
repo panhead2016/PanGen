@@ -1,4 +1,4 @@
-"""PanGen 1.6-beta.1 AMD beta: backend profile rules.
+"""PanGen 1.7-beta.1 AMD beta: backend profile rules.
 
 No AMD hardware is claimed anywhere here.  These pin the six
 profiles, the disabled/experimental model set, reduced AMD 8 GB
@@ -45,7 +45,7 @@ class BetaProfileTests(unittest.TestCase):
         self.assertEqual(w.WALLPAPER_MODEL_ORDER["amd-12gb"], ("q3_k_s",))
         self.assertEqual(w.WALLPAPER_MODEL_ORDER["amd-8gb"], ())
         self.assertIsNone(w.DEFAULT_WALLPAPER_MODEL["amd-8gb"])
-        # Nvidia order is the 1.5 order, Q8 included.
+        # Nvidia order is the stable order, Q8 included.
         self.assertIn("q8_0", w.WALLPAPER_MODEL_ORDER["16gb"])
         with self.assertRaises(ValueError) as caught:
             w.resolve_wallpaper_model(None, "amd-8gb", {})
@@ -113,13 +113,39 @@ class BetaProfileTests(unittest.TestCase):
         notes = (ROOT / "CHANGELOG.md").read_text()
         for text in (readme, notes):
             self.assertIn("1.6-beta.1", text)
+            self.assertIn("1.7-beta.1", text)
             self.assertIn("untested on real AMD hardware", text)
         self.assertIn("RX 7600", readme)
         self.assertIn("fresh folder", readme)
         build = (ROOT / "windows/build.sh").read_text()
-        self.assertIn('VERSION="1.6-beta.1"', build)
+        self.assertIn('VERSION="1.7-beta.1"', build)
+        self.assertIn("packages", build)
         self.assertNotIn('your_files/PanGen-Setup.exe"', build)
         self.assertNotIn('your_files/PanGen.zip"', build)
+
+    def test_17_qwen_edit_decision_and_caps(self):
+        self.assertEqual(w.VERSION, "1.7-beta.1")
+        self.assertEqual([r["key"] for r in w.edit_models("amd-16gb", cfg={})],
+                         ["qwen_edit", "klein_edit"])
+        self.assertEqual(w.edit_models("amd-16gb", cfg={})[0]["plans"]["edit"]["standard"]["resolution"], 1536)
+        self.assertEqual(w.edit_models("amd-16gb", cfg={})[0]["plans"]["edit"]["safe"]["resolution"], 992)
+        self.assertIn("untested", w.edit_models("amd-16gb", cfg={})[0]["note"])
+        for profile in ("amd-12gb", "amd-8gb"):
+            self.assertEqual([r["key"] for r in w.edit_models(profile, cfg={})],
+                             ["klein_edit"])
+        with self.assertRaisesRegex(ValueError, "ROCm"):
+            w.resolve_edit_model("qwen_edit", "edit", "amd-12gb", {})
+        self.assertEqual(w.MODEL_PACKS["qwen_edit"]["profiles"], ["12gb"])
+        # AMD 8 GB 32 MP cap on state route too
+        with self.assertRaises(ValueError):
+            w.upscale_plan((3000, 3000), "2", state=True, profile="amd-8gb")
+        self.assertTrue(w.upscale_plan((3000, 3000), "2", state=True, profile="amd-16gb"))
+        # clean names, internal IDs
+        labels = {k: v.get("label") for k, v in w.WALLPAPER_MODELS.items()} if hasattr(w, "WALLPAPER_MODELS") else {}
+        src = (ROOT / "app/wallpaper_app.py").read_text()
+        for text in ("Qwen v2 · Original", "Qwen v1 · Big zoom-out (test)",
+                     "qwen_v2_training_prompt"):
+            self.assertIn(text, src)
 
 
 if __name__ == "__main__":

@@ -28,7 +28,8 @@ static class NativeLogicTests
         && a.AlsoMake.SequenceEqual(b.AlsoMake) && a.MaskFeather == b.MaskFeather
         && a.UpscaleScale == b.UpscaleScale && a.UpscaleWidth == b.UpscaleWidth
         && a.UpscaleModel == b.UpscaleModel && a.BackgroundMethod == b.BackgroundMethod
-        && a.TrimLogo == b.TrimLogo;
+        && a.TrimLogo == b.TrimLogo
+        && a.EditModel == b.EditModel && a.LogoModel == b.LogoModel;
 
     public static void Run(Action<bool, string> Check)
     {
@@ -44,7 +45,7 @@ static class NativeLogicTests
               "native settings defaults (blank seed/steps, RealESRGAN, AI cutout, logo margins trimmed)");
         Check(Keys(fresh.ToJson()) == "action,output,resolution,model,attempts,seed,steps,"
               + "guidance,transparent,ultrawide_7680,auto_fallback,alsomake,mask_feather,"
-              + "upscale_scale,upscale_width,upscale_model,background_method,trim_logo",
+              + "upscale_scale,upscale_width,upscale_model,background_method,trim_logo,edit_model,logo_model",
               "settings JSON keys are exactly Python SETTINGS_KEYS, trim_logo included");
 
         var full = new NativeSettings
@@ -98,7 +99,7 @@ static class NativeLogicTests
             Attempts = 2, Seed = 100, AlsoMake = new List<string> { "mac" },
         };
         var route = Wire(NativePayload.RouteBody(settings, "quiet lake", true, false, true, null));
-        Check(Keys(route) == "has_image,action,output,prompt,has_mask,batch,mask_feather,"
+        Check(Keys(route) == "has_image,action,output,prompt,has_mask,batch,resolution,edit_model,logo_model,mask_feather,"
               + "upscale_scale,upscale_width,upscale_model,background_method,input_size"
               && NativeJson.Bool(route, "has_image") == true && NativeJson.Bool(route, "batch") == true
               && NativeJson.Str(route, "action") == "extend" && route["input_size"] == null,
@@ -628,8 +629,8 @@ static class NativeLogicTests
               && NativeJson.Obj(gb12.Presets, "iphone")?["qwen"] == null
               && Size(NativeJson.Obj(NativeJson.Obj(gb12.CreatePlans, "3840"), "standard")?["native"]) == "1632x912"
               && Size(NativeJson.Obj(NativeJson.Obj(gb12.CreatePlans, "square"), "standard")?["native"]) == "1248x1248"
-              && gb12.ProfileNote!.Contains("Qwen stays 16GB-only"),
-              "mirrored 12GB tables: bigger than 8GB, no Qwen, not 16GB");
+              && gb12.ProfileNote!.Contains("no Qwen wallpaper"),
+              "mirrored 12GB tables: bigger than 8GB, optional Qwen Edit, no Qwen wallpaper");
 
         // ---- size detail: native generation versus final file ---------
         var models = Wire(new JsonArray(
@@ -1054,7 +1055,7 @@ static class NativeLogicTests
                   .SequenceEqual(new[] { "a.png" })
               && NativeDelete.DeletedNames(null, "a.png").SequenceEqual(new[] { "a.png" })
               && NativeDelete.ConfirmText("logo.png", false, hasIntermediate: true)
-                  .Contains("opaque Klein intermediate is deleted with it")
+                  .Contains("opaque stage-1 intermediate is deleted with it")
               && !NativeDelete.ConfirmText("logo.png", false).Contains("intermediate"),
               "a delete scrubs transparent and intermediate companions alike, and says so first");
 
@@ -1637,19 +1638,19 @@ static class NativeLogicTests
         // ---- PanGen 1.1: model variants, state, filters, counts ------
         var variants = Wire(new JsonArray(
             new JsonObject { ["key"] = "qwen_v2_training_prompt", ["engine"] = "qwen",
-                ["label"] = "Qwen v2 · Training prompt — staged", ["installed"] = true, ["default"] = true,
+                ["label"] = "Qwen v2 — staged whole-scene", ["installed"] = true, ["default"] = true,
                 ["qwen_variant"] = "training", ["size_table"] = "qwen", ["auto_steps"] = 25 },
             new JsonObject { ["key"] = "qwen_outpaint", ["engine"] = "qwen",
-                ["label"] = "Qwen v2 · Original prompt — staged", ["installed"] = true,
+                ["label"] = "Qwen v2 · Original — staged whole-scene (v7)", ["installed"] = true,
                 ["qwen_variant"] = "current", ["size_table"] = "qwen", ["auto_steps"] = 25 },
             new JsonObject { ["key"] = "qwen_v1_zoom_out", ["engine"] = "qwen",
-                ["label"] = "Qwen v1 · Big zoom-out test — safe", ["installed"] = true,
+                ["label"] = "Qwen v1 · Big zoom-out (test) — older LoRA", ["installed"] = true,
                 ["qwen_variant"] = "v1_zoom_out", ["size_table"] = "qwen_v1", ["auto_steps"] = 25 },
             new JsonObject { ["key"] = "q6_k", ["engine"] = "flux",
                 ["label"] = "FLUX.1 Fill Q6_K", ["installed"] = true, ["auto_steps"] = 28 }));
         Check(variants.OfType<JsonObject>().Select(NativeModels.ShortLabel).SequenceEqual(new[]
-                { "Qwen v2 · Training prompt", "Qwen v2 · Original prompt",
-                  "Qwen v1 · Big zoom-out test", "FLUX.1 Fill Q6_K" })
+                { "Qwen v2", "Qwen v2 · Original",
+                  "Qwen v1 · Big zoom-out (test)", "FLUX.1 Fill Q6_K" })
               && NativeModels.SizeTable(variants[2] as JsonObject) == "qwen_v1"
               && NativeModels.SizeTable(variants[0] as JsonObject) == "qwen"
               && NativeModels.SizeTable(variants[3] as JsonObject) == null,
@@ -1727,7 +1728,7 @@ static class NativeLogicTests
                     new NativeSettings { Action = "auto", Model = freshPick },
                     "extend this photo", "auto", true, "ultrawide", "x", null,
                     "photo.jpg", (100, 200)), "model") == "qwen_v2_training_prompt",
-              "old History routes restore exactly; Auto batch sends the displayed Training prompt");
+              "old History routes restore exactly; Auto batch sends the displayed Qwen v2");
 
         var historyRows = new[]
         {

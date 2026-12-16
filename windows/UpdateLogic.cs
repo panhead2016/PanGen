@@ -135,12 +135,17 @@ public sealed record UpdateRelease(
         string.Equals(a.Name, $"PanGen-Setup-{VersionText}.exe", StringComparison.Ordinal));
 }
 
-public enum UpdateCheckKind { UpToDate, Available, Failed }
+public enum UpdateCheckKind { UpToDate, Available, Failed, BetaManual }
 
 /// UpToDate covers same, older, draft, prerelease and unparseable-tag
 /// releases alike: none of them is an update, and none of them is
 /// worth a popup.  Failed is the network or GitHub itself -- silent
 /// on startup, said plainly when the check was asked for by hand.
+/// BetaManual is a newer stable release seen by a running beta:
+/// real news, never an in-place update.  1.7-beta.1 is already
+/// newer than stable 1.6/1.6.1, so those are UpToDate; a future
+/// stable 1.7/1.8 lands here instead of being downloaded over an
+/// AMD (or Nvidia beta) folder.
 public sealed record UpdateCheckResult(
     UpdateCheckKind Kind, UpdateRelease? Release = null, string? Error = null)
 {
@@ -166,8 +171,23 @@ public static class UpdateRules
     /// "not this one", never "stop telling me".
     public static bool ShouldPrompt(PanVersion release, PanVersion current,
         string? skippedVersion) =>
-        release.IsValid && current.IsValid && release > current
+        release.IsValid && current.IsValid && !current.IsBeta
+        && !release.IsBeta && release > current
         && !(PanVersion.TryParse(skippedVersion, out var skipped) && skipped == release);
+
+    /// The plain refusal a beta gives a newer stable release, or
+    /// null when there is nothing to refuse.  Betas are manual:
+    /// stable Setup refuses beta folders too, but this app never
+    /// even downloads it for its own folder.
+    public static string? BetaStableRefusal(PanVersion release,
+        PanVersion current) =>
+        current.IsValid && current.IsBeta && release.IsValid
+        && !release.IsBeta && release > current
+            ? $"PanGen {release} stable is out, but this is the AMD beta "
+              + $"({current}), so PanGen will not install stable over this "
+              + "folder. Download a newer beta by hand for this install, "
+              + "or put stable in a different folder."
+            : null;
 
     /// A Setup download may only start at this repo's own release
     /// download address, over HTTPS.  The API is trusted for the
@@ -400,6 +420,10 @@ public sealed class UpdateClient
             // or an older one: not an update, and not news.
             if (release == null || release.Version <= running)
                 return UpdateCheckResult.UpToDate;
+            if (UpdateRules.BetaStableRefusal(release.Version, running)
+                    is { } refusal)
+                return new UpdateCheckResult(UpdateCheckKind.BetaManual,
+                    release, refusal);
             return new UpdateCheckResult(UpdateCheckKind.Available, release);
         }
         catch (OperationCanceledException) when (!ct.IsCancellationRequested)
@@ -431,6 +455,7 @@ public sealed class UpdateClient
         if (Bool(root, "draft") || Bool(root, "prerelease")) return null;
         string tag = Str(root, "tag_name") ?? "";
         if (!PanVersion.TryParse(tag, out var version)) return null;
+        if (version.IsBeta) return null;   // latest is stable; a beta tag is never an update
         var assets = new List<UpdateAsset>();
         if (root.TryGetProperty("assets", out var list)
             && list.ValueKind == JsonValueKind.Array)
@@ -615,14 +640,19 @@ public sealed record UpdateRequest(string InstallDir, int? WaitPid)
     }
 }
 
-/// Which model packs an install already has, judged locally by the
-/// files only that pack owns (the shared FLUX encoders can never make
-/// Q8 look installed).  Update mode reports this and touches none of
+/// Which model packs an install already has, judged locally: a file
+/// only that pack owns, or the whole pack present (the 12 GB Qwen
+/// Edit trio is all shared with Outpaint, so unique-file judging
+/// alone would never see it; the shared FLUX encoders alone still
+/// cannot make a Fill quant look installed, because its GGUF is
+/// missing).  Profile-aware when the profile is known, so the trio
+/// on 16 GB reports Outpaint and on 12 GB reports Qwen Edit.  Update mode reports this and touches none of
 /// it: finished models, partials and download state are left exactly
 /// as they are, and no model server is even asked.
 public static class UpdateModels
 {
-    public static List<Pack> Detected(string comfyDir, Func<string, bool>? exists = null)
+    public static List<Pack> Detected(string comfyDir, Func<string, bool>? exists = null,
+        string? profile = null)
     {
         exists ??= path =>
         {
@@ -634,14 +664,23 @@ public static class UpdateModels
         var owners = byPack.Values.SelectMany(i => i)
             .GroupBy(i => i.Destination, StringComparer.OrdinalIgnoreCase)
             .ToDictionary(g => g.Key, g => g.Count(), StringComparer.OrdinalIgnoreCase);
+        bool Offered(Pack pack) => !Logic.IsKnownProfile(profile)
+            || Logic.PackEnabled(profile!, pack);
+        bool qwenTrio = byPack[Pack.QwenEdit].All(i => exists(i.Destination));
         return byPack
-            .Where(kv => kv.Value.Any(i => owners[i.Destination] == 1 && exists(i.Destination)))
+            .Where(kv => Offered(kv.Key)
+                && (kv.Value.Any(i => owners[i.Destination] == 1 && exists(i.Destination))
+                    || (kv.Value.Count > 0 && kv.Value.All(i => exists(i.Destination)))
+                    // The trio alone on 16 GB is still the Qwen pack's
+                    // files (Edit works; the LoRAs are the missing bit).
+                    || (kv.Key == Pack.Qwen && qwenTrio)))
             .Select(kv => kv.Key).ToList();
     }
 
     public static string Name(Pack pack) => pack switch
     {
         Pack.Qwen => "Qwen 2.1 Outpaint",
+        Pack.QwenEdit => "Qwen 2.1 Edit (12GB)",
         Pack.FillQ6 => "FLUX.1 Fill Q6_K",
         Pack.FillQ8 => "FLUX.1 Fill Q8_0",
         Pack.FillQ3 => "FLUX.1 Fill Q3_K_S",

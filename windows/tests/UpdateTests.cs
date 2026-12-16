@@ -58,7 +58,7 @@ static class UpdateTests
               && V("1.5.1") > V("1.5") && V("2.0") > V("1.99"),
               "versions compare numerically: 1.4 < 1.5 < 1.9 < 1.10 < 2.0");
         Check(V("v1.10").ToString() == "1.10" && V("V2.0").ToString() == "2.0"
-              && new[] { "", "1", "1.x", "1.5-beta", "v1.5.2.3", "latest", "1.5 ", null }
+              && new[] { "", "1", "1.x", "1.5-beta", "v1.6.2.3", "latest", "1.5 ", null }
                   .Count(s => PanVersion.TryParse(s, out _)) == 1,
               "tag spelling kept (1.10, never 1.1); malformed tags refused");
         Check(UpdateRules.ShouldPrompt(V("1.6"), V("1.5"), null)
@@ -179,6 +179,14 @@ static class UpdateTests
                   && (await CheckWith((_, _) => Task.FromResult(Json(ReleaseJson(prerelease: true))))).Result.Kind
                       == UpdateCheckKind.UpToDate,
                   "same, older and prerelease: up to date, no popup");
+            Check((await CheckWith((_, _) => Task.FromResult(Json(ReleaseJson(tag: "v1.6.1"))), "1.7-beta.1")).Result.Kind
+                      == UpdateCheckKind.UpToDate
+                  && (await CheckWith((_, _) => Task.FromResult(Json(ReleaseJson(tag: "v1.7"))), "1.7-beta.1")).Result is
+                      { Kind: UpdateCheckKind.BetaManual, Error: { } betaError }
+                  && betaError.Contains("will not install stable over this")
+                  && (await CheckWith((_, _) => Task.FromResult(Json(ReleaseJson(tag: "v1.8-beta.1"))), "1.7-beta.1")).Result.Kind
+                      == UpdateCheckKind.UpToDate,
+                  "beta check: stable 1.6.1 not an update, future stable manual, beta tag refused");
             var limited = (await CheckWith((_, _) =>
                 Task.FromResult(Json("{}", HttpStatusCode.Forbidden)))).Result;
             var malformed = (await CheckWith((_, _) =>

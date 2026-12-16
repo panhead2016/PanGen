@@ -53,8 +53,14 @@ public static class Catalog
         var set = packs.ToHashSet();
         string M(params string[] p) => Path.Combine(new[] { comfyDir, "models" }.Concat(p).ToArray());
         var items = new List<DownloadItem>();
-        void Add(string url, string dest, long min) =>
-            items.Add(new DownloadItem { Url = url, Destination = dest, MinimumBytes = min });
+        // One destination once, however many packs share it (the
+        // Qwen trio above all).
+        void Add(string url, string dest, long min)
+        {
+            if (items.All(i => !string.Equals(i.Destination, dest,
+                    StringComparison.OrdinalIgnoreCase)))
+                items.Add(new DownloadItem { Url = url, Destination = dest, MinimumBytes = min });
+        }
 
         foreach (var (pack, file, min) in new[]
         {
@@ -84,14 +90,19 @@ public static class Catalog
             Add("https://huggingface.co/Comfy-Org/vae-text-encorder-for-flux-klein-4b/resolve/main/split_files/vae/flux2-vae.safetensors",
                 M("vae", "flux2-vae.safetensors"), 300_000_000L);
         }
-        if (set.Contains(Pack.Qwen))
+        if (set.Any(Logic.IsQwen))
         {
+            // The base trio both Qwen packs share; only the 16 GB
+            // Outpaint pack adds the LoRAs below.
             Add("https://huggingface.co/Comfy-Org/Qwen-Image-2.1/resolve/main/text_encoders/qwen3vl_8b_int8_convrot.safetensors",
                 M("text_encoders", "qwen3vl_8b_int8_convrot.safetensors"), 8_800_000_000L);
             Add("https://huggingface.co/Comfy-Org/Qwen-Image-2.1/resolve/main/diffusion_models/qwen_image_2.1_int8_convrot.safetensors",
                 M("diffusion_models", "qwen_image_2.1_int8_convrot.safetensors"), 6_800_000_000L);
             Add("https://huggingface.co/Comfy-Org/Qwen-Image-2.1/resolve/main/vae/qwen_image_2.1_vae_bf16.safetensors",
                 M("vae", "qwen_image_2.1_vae_bf16.safetensors"), 600_000_000L);
+        }
+        if (set.Contains(Pack.Qwen))
+        {
             Add("https://huggingface.co/ausboss/Qwen-Image-2.1-Outpaint-LoRA/resolve/main/qwen-image-2.1-outpaint-v2.safetensors",
                 M("loras", "qwen-image-2.1-outpaint-v2.safetensors"), 140_000_000L);
             // The v1 big zoom-out test LoRA, same ausboss repo and

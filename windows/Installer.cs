@@ -77,6 +77,10 @@ public sealed class InstallerForm : Form
     private string? _progressGeometry;
     private string? _profileRestoredFor;
     private bool _packsTouched;
+    // The install Setup registered last time (1.5.1), read once.
+    // Its version is only ever claimed for that exact folder.
+    private readonly RegisteredInstall? _registered = Install.Registered();
+    private bool _folderRefused;
 
     public InstallerForm()
     {
@@ -108,9 +112,12 @@ public sealed class InstallerForm : Form
         _progressPanel.Resize += (_, _) => LayoutProgress();
         DpiChanged += (_, _) => BeginInvoke(() => { LayoutOptions(); LayoutProgress(); });
 
-        // An install beside Setup first, then an existing old-name
-        // AppData install reused in place, otherwise the PanGen folder.
-        _folder.Text = Logic.ChooseInstallDir(Paths.ExeDir, Install.HasInstall(Paths.ExeDir),
+        // Priority (InstallDetection.ChooseInstallDir): an install
+        // beside Setup, then the registered install -- a custom
+        // folder is remembered at last -- then the AppData defaults,
+        // the old-name one reused in place, then a fresh folder.
+        _folder.Text = InstallDetection.ChooseInstallDir(Paths.ExeDir, Install.HasInstall(Paths.ExeDir),
+            _registered,
             Paths.OldDefaultInstallDir, Install.HasInstall(Paths.OldDefaultInstallDir),
             Paths.DefaultInstallDir, Install.HasInstall(Paths.DefaultInstallDir));
         _folderTimer.Tick += (_, _) => { _folderTimer.Stop(); RefreshFolder(); };
@@ -240,11 +247,11 @@ public sealed class InstallerForm : Form
         Add(Theme.Label(Logic.DisplayName, 22f, bold: true));
         Add(Theme.Label("Wallpapers, logo editing and image creation that run entirely on this PC. " +
                         "Nothing is uploaded anywhere. You need a current graphics driver.", 10f, muted: true));
-        Add(Theme.Label("AMD beta — untested on real AMD hardware. The Nvidia profiles behave as 1.5; " +
+        Add(Theme.Label("AMD beta — untested on real AMD hardware. The Nvidia profiles match stable 1.6.1; " +
                         "the AMD profiles are a test build for Windows 11 with the latest AMD Adrenalin driver " +
                         "(reboot after installing it) and 32 GB of system RAM recommended. RX 7600/XT and RDNA2 " +
-                        "or older are not supported by this beta. Later betas are manual; only a newer full " +
-                        "release will be offered by the updater.", 9.5f, muted: true));
+                        "or older are not supported by this beta. Betas are manual; this beta never " +
+                        "installs stable over its own folder.", 9.5f, muted: true));
 
         Add(Theme.Label("Install folder", 11f, bold: true));
         _folderRow = new BufferedPanel();
@@ -265,12 +272,9 @@ public sealed class InstallerForm : Form
         Add(_folderNote);
 
         Add(Theme.Label("Graphics card", 11f, bold: true));
-        _gpuNote.Text = _gpu.VramMib > 0
-            ? $"Detected: {_gpu.Name}, {_gpu.VramMib:N0} MiB VRAM — {Logic.ProfileDisplayName(_gpu.Profile)} selected automatically. "
-              + "All six profiles can be picked by hand."
-              + (_gpu.Warning == null ? "" : " " + _gpu.Warning)
-            : "Could not detect a Nvidia or discrete AMD card, so the safe Nvidia 8 GB profile is selected. "
-              + "All six profiles can be picked by hand if you know better.";
+        _gpuNote.Text = Logic.GpuProfileNote(_gpu.Name, _gpu.VramMib, _gpu.Profile)
+            + " All six profiles can be picked by hand."
+            + (_gpu.Warning == null ? "" : " " + _gpu.Warning);
         Add(_gpuNote);
         _profile.Items.AddRange(Logic.ProfileIds
             .Select(id => (object)Logic.ProfilePickerLabel(id)).ToArray());
@@ -291,16 +295,18 @@ public sealed class InstallerForm : Form
             };
             _packs[p] = c; Add(c, 4);
         }
-        PackBox(Pack.Qwen, "Qwen 2.1 Outpaint — wallpapers, Nvidia 16 GB / AMD 16 GB beta only   ·   ~17.6 GB\r\n" +
-                           "Training-prompt v2 by default, the original-prompt fallback and the v1 big zoom-out test (159 MB) in one pack. Extreme frames staged automatically. Qwen Research License (non-commercial).");
-        PackBox(Pack.Klein, "FLUX.2 Klein 4B — Edit + Create, recommended   ·   ~12.5 GB\r\n" +
-                            "Edit screenshots and logos, and create general images. Apache 2.0, no licence gate.");
+        PackBox(Pack.Qwen, "Qwen 2.1 Outpaint — wallpapers + smarter Edit, Nvidia 16 GB / AMD 16 GB beta only   ·   ~17.6 GB\r\n" +
+                           "Edit and Just the logo from the base model, plus Qwen v2 wallpapers by default, the Qwen v2 · Original fallback and Qwen v1 · Big zoom-out (test). AMD 16 GB is experimental and untested on real AMD hardware. Qwen Research License (non-commercial).");
+        PackBox(Pack.QwenEdit, "Qwen 2.1 Edit (12GB) — Nvidia 12 GB only, optional, unticked   ·   17.29 GB\r\n" +
+                               "Smarter Edit and Just the logo only, about 1 MP and slow; no Qwen wallpaper. Measured on real RTX 3060 12 GB cards with 32 GB RAM (16 GB RAM untested), not yet run in PanGen on a real GPU. Not offered on AMD 12 GB: CUDA evidence does not prove Windows ROCm INT8. Qwen Research License (non-commercial).");
+        PackBox(Pack.Klein, "FLUX.2 Klein 4B — fast Edit + Create, recommended   ·   ~12.5 GB\r\n" +
+                            "Fast edits, screenshots and logos, and Create. Apache 2.0, no licence gate.");
         PackBox(Pack.FillQ6, "FLUX.1 Fill Q6_K — masked/brush edits (Nvidia 16 GB; AMD 16 GB experimental, unticked)   ·   9.9 GB + shared ~5.7 GB\r\n" +
                              "Repaint just the masked area; also the FLUX wallpaper fallback. Qwen can't do masked edits.");
         PackBox(Pack.FillQ8, "FLUX.1 Fill Q8_0 — optional, Nvidia 16 GB only (disabled on AMD)   ·   12.7 GB\r\n" +
                              "Higher precision, but may crawl or spill to RAM on 16 GB. Q6_K is the one masked edits need.");
         PackBox(Pack.FillQ3, "FLUX.1 Fill Q3_K_S — masked/brush edits (Nvidia 8/12 GB; AMD 12 GB experimental, unticked)   ·   5.2 GB + shared ~5.7 GB\r\n" +
-                             "The small-card Fill model. AMD 8 GB gets no Fill in beta.1; GGUF speed on Windows AMD is unverified.");
+                             "The small-card Fill model. AMD 8 GB gets no Fill in the AMD beta; GGUF speed on Windows AMD is unverified.");
         PackBox(Pack.Upscale, "AI Upscale — recommended, tiny   ·   ~134 MB\r\n" +
                               "RealESRGAN (BSD-3-Clause) + Remacri (CC BY-NC-SA 4.0, personal/non-commercial) 4x upscalers.");
         PackBox(Pack.BackgroundRemoval, "AI Background Removal — recommended   ·   ~224 MB + CPU onnxruntime\r\n" +
@@ -359,7 +365,7 @@ public sealed class InstallerForm : Form
             foreach (var (p, c) in _packs) c.Checked = defaults.Contains(p);
         }
         // One rule for every pack and profile (Logic.PackEnabled):
-        // Nvidia exactly as 1.5, AMD Qwen 16 GB only, Fill
+        // Nvidia as stable 1.6.1, AMD Qwen 16 GB only, Fill
         // experimental and unticked at AMD 16/12 GB, none at AMD
         // 8 GB, Q8_0 never on AMD.  A disabled pack is unticked, so
         // a profile change can never download it in secret.
@@ -369,6 +375,9 @@ public sealed class InstallerForm : Form
             if (!c.Enabled) c.Checked = false;
         }
         _applying = false;
+        _gpuNote.Text = Logic.GpuProfileNote(_gpu.Name, _gpu.VramMib, profile)
+            + " All six profiles can be picked by hand."
+            + (_gpu.Warning == null ? "" : " " + _gpu.Warning);
         RefreshTotal();
     }
 
@@ -385,21 +394,32 @@ public sealed class InstallerForm : Form
         // Once per folder, so a profile picked by hand afterwards
         // is never talked over.
         string? restored = null;
+        string? savedProfile = root == "" ? null
+            : Install.Str(Install.ReadJson(root), "profile");
         if (root != "" && _profileRestoredFor != root)
         {
             _profileRestoredFor = root;
-            string? saved = Install.Str(Install.ReadJson(root), "profile");
-            if (Logic.IsKnownProfile(saved) && Logic.NormalizeProfile(saved) != Profile)
+            if (Logic.IsKnownProfile(savedProfile) && Logic.NormalizeProfile(savedProfile) != Profile)
             {
-                restored = Logic.NormalizeProfile(saved);
+                restored = Logic.NormalizeProfile(savedProfile);
                 ApplyProfileDefaults(restored, keepTouchedPacks: _packsTouched);
             }
         }
-        _folderNote.Text = comfy != null
-            ? "Existing install found here — ComfyUI, models and output will be reused, never deleted."
-            : File.Exists(Path.Combine(root, "install.json"))
-                ? "install.json found here, but no ComfyUI. ComfyUI will be downloaded; models and output are kept."
-                : "Fresh install. Models are big, so a drive with plenty of room is a good idea.";
+        // The verdict, re-judged for every folder change: a manual
+        // choice always wins, the registered version is claimed only
+        // for the registered folder itself, and a stable, unproven
+        // or newer install refuses this folder (Install disabled,
+        // not a crash).  Vendor mismatch is judged separately below.
+        var savedCfg = root == "" ? null : Install.ReadJson(root);
+        var verdict = InstallDetection.Verdict(Logic.Version,
+            _registered != null && InstallDetection.SameFolder(root, _registered.Folder)
+                ? _registered.DisplayVersion : null,
+            savedProfile, comfy != null,
+            root != "" && File.Exists(Path.Combine(root, "install.json")),
+            Install.Str(savedCfg, "comfy_build"),
+            Install.Str(savedCfg, "detected_vendor"));
+        _folderRefused = verdict.Refused;
+        _folderNote.Text = verdict.Text;
         if (restored != null)
             _folderNote.Text += $" Profile restored from this install ({Logic.ProfileDisplayName(restored)}).";
         if (VendorError(root) is { } vendorError)
@@ -424,7 +444,7 @@ public sealed class InstallerForm : Form
     private void RefreshTotal()
     {
         var sel = Selected;
-        bool fill = sel.Any(Logic.IsFill), qwen = sel.Contains(Pack.Qwen);
+        bool fill = sel.Any(Logic.IsFill), qwen = sel.Any(Logic.IsQwen);
         bool upscale = Logic.RequiresUpscaleLicence(sel);
         _licenceHead.Visible = fill || qwen || upscale;
         _fluxLicence.Visible = fill;
@@ -436,7 +456,7 @@ public sealed class InstallerForm : Form
             : $"Download: about {Logic.FormatSize(Logic.EstimateBytes(sel, _needsComfy, Profile))}" +
               (_needsComfy ? "  (including ComfyUI portable)" : "  (ComfyUI already here)") +
               " — less if some files are already downloaded.";
-        _primary.Enabled = _state != State.Options || sel.Count > 0;
+        _primary.Enabled = _state != State.Options || (sel.Count > 0 && !_folderRefused);
         LayoutOptions();
     }
 
@@ -530,6 +550,7 @@ public sealed class InstallerForm : Form
         }
         if (_state != State.Options) return;
         RefreshFolder();  // a just-typed folder: profile/Comfy state first
+        if (_folderRefused) { _folder.Focus(); return; }  // the note says why
         var root = _folder.Text.Trim();
         var sel = Selected;
         if (root == "")
@@ -570,7 +591,7 @@ public sealed class InstallerForm : Form
             _options.ScrollControlIntoView(_fluxLicence); // licences can sit below the fold
             return;
         }
-        if (sel.Contains(Pack.Qwen) && !_qwenLicence.Checked)
+        if (sel.Any(Logic.IsQwen) && !_qwenLicence.Checked)
         {
             MessageBox.Show(this, "Please tick the Qwen Research License box (non-commercial use only), or untick Qwen.",
                 Text, MessageBoxButtons.OK, MessageBoxIcon.Information);
@@ -642,10 +663,20 @@ public sealed class InstallerForm : Form
 
     private async Task InstallAsync(string root, HashSet<Pack> sel, string profile, CancellationToken ct)
     {
+        // Re-judged at install time, before even a log is written:
+        // the folder note is a courtesy, this is the guard.
+        var existing = Install.ReadJson(root);
+        if (InstallDetection.WrongLine(Logic.Version,
+                _registered != null && InstallDetection.SameFolder(root, _registered.Folder)
+                    ? _registered.DisplayVersion : null,
+                Install.Str(existing, "profile"),
+                File.Exists(Path.Combine(root, "install.json")),
+                Install.Str(existing, "comfy_build"),
+                Install.Str(existing, "detected_vendor")) is { } wrongLine)
+            throw new IOException(wrongLine);
         Directory.CreateDirectory(root);
         _installedRoot = root;
         _fileLog = new FileLog(root, "setup.log");
-        var existing = Install.ReadJson(root);
         if (Logic.ExistingComfyVendorError(profile,
                 Install.Str(existing, "profile"),
                 Install.FindComfyDir(root) != null,
@@ -822,6 +853,10 @@ public sealed class InstallerForm : Form
         var cfg = existing ?? new JsonObject();
         bool wallpaper = sel.Any(Logic.IsWallpaper) || Install.Bool(cfg, "wallpaper");
         bool logo = sel.Contains(Pack.Klein) || Install.Bool(cfg, "logo_general");
+        // Its own flag: logo_general means Klein, and a Qwen-Edit-only
+        // install must never claim Klein is there.
+        bool qwenEdit = Logic.PackEnabled(profile, Pack.QwenEdit)
+            && (sel.Contains(Pack.QwenEdit) || Install.Bool(cfg, "qwen_edit"));
         cfg["comfy_dir"] = comfy;
         cfg["python"] = python;
         cfg["profile"] = profile;
@@ -842,9 +877,10 @@ public sealed class InstallerForm : Form
             ?? (Logic.ProfileTier(profile) == "16gb" ? "flux1-fill-dev-Q6_K.gguf" : "flux1-fill-dev-Q3_K_S.gguf");
         cfg["wallpaper"] = wallpaper;
         cfg["logo_general"] = logo;
+        cfg["qwen_edit"] = qwenEdit;
         cfg["upscale"] = sel.Contains(Pack.Upscale) || Install.Bool(cfg, "upscale");
         cfg["background_removal"] = sel.Contains(Pack.BackgroundRemoval) || Install.Bool(cfg, "background_removal");
-        cfg["install_mode"] = Logic.InstallMode(wallpaper, logo);
+        cfg["install_mode"] = Logic.InstallMode(wallpaper, logo, qwenEdit);
         File.WriteAllText(Path.Combine(root, "install.json"),
             cfg.ToJsonString(new JsonSerializerOptions { WriteIndented = true }));
         Directory.CreateDirectory(Path.Combine(root, "output"));
@@ -862,7 +898,7 @@ public sealed class InstallerForm : Form
         }
         Install.RemoveOldShortcuts(Log);
         Install.RegisterUninstall(root); // also drops the old-name Apps entry
-        Log($"Installed {Logic.DisplayName} to {root} ({Logic.ProfileDisplayName(profile)} / {profile}, {Logic.InstallMode(wallpaper, logo)}).");
+        Log($"Installed {Logic.DisplayName} to {root} ({Logic.ProfileDisplayName(profile)} / {profile}, {Logic.InstallMode(wallpaper, logo, qwenEdit)}).");
     }
 }
 
@@ -1089,6 +1125,18 @@ public sealed class UpdateSetupForm : Form
         if (!File.Exists(Path.Combine(root, "install.json")))
             throw new IOException("That folder is not a PanGen install (no install.json), so "
                 + "update mode will not touch it. Run Setup normally to install there.");
+        // The beta guard (1.7-beta.1): update mode refuses a stable,
+        // unproven or newer folder before touching a file, exactly
+        // as normal Setup does.  The beta updater never downloads a
+        // stable Setup in the first place (UpdateLogic); this is
+        // for a Setup pointed at a folder by hand.
+        var updateCfg = Install.ReadJson(root);
+        if (InstallDetection.UpdateRefusal(
+                Install.Str(updateCfg, "profile"), root,
+                Install.Registered(),
+                Install.Str(updateCfg, "comfy_build"),
+                Install.Str(updateCfg, "detected_vendor")) is { } refusal)
+            throw new IOException(refusal + " Nothing was changed.");
         string target = Path.Combine(root, Logic.AppName + ".exe");
         if (string.Equals(Path.GetFullPath(target), Path.GetFullPath(Paths.ExePath),
                 StringComparison.OrdinalIgnoreCase))
@@ -1144,8 +1192,8 @@ public sealed class UpdateSetupForm : Form
         if (python == null)
             throw new IOException("ComfyUI's embedded Python could not be found next to ComfyUI. "
                 + "Run Setup normally, point it at the same folder, and it will repair the install.");
-        var packs = UpdateModels.Detected(comfy);
         string profile = Install.Str(cfg, "profile") ?? "unknown";
+        var packs = UpdateModels.Detected(comfy, profile: profile);
         Log($"Install: {(Logic.IsKnownProfile(profile) ? Logic.ProfileDisplayName(profile) + " / " : "")}{profile} profile, ComfyUI at {comfy}.");
         Log(packs.Count == 0
             ? "No model packs detected; none will be downloaded by an update."

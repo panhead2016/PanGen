@@ -7,7 +7,7 @@ namespace LocalGenerator;
 
 // One binary, three jobs, decided by filename / argument (Logic.ModeFor):
 //   "PanGen.exe"             the program launcher
-//   "PanGen-Setup-1.6-beta.1.exe"   the GUI installer  (or --install)
+//   "PanGen-Setup-1.7-beta.1.exe"   the GUI installer  (or --install)
 //   --update "<folder>"      Setup's update mode: that install only,
 //                            program only, then PanGen reopens
 //   --uninstall              the uninstaller

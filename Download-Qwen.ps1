@@ -1,4 +1,4 @@
-# Download ONLY the PanGen 1.6-beta.1 Qwen 2.1 Outpaint files into an existing
+# Download ONLY the PanGen 1.7-beta.1 Qwen 2.1 Outpaint files into an existing
 # 16GB install. Five files, up to 4 at once, resumable, exact-size skip. Nothing deleted,
 # no reinstall, FLUX models untouched. Download functions are the same as
 # install.ps1.
@@ -46,7 +46,7 @@ function Test-DownloadComplete {
         [long]$MinimumBytes
     )
     if (Test-Path "$Destination.lgdownload.json") {
-        throw "A segmented download of this file is already in progress from Setup or Models, and this older script cannot safely continue it. Run PanGen-Setup-1.6-beta.1.exe (same folder and choices) or use Models in the app - the partial resumes there: $Destination"
+        throw "A segmented download of this file is already in progress from Setup or Models, and this older script cannot safely continue it. Run PanGen-Setup-1.7-beta.1.exe (same folder and choices) or use Models in the app - the partial resumes there: $Destination"
     }
     if (-not (Test-Path $Destination)) { return $false }
     $Local = (Get-Item $Destination).Length
@@ -190,12 +190,12 @@ function Download-FilesParallel {
     }
 }
 
-Write-Host "PanGen 1.6-beta.1 - Qwen 2.1 Outpaint optional model download" -ForegroundColor Green
+Write-Host "PanGen 1.7-beta.1 - Qwen 2.1 Outpaint optional model download" -ForegroundColor Green
 $ConfigPath = Join-Path $Root "install.json"
 if (-not (Test-Path $ConfigPath)) { throw "install.json not found. Put this in your existing PanGen folder and run Install.bat first." }
 $Config = Get-Content $ConfigPath -Raw | ConvertFrom-Json
-if ($Config.profile -like "amd-*") { throw "This legacy script is Nvidia-only. On AMD 16 GB beta, download Qwen in PanGen Models or PanGen-Setup-1.6-beta.1.exe. Nothing was changed." }
-if ($Config.profile -ne "16gb") { throw "Qwen 2.1 Outpaint is Nvidia 16 GB only here: the INT8 diffusion model alone is 7.26 GB before the 9.35 GB text encoder and activations." }
+if ($Config.profile -like "amd-*") { throw "This legacy script is Nvidia-only. On AMD 16 GB beta, download Qwen in PanGen Models or PanGen-Setup-1.7-beta.1.exe; AMD 12/8 GB have no Qwen pack. Nothing was changed." }
+if ($Config.profile -ne "16gb") { throw "This script is the Nvidia 16 GB Outpaint pack. On Nvidia 12 GB, use Setup or Models for the optional unticked Qwen 2.1 Edit (12GB) pack (17.29 GB, Edit and Just the logo only, no wallpaper); 8 GB has no Qwen." }
 Write-Host ""
 Write-Host "Training-prompt staged v2 is the default. This pack also keeps the"
 Write-Host "original-prompt v7 fallback and older v1 big-zoom-out test;"
@@ -222,4 +222,4 @@ $Items = @(
 )
 Download-FilesParallel -Items $Items -MaxConcurrent 4
 Write-Host ""
-Write-Host "Done. Start PanGen 1.6-beta.1: Qwen v2 Training prompt is the Wallpaper default; Original prompt is the manual fallback and v1 stays an explicit test." -ForegroundColor Green
+Write-Host "Done. Start PanGen 1.7-beta.1: Qwen v2 is the Wallpaper default; Qwen v2 - Original is the manual fallback and Qwen v1 - Big zoom-out (test) stays an explicit test." -ForegroundColor Green

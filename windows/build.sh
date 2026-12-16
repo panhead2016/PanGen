@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
-# BETA-ONLY build: "PanGen.exe" (program + GUI installer + uninstaller
+# BETA-ONLY build, packages under packages/ in this beta tree: "PanGen.exe" (program + GUI installer + uninstaller
 # in one self-contained binary), copied out as
-# PanGen-Setup-1.6-beta.1.exe, plus PanGen-1.6-beta.1.zip.  This script
+# PanGen-Setup-1.7-beta.1.exe, plus PanGen-1.7-beta.1.zip.  This script
 # deliberately never writes the canonical PanGen-Setup.exe or
 # PanGen.zip -- stable stays stable.
 # VERSION here must match Logic.Version in Logic.cs; the C# tests pin it.
@@ -10,7 +10,7 @@
 # whatever app/wallpaper_app.py, *.bat, *.ps1 and README.md exist right now.
 #   ~/workspace/local-wallpaper-generator-amd-beta/windows/build.sh
 set -euo pipefail
-VERSION="1.6-beta.1"
+VERSION="1.7-beta.1"
 
 WIN="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 PROJECT="$(dirname "$WIN")"
@@ -49,14 +49,14 @@ PY
   -p:IncludeNativeLibrariesForSelfExtract=true \
   -o "$WIN/publish"
 
-mkdir -p "$PROJECT/../your_files"
+mkdir -p "$PROJECT/packages"
 cp "$WIN/publish/PanGen.exe" "$PROJECT/PanGen.exe"
-cp "$WIN/publish/PanGen.exe" "$PROJECT/../your_files/PanGen-Setup-$VERSION.exe"
+cp "$WIN/publish/PanGen.exe" "$PROJECT/packages/PanGen-Setup-$VERSION.exe"
 
 # PanGen ZIP: the built exe plus the program files and source, under one
 # PanGen/ folder.  No models, no output, no build directories, no
 # old-name launchers.
-python3 - "$PROJECT" "$PROJECT/../your_files/PanGen-$VERSION.zip" <<'PYEOF'
+python3 - "$PROJECT" "$PROJECT/packages/PanGen-$VERSION.zip" <<'PYEOF'
 import sys, zipfile
 from pathlib import Path
 project, out = Path(sys.argv[1]), Path(sys.argv[2])
@@ -83,5 +83,5 @@ with zipfile.ZipFile(out) as z:
 PYEOF
 
 file "$PROJECT/PanGen.exe"
-ls -lh "$PROJECT/PanGen.exe" "$PROJECT/../your_files/PanGen-Setup-$VERSION.exe" "$PROJECT/../your_files/PanGen-$VERSION.zip"
-sha256sum "$PROJECT/PanGen.exe" "$PROJECT/../your_files/PanGen-Setup-$VERSION.exe" "$PROJECT/../your_files/PanGen-$VERSION.zip"
+ls -lh "$PROJECT/PanGen.exe" "$PROJECT/packages/PanGen-Setup-$VERSION.exe" "$PROJECT/packages/PanGen-$VERSION.zip"
+sha256sum "$PROJECT/PanGen.exe" "$PROJECT/packages/PanGen-Setup-$VERSION.exe" "$PROJECT/packages/PanGen-$VERSION.zip"

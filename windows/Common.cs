@@ -465,6 +465,30 @@ public static class Install
         RegisterUninstall(root);
     }
 
+    /// The install Setup itself registered (1.5.1), read back at last:
+    /// the current Apps key first, then the old-name one, validated
+    /// against the disk by InstallDetection.  Read-only -- detection
+    /// creates no registry entries, so a ZIP install stays
+    /// unregistered -- and every failure (no key, a value that is not
+    /// text, a folder long gone) is simply "no registered install".
+    public static RegisteredInstall? Registered()
+    {
+        return InstallDetection.FindRegistered((key, value) =>
+        {
+            try
+            {
+                using var k = Registry.CurrentUser.OpenSubKey(
+                    key == InstallDetection.OldKey ? OldUninstallKey : UninstallKey);
+                return k?.GetValue(value) as string;
+            }
+            catch { return null; }
+        }, folder =>
+        {
+            try { return Directory.Exists(folder) && HasInstall(folder); }
+            catch { return false; }
+        });
+    }
+
     public static void UnregisterUninstall()
     {
         try { Registry.CurrentUser.DeleteSubKeyTree(UninstallKey, throwOnMissingSubKey: false); } catch { }

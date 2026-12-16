@@ -314,17 +314,17 @@ class KleinTests(unittest.TestCase):
 class InstallModeTests(unittest.TestCase):
     def test_logo_only_install(self):
         self.assertEqual(
-            w.installed_modes({"wallpaper": False, "logo_general": True}),
-            {"wallpaper": False, "logo_general": True})
+            w.installed_modes({"wallpaper": False, "logo_general": True, "qwen_edit": False}),
+            {"wallpaper": False, "logo_general": True, "qwen_edit": False})
 
     def test_wallpaper_only_install(self):
         self.assertEqual(
-            w.installed_modes({"wallpaper": True, "logo_general": False}),
-            {"wallpaper": True, "logo_general": False})
+            w.installed_modes({"wallpaper": True, "logo_general": False, "qwen_edit": False}),
+            {"wallpaper": True, "logo_general": False, "qwen_edit": False})
 
     def test_legacy_install_defaults_to_both(self):
         self.assertEqual(w.installed_modes({}),
-                         {"wallpaper": True, "logo_general": True})
+                         {"wallpaper": True, "logo_general": True, "qwen_edit": False})
 
 
 class ModelChooserTests(unittest.TestCase):
@@ -488,7 +488,9 @@ class ProgressTests(unittest.TestCase):
                                    "config_changed",
                                    "install_warnings", "warnings",
                                    "installed_modes", "wallpaper_models",
-                                   "default_wallpaper_model", "preset_info",
+                                   "default_wallpaper_model", "edit_models",
+                                   "default_edit_model", "default_logo_model",
+                                   "preset_info",
                                    "create_plans"})
         # Identity the launcher checks: an old-name backend still on
         # the port has no "app", so PanGen says so instead of using it.
@@ -498,7 +500,7 @@ class ProgressTests(unittest.TestCase):
         self.assertEqual(ui["profile"], w.ACTIVE_PROFILE)
         self.assertEqual(ui["warnings"], ui["install_warnings"])
         self.assertEqual(ui["installed_modes"],
-                         {"wallpaper": True, "logo_general": True})
+                         {"wallpaper": True, "logo_general": True, "qwen_edit": False})
         finals = {"iphone": [1320, 2860], "ipad": [1320, 1760],
                   "ultrawide": [3754, 1056], "mac": [3024, 1964],
                   "3840": [3840, 2160], "2560": [2560, 1440],
@@ -599,7 +601,9 @@ class ProgressTests(unittest.TestCase):
                                        "config_changed",
                                        "installed_modes", "wallpaper_models",
                                        "default_wallpaper_model",
-                                       "logo_general_model", "klein_model"})
+                                       "logo_general_model", "klein_model",
+                                       "edit_models", "default_edit_model",
+                                       "default_logo_model"})
         self.assertEqual(health["app"], "PanGen")
         self.assertEqual(health["wallpaper_models"], ui["wallpaper_models"])
 
@@ -629,7 +633,11 @@ class ProgressTests(unittest.TestCase):
             code, _, data = call("/route", "POST", dict(body, **tools))
             self.assertEqual(code, 200, body)
             self.assertEqual(set(data), {"ok", "route", "output", "preset",
-                                         "image_ignored", "note"})
+                                         "image_ignored", "note",
+                                         "edit_models", "default_edit_model",
+                                         "default_logo_model"} | (
+                {"edit_model_key", "edit_model_label", "edit_plan"}
+                if route == "edit" else set()))
             self.assertEqual((data["ok"], data["route"], data["output"],
                               data["preset"], data["image_ignored"]),
                              (True, route, output, preset, ignored), body)
@@ -641,6 +649,7 @@ class ProgressTests(unittest.TestCase):
             prompt="", input_size=None))
         self.assertEqual((code, data["ok"]), (200, False))
         self.assertIn("Add an image first", data["error"])
+        self.assertTrue(data["edit_models"])  # fresh rows even on refusal
 
         # Every field NativeText.Progress reads, through GET /job/<id>.
         tracker = self._tracker(candidates=2)
@@ -1006,7 +1015,7 @@ class FakeWorkerTests(unittest.TestCase):
         self.assertTrue(info["input_transparency_flattened_on_white"])
         self.assertIn("My-Photo-1", info["file"])
         self.assertEqual(Image.open(w.OUTPUT_DIR / info["file"]).size, (800, 600))
-        sidecar = json.loads((w.OUTPUT_DIR / (info["file"] + ".json")).read_text())
+        sidecar = json.loads(w._sidecar_file(info["result_id"]).read_text())
         self.assertEqual(sidecar["oom_fallback_from"], "1.0 MP")
 
     def test_create_worker_fixed_final_from_disclosed_native(self):
@@ -1056,13 +1065,18 @@ class BatchTests(unittest.TestCase):
         import zipfile
         tmp = tempfile.TemporaryDirectory(); self.addCleanup(tmp.cleanup)
         folder = Path(tmp.name) / "output"; folder.mkdir()
-        (folder / "a.png").write_bytes(b"a"); (folder / "a.png.json").write_text("{}")
+        Image.new("RGB", (4, 4)).save(folder / "a.png")
+        w._write_sidecar(folder / "a.png.json",
+                         {"file": "a.png", "kind": "edit",
+                          "final_file_resolution": [4, 4]},
+                         data_dir=Path(tmp.name) / "data")
         (folder / "unlisted.png").write_bytes(b"u")
         (Path(tmp.name) / "secret.png").write_bytes(b"s")
         destination = Path(tmp.name) / "batch.zip"
         included = w.write_batch_zip(
             ["a.png", "a.png", "../secret.png", "/etc/passwd", ".hidden.png",
-             "missing.png", "a.png.json"], destination, folder)
+             "missing.png", "a.png.json"], destination, folder,
+            data_dir=Path(tmp.name) / "data")
         self.assertEqual(included, ["a.png", "a.png.json"])
         with zipfile.ZipFile(destination) as archive:
             self.assertEqual(archive.namelist(), ["a.png", "a.png.json"])
@@ -1127,8 +1141,10 @@ class BatchTests(unittest.TestCase):
 
         # Download all ZIP over HTTP: only the listed safe outputs plus
         # their sidecars, streamed as a real zip.
-        (w.OUTPUT_DIR / "a.png").write_bytes(b"a")
-        (w.OUTPUT_DIR / "a.png.json").write_text("{}")
+        Image.new("RGB", (4, 4)).save(w.OUTPUT_DIR / "a.png")
+        w._write_sidecar(w.OUTPUT_DIR / "a.png.json",
+                         {"file": "a.png", "kind": "edit",
+                          "final_file_resolution": [4, 4]})
         (w.OUTPUT_DIR / "b.png").write_bytes(b"b")
         (w.OUTPUT_DIR / "unlisted.png").write_bytes(b"u")
         code, kind, data = call("/batch-zip", "POST", {"files": [
@@ -1351,7 +1367,7 @@ class ModelManagerTests(unittest.TestCase):
 
     def test_real_catalog_matches_installer_and_is_extensible(self):
         self.assertEqual(set(w.MODEL_PACKS),
-                         {"qwen_outpaint", "flux_fill_q6_k", "flux_fill_q8_0",
+                         {"qwen_outpaint", "qwen_edit", "flux_fill_q6_k", "flux_fill_q8_0",
                           "flux_fill_q3_k_s", "flux2_klein_4b", "ai_upscale",
                           "ai_background_removal"})
         for pack in w.MODEL_PACKS.values():
@@ -1546,7 +1562,7 @@ class EndpointTests(unittest.TestCase):
         self.assertEqual(call("/presets")[1]["presets"], [])
         models = call("/models")[1]
         self.assertFalse(models["available"])  # no install.json here
-        self.assertEqual(len(models["packs"]), 7)
+        self.assertEqual(len(models["packs"]), 8)
         self.assertEqual(call("/models/remove", "POST",
                               {"pack": "qwen_outpaint"})[0], 400)
         self.assertEqual(call("/set-wallpaper", "POST",
@@ -1601,14 +1617,18 @@ class NewFeatureUiTests(unittest.TestCase):
         self.assertEqual(set(entry), {"id", "file", "prompt", "prompt_sent",
                                       "prompt_route", "route", "output",
                                       "model", "model_label", "model_files",
-                                      "model_key", "qwen_variant", "passes",
+                                      "model_key", "edit_model_key", "edit_model_label",
+                                      "logo_model_key", "edit_plan",
+                                      "intermediate_label", "qwen_variant", "passes",
                                       "outpaint_passes", "app_version",
                                       "version", "seed", "mode",
                                       "timestamp", "source_name", "settings",
                                       "native_generation_resolution",
                                       "final_file_resolution",
                                       "transparent_file", "intermediate_file",
-                                      "output_dir", "exists"})
+                                      "output_dir", "exists", "result_id",
+                                      "generation_id", "parent_result_id",
+                                      "upscale_method", "wallpaper_state", "wallpaper_state_available"})
         self.assertEqual((entry["file"], entry["route"], entry["output"],
                           entry["seed"], entry["source_name"],
                           entry["exists"], entry["prompt"]),
@@ -2107,7 +2127,7 @@ class ToolWorkerTests(unittest.TestCase):
         result = Image.open(w.OUTPUT_DIR / info["file"])
         self.assertEqual(result.getpixel((0, 0)), (0, 0, 255))
         self.assertEqual(result.getpixel((400, 300)), (255, 0, 0))
-        self.assertTrue((w.OUTPUT_DIR / (info["file"] + ".json")).is_file())
+        self.assertTrue(w._sidecar_file(info["result_id"]).is_file())
         entries = w.load_history(w.APP_DATA_DIR, w.OUTPUT_DIR)
         self.assertEqual((entries[0]["route"], entries[0]["seed"]),
                          ("mask_edit", 5))
@@ -2219,7 +2239,8 @@ class ToolUiTests(unittest.TestCase):
         self.assertEqual((data["route"], data["output"]),
                          ("upscale", "upscale"))
         self.assertIn("RealESRGAN x4plus", data["note"])
-        self.assertIn("deterministic", data["note"])
+        self.assertIn("finished pixels only", data["note"])
+        self.assertEqual(data["upscale_plan"]["final_size"], [1600, 1200])
         self.assertIn("Native 3200x2400 (4x model), final file 1600x1200",
                       data["note"])
         data = route(action="upscale", input_size=[3754, 1056],

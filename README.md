@@ -1,6 +1,6 @@
-# PanGen 1.6-beta.1
+# PanGen 1.7-beta.1
 
-**AMD beta — untested on real AMD hardware.** This beta adds AMD profiles beside the Nvidia ones; Nvidia behaviour is 1.5 aside from cleaner profile names and the beta version. Later betas are manual — the updater only offers a newer full release, never a prerelease.
+**AMD beta — untested on real AMD hardware.** Six Nvidia/AMD 8/12/16 GB profiles; Nvidia matches stable 1.6.1, AMD 16 GB Qwen wallpaper/Edit is experimental, and AMD 12/8 GB stay Klein Edit. Betas are manual: this beta never installs stable over its own folder.
 
 One local workspace to **edit, create, extend, paint an area, AI-upscale,
 remove a background, and batch-generate** images on your own PC through
@@ -8,7 +8,8 @@ ComfyUI (background cutouts run on CPU). No subscription, no daily cap, and
 your photos never leave this PC.
 
 It is **not literally Gemini**. These are smaller local models:
-**FLUX.2 Klein 4B** for reference edits and text-to-image creation,
+**Qwen-Image 2.1** for smarter instruction edits (16 GB, plus an optional
+12 GB pack) or **FLUX.2 Klein 4B** for fast edits and text-to-image creation,
 **Qwen 2.1 Outpaint** for whole-scene wallpaper extension on 16 GB, and
 **FLUX.1 Fill** as the strip-by-strip / 8 GB extension pipeline and the
 painted-mask editor, **RealESRGAN / Remacri** for AI upscale, and
@@ -17,7 +18,7 @@ labelled in the app instead of hidden.
 
 ## The program
 
-Run **`PanGen-Setup-1.6-beta.1.exe`** to install or add models, then start
+Run **`PanGen-Setup-1.7-beta.1.exe`** to install or add models, then start
 **`PanGen.exe`**. It is **its own native Windows app** — a real
 program window, with no browser, no web page, and no browser engine
 inside it. Behind the scenes it starts ComfyUI (minimised, so its log is
@@ -32,8 +33,19 @@ generation reloads its model. **Stop PanGen.bat** remains only as a rescue
 if something is left behind by a crash. The backend serves JSON and image files to this program only;
 there is no page at its address to open.
 
+Setup finds an existing install by itself (1.5.1): an install beside
+Setup first, then the folder Setup registered last time — a custom
+folder on C: is remembered, no browsing — then the AppData defaults.
+The folder note names the installed version when Setup recorded one,
+refuses to downgrade a newer install or overwrite a stable or unproven
+folder, and a folder you pick by hand always wins. Numbering: AMD
+1.6-beta.1 existed first, then stable 1.5.1/1.6/1.6.1, so this beta is
+1.7-beta.1. Stable Setup refuses beta folders; beta Setup refuses stable
+ones. A portable beta folder is proved by its amd-* profile or beta-only
+install.json markers.
+
 PanGen was called Local Generator before 2026-12-14. Point
-**PanGen-Setup-1.6-beta.1.exe** at the same folder (an old AppData install is also
+**PanGen-Setup-1.7-beta.1.exe** at the same folder (an old AppData install is also
 detected and reused in place): `install.json`, ComfyUI, models,
 downloads, output and `app-data/` (history, saved prompts, batch queue)
 all stay where they are and finished models are skipped at exact size.
@@ -56,32 +68,7 @@ A missing or unwritable chosen folder is reported plainly and PanGen writes
 nowhere else until you change it or reset. The uninstaller never deletes a
 custom output folder.
 
-**Updates (1.5):** once per launch, after the main window is open and
-usable, PanGen makes one unauthenticated request to the public
-[panhead2016/PanGen](https://github.com/panhead2016/PanGen) latest-release
-endpoint and pops up only if a newer release is out — never in Setup or
-the uninstaller, never blocking opening, and silent on startup when
-offline, rate-limited, or already current. The popup shows the versions,
-the release title and a short cut of the notes, with **Update now**,
-**Later** (ask again next launch), **Skip this version** (only that one;
-a still-newer release asks again) and the full notes on GitHub. Update now
-refuses while a generation, batch or model download is running, downloads
-exactly `PanGen-Setup-<version>.exe` from that repo's own release address
-(every redirect hop judged), and runs it only after its exact size and
-SHA-256 match GitHub's API — no digest, no run. Setup's update mode
-(`--update "<folder>"`) waits for PanGen to close, replaces the program in
-that same folder only, detects the model packs already there and touches
-none of them, and reopens PanGen. ComfyUI, models and partial downloads,
-output, the chosen output folder, History, saved prompts, batch queue and
-`install.json` are kept; a ZIP install updates the same way and gains no
-shortcuts or registry entry it did not have. **Help & limits → About** has
-**Check for updates** (always answers, ignores Skip) and the startup tick;
-both settings live in `app-data/update-settings.json`. Privacy: the check
-is one ordinary GitHub request — IP address and PanGen's version in the
-User-Agent, no token, no identifiers, no telemetry. Setup is unsigned, so
-SmartScreen may warn the first time a downloaded Setup runs. 1.5 is the
-first version with the updater, so 1.4 will not pop up for 1.5; from 1.5
-onward it will.
+**Updates: betas are manual.** Once per launch PanGen makes one unauthenticated request to the public [panhead2016/PanGen](https://github.com/panhead2016/PanGen) latest-release endpoint, but this beta never pops up or downloads a stable Setup for its own folder. Stable 1.6/1.6.1 are older than 1.7-beta.1; a future newer stable is logged on startup and named plainly by **Help & limits → About → Check for updates**, with the way on: download a newer beta by hand for this install, or put stable in a different folder. About also has the startup tick. Privacy: one ordinary GitHub request — IP address and PanGen's version in the User-Agent, no token, no identifiers, no telemetry. Setup is unsigned, so SmartScreen may warn the first time a downloaded Setup runs. Anyone on 1.6-beta.1 should use this beta Setup by hand, not a stable update.
 
 Setup has model toggles, including **"FLUX.2 Klein 4B Edit + Create"**,
 **"Qwen 2.1 Outpaint"**, and **"FLUX.1 Fill Q6_K/Q8_0/Q3_K_S"**. The models
@@ -113,15 +100,16 @@ Profiles:
   the masked-edit model; Q8_0 may crawl or spill to system RAM (in a real
   16 GB test it was still on pass 1 of 16 after 300 seconds).
 - **Nvidia 12 GB** (RTX 3060 12GB): same edit-focused defaults as 8 GB — Klein,
-  AI Upscale and AI Background Removal ticked, FLUX Fill unticked, Qwen
-  disabled (17.6 GB of INT8 files before activations, so it stays 16 GB
-  only). Fill stays Q3_K_S: Q6_K is 9.86 GB before VAE/activations and
+  AI Upscale and AI Background Removal ticked, FLUX Fill unticked, and
+  **Qwen 2.1 Edit (12GB)** optional and unticked (17.29 GB, Edit and Just
+  the logo only at about 1 MP, slow, 32 GB RAM tested and 16 GB untested,
+  not yet run in PanGen on a real GPU; no Qwen wallpaper). Fill stays Q3_K_S: Q6_K is 9.86 GB before VAE/activations and
   would spill on 12 GB. The headroom goes into size instead — Create
   1248 square / 1632x912 landscape, Extend iPhone 896x1952, iPad
   1152x1536, ultrawide 2496x704, Mac 1632x1056, 16:9 1760x992 native
   (Safe = the 8 GB sizes), mask cap 1.25 MP, CPU text encoders, tiled
-  VAE, no ComfyUI --lowvram. Edit stays about 1 MP, same as 16 GB.
-  Untested on a real 3060 yet.
+  VAE, no ComfyUI --lowvram. Klein Edit stays about 1 MP; Qwen Edit is a 992 budget (Safe 768).
+  Untested on a real 3060 in PanGen yet.
 - **Nvidia 8 GB:** the edit-focused route — Klein, AI Upscale and AI Background
   Removal ticked, FLUX Q3_K_S unticked, and Qwen not offered at all, so
   a logo-editing install never downloads a wallpaper model or a Hugging
@@ -134,18 +122,21 @@ Profiles:
 - **AMD 16 GB (beta):** official ComfyUI AMD Windows portable, the same
   Qwen INT8 ConvRot + ausboss files as Nvidia 16 GB, Klein FP8, core
   tiled upscale and CPU BiRefNet. FLUX.1 Fill Q6_K is experimental and
-  unticked; Q8_0 is disabled. Qwen on a 16 GB AMD portable is unverified
-  — test Safe first and check the picture is not black.
+  unticked; Q8_0 is disabled. Qwen wallpaper and Qwen Edit/logo (same
+  INT8 trio, stable 16 GB sizes) are experimental and unverified on a
+  16 GB AMD portable — test Safe first and check the picture is not black.
 - **AMD 12 GB (beta):** Klein FP8 (CPU text encoder, tiled VAE), upscale
-  and CPU background removal. Fill Q3_K_S is experimental and unticked;
-  Qwen/Q6_K/Q8_0 are disabled.
+  and CPU background removal. Fill Q3_K_S is experimental and unticked.
+  No Qwen: Nvidia CUDA evidence does not prove Windows ROCm INT8, and no
+  credible single-card 12 GB AMD Qwen-Image 2.1 INT8 run was found, so
+  Edit/logo stay Klein. Q6_K/Q8_0 are disabled.
 - **AMD 8 GB (beta):** reduced Klein sizes (768 square, edits about
   0.6 MP), upscale capped at 32 MP final, and CPU background removal.
-  No Qwen and no Fill in beta.1.
+  No Qwen and no Fill in the AMD beta.
 
 AMD needs Windows 11, the latest AMD Adrenalin driver (reboot after
 installing it), and 32 GB of system RAM recommended. RX 7600/XT and
-RDNA2 or older are not supported by the beta.1 portable. Setup detects
+RDNA2 or older are not supported by the beta portable. Setup detects
 Nvidia with nvidia-smi first, then discrete AMD through DXGI; all six
 profiles — Nvidia 8 GB, Nvidia 12 GB, Nvidia 16 GB, AMD 8 GB, AMD 12 GB,
 AMD 16 GB — can be picked by hand. Changing vendor needs a fresh folder:
@@ -204,7 +195,7 @@ fixed size selected.
 | One image | **Paint an area** + a painted mask | **Masked edit** (FLUX.1 Fill), original size exact, original pixel-exact outside the feathered mask |
 | Image or batch | **Upscale** | **AI upscale**; one 32:9 frame defaults to exact 7680x2160, with 2x / full 4x / custom width, no prompt |
 | Image or batch | **Remove background** | **AI cutout or solid flood fill**, transparent PNG, no prompt |
-| Image or batch | **Just the logo** | **Klein isolates the main logo, then background removal**, one press; prompt optional, transparent PNG (empty margins trimmed by default), opaque Klein intermediate kept |
+| Image or batch | **Just the logo** | **The picked model (Qwen, 40 fixed steps, or Klein (fast), 4) isolates the main logo, then background removal**, one press; prompt optional, transparent PNG (empty margins trimmed by default), opaque intermediate kept and named for its model |
 
 The tools are explicit modes, never guessed from prompt wording, and the
 route note validates an upscale target before you press Generate.
@@ -212,12 +203,15 @@ route note validates an upscale target before you press Generate.
 Output sizes: Auto, Original size, iPhone 1320x2860, iPad 1320x1760,
 Ultrawide 3754x1056, Mac 3024x1964, **3840x2160**, 2560x1440, 1920x1080,
 Square, Landscape, and Portrait. The **Model** row under Output size always
-shows what will run before Generate: the Qwen/FLUX picker for Extend and
-Paint area (Qwen by default on 16GB), or the fixed model named for Edit,
-Create, Just the logo, Upscale and Remove background. Advanced holds Standard/Safe
+shows what will run before Generate: the wallpaper Qwen/FLUX picker for
+Extend, the separate Qwen / Klein (fast) picker for Whole image, Just the
+logo and an Auto edit, FLUX.1 Fill for Paint an area (Qwen and Klein cannot
+do a painted mask here), or the fixed model named for Create, Upscale and
+Remove background. Advanced holds Standard/Safe
 resolution, candidates, seed, steps, FLUX guidance, best-effort
 transparency, the ultrawide 7680 sizing checkbox, OOM fallback, and batch
-also-make frames. Blank steps means auto: **Qwen 25, FLUX Fill 28, Klein
+also-make frames. Blank steps means auto: **Qwen wallpaper 25 a stage,
+FLUX Fill 28, Qwen Edit fixed at 25, Qwen Just the logo fixed at 40, Klein
 fixed at 4** (distilled; a steps override only applies to Extend).
 
 ## Batch: a whole folder of photos
@@ -287,9 +281,28 @@ Honest batch limits:
 - There is no multiple-prompt batch. With no image, Candidates already
   covers several takes on one prompt.
 
-## Edit (FLUX.2 Klein reference edit)
+## Edit (Qwen or Klein)
 
-ComfyUI's official Klein 4B distilled image-edit graph: the reference is
+A visible **Model** picker after the edit modes and before the prompt,
+remembered separately for Whole image and Just the logo. **Qwen** is the
+base Qwen-Image 2.1 instruction editor in ComfyUI's official core graph —
+the exact INT8 trio (7.26 + 9.35 + 0.68 = 17.29 GB), no outpaint LoRA, no
+prompt enhancer, your instruction sent exactly as typed, CFG 1, Euler/simple,
+**25 fixed steps** (40 for Just the logo), a 32px grid and a pixel-budget
+resolution: Nvidia/AMD 16 GB Standard 1536 (about 2.36 MP), Safe 992;
+Nvidia 12 GB Standard 992, Safe 768. AMD 16 GB is experimental and untested. A computed 1024px side is stepped around, extreme shapes
+under a 128px short side are refused, and an out-of-VRAM Standard run
+retries once in Safe with the same seed and model. On 16 GB it uses the same Qwen
+pack as wallpapers — **zero new downloads when that pack is installed** — and the
+dynamic default when installed. On Nvidia 12 GB Whole image still defaults to
+Klein, while Just the logo defaults to Qwen once the optional pack is in.
+AMD 12 GB is Klein only (no credible Windows ROCm INT8 evidence for a
+single 12 GB card); 8 GB is Klein only (Qwen's text encoder alone is 9.35 GB). A missing
+explicit Qwen is a plain Models error, never a silent Klein. **Qwen Edit
+has not been run in PanGen on a real GPU yet.** A reused ComfyUI too old
+for `QwenImage21Cache` (v0.37+) is named plainly before anything runs.
+
+**Klein (fast)** is ComfyUI's official Klein 4B distilled image-edit graph: the reference is
 scaled inside the graph to about **1 MP on a 16px grid** (Safe 0.6 MP),
 ReferenceLatent conditioning, CFG 1, euler, **4 steps**, normal VAE decode.
 An out-of-VRAM run retries once at 0.6 MP. The final file is Lanczos-sized
@@ -297,7 +310,7 @@ back to the **exact original dimensions**; the UI pills and sidecar record
 the native size ComfyUI actually returned, not an estimate. Extreme shapes
 whose short side would fall below 128px at 1 MP are refused clearly.
 
-This is not inpainting. **Klein regenerates the whole frame** from your
+This is not inpainting. **Either model regenerates the whole frame** from your
 image as a reference, so untouched areas are not pixel-preserved and exact
 text, spelling, colours, faces, and fine detail can drift. Proofread logos
 letter by letter and judge at zoom. There are deliberately no strength,
@@ -306,8 +319,14 @@ support them meaningfully. Output is opaque; transparent input is
 flattened onto white and labelled, and the optional transparent download
 is a best-effort flood fill from a plain solid background only.
 
-The edit graph is ComfyUI's official template, implemented node for node
-and unit-tested, but it has **not been GPU-tested in this app yet**.
+Prompt tips: one clear instruction, name what to keep, and put exact
+words in quotes. The wallpaper steps override is ignored for Edit. Qwen's
+documented ratios stop at 16:9/9:16; PanGen deliberately does not add an
+invented aspect cap (ultrawide screenshots, panoramas and wide logos are
+real Edit work, the pixel budget stays fixed, and an out-of-VRAM run
+retries once in Safe), but shapes far beyond 16:9 are unverified and can
+drift or fail — judge one before batching them. Only the 128px short-side
+floor refuses a shape.
 
 ## Create
 
@@ -348,11 +367,11 @@ The specialised outpaint pipeline, not Klein:
   (pixel-exact beyond it), so the photo's rectangle does not show.
   Anything the crop cut off -- fingers, hair, clothing, furniture,
   buildings, landscape, on any edge -- is asked for completed naturally
-  on Original-prompt Qwen and FLUX; Training prompt and the v1 test
+  on Qwen v2 · Original and FLUX; Qwen v2 and the v1 test
   deliberately omit PanGen's extra instruction. The seam repair never erases that
   continuation. This is automatic, single and batch.
-- For Training prompt (the default), either leave the default alone or
-  describe the whole picture in your own words. For Original prompt,
+- For Qwen v2 (the default), either leave the default alone or
+  describe the whole picture in your own words. For Qwen v2 · Original,
   describe the background, for example "wooden dock, calm lake, green
   trees, overcast sky"; PanGen adds its edge-completion instruction.
 - Qwen extends the whole scene on a flat `#808080` pad, 32px grid, about
@@ -369,27 +388,26 @@ The specialised outpaint pipeline, not Klein:
   earlier one finished. The status line says the coverage and stage count
   before it starts; expect about a pass a stage. The v2 Qwen sizes below are
   the final stage (v1 always uses the Safe column), and the sidecar records every stage behind it.
-- **Three explicit Qwen routes on 16 GB.** **Qwen v2 · Training prompt —
-  staged whole-scene, ausboss prompt format** is the default after
+- **Three explicit Qwen routes on 16 GB.** **Qwen v2 — staged whole-scene** (ausboss's prompt format) is the default after
   real-GPU hard tests and changes only the words:
   a blank or untouched PanGen background default sends ausboss's trigger
   alone, while your own prompt is outer-trimmed and otherwise sent
   verbatim after `Scene:` (a description of the whole picture best matches
   the training captions), with no PanGen edge-completion instruction or
-  silent punctuation. **Qwen v2 · Original prompt — staged whole-scene
+  silent punctuation. **Qwen v2 · Original — staged whole-scene
   (v7)** is the manual fallback and keeps the exact development-v7/1.0
-  Current prompt, geometry, stages, seam and workflow. **Qwen v1 · Big zoom-out test — older LoRA for very
-  large extensions** uses the older 924-pair LoRA and training prompt
+  Current prompt, geometry, stages, seam and workflow. **Qwen v1 · Big zoom-out (test) — older LoRA for very
+  large extensions** uses the older 924-pair LoRA and ausboss's prompt
   format in one pass on the Safe canvas (about 1 MP; ultrawide 1920x544)
   for both Standard and Safe, so its generated area is softer and lower
   native resolution. The original photo is composited back through the
   same seam on every route. No route is silently substituted, and an
   out-of-memory Safe retry stays on the route you picked (v1, already on
-  its Safe canvas, is not retried identically). If Training prompt is
+  its Safe canvas, is not retried identically). If Qwen v2 is
   unavailable, an installed FLUX model is the default; v1 becomes
   default only if it is the only usable wallpaper route. Required files
   are checked per route, so a missing v1 LoRA does not make v2 missing.
-  A 1.0 window remembered on Current moves once to Training prompt;
+  A 1.0 window remembered on Current moves once to Qwen v2;
   later explicit model choices stay put, and History Rerun restores the
   exact internal route recorded for an old result. Progress, filenames,
   sidecars and History name the actual route, files, prompt sent, passes
@@ -431,16 +449,16 @@ photo composited back. Use the Upscale tool for a real AI upscale: a single
 **Just the logo (1.3).** Edit image, then **Just the logo**: drop a
 screenshot or photo of an existing logo, leave **Extra instructions
 (optional)** blank if you like, and press Generate once. Stage 1 is the
-official FLUX.2 Klein reference edit with a built-in extraction prompt
-(anything typed is added verbatim as extra instructions): Klein isolates
-only the complete main logo, centred and uncropped, on one plain flat key
+picked model — Qwen (same position, same size, fidelity first, 40 steps)
+or the official FLUX.2 Klein reference edit (centred, 4 steps) — with a
+built-in extraction prompt (anything typed is added verbatim as extra
+instructions), isolating only the complete main logo on one plain flat key
 colour. The key colour is not blindly green — PanGen measures how much
 saturated green, blue and magenta the source already contains (the same
 thresholds the key-screen cleanup uses) and asks for whichever is least
-present, so a green logo never gets a green screen. Klein generates at
-about 1 MP (Safe 0.6 MP, 4 steps) and is sized back to the exact original
+present, so a green logo never gets a green screen. Stage 1 is sized back to the exact original
 size; that opaque, untrimmed picture is kept beside the result as a
-fallback (**Klein intermediate (opaque)** on the card). Stage 2 removes
+fallback, named for the model that made it on the card. Stage 2 removes
 the background with the same shared cutout as Remove background: a
 confident green/blue/magenta key screen is cleaned up properly first
 (counters, glow and outline included); otherwise BiRefNet runs on CPU if
@@ -457,7 +475,7 @@ recorded seed, like every rerun), Delete (final PNG, sidecar, history row
 and intermediate together), batch ZIP and the chosen output folder all
 work as usual, and the card shows the transparent result on a
 checkerboard. Auto never routes here — an ordinary edit that mentions a
-logo stays an ordinary edit. The honest caveat: Klein redraws the whole
+logo stays an ordinary edit. The honest caveat: either model redraws the whole
 frame rather than cutting your pixels out, so this is not pixel-exact and
 exact text, spelling, colours and fine detail can drift. Proofread the
 result letter by letter at zoom. Raster PNG, never vector.
@@ -482,25 +500,28 @@ cancel, history, sidecar, and the compare slider all work. Text and faces
 inside the mask can still come out wrong, and a huge mask with little
 context is the hard case.
 
-**Upscale.** ComfyUI core `UpscaleModelLoader` + `ImageUpscaleWithModel`
-(tiles internally), plus an area `ImageScale` to the exact target under 4x.
-Every target starts from the same native 4x model pass. **One smaller 32:9
-frame defaults automatically to 7680x2160 ultrawide (exact)** — PanGen's own
-3754x1056 Extend result included, whether it arrives through Use as next
-input or as a dropped file — and the route note names that final file before
-Generate. **2x, the full native 4x, and a custom width** stay in the same
-dropdown, and a manual pick is respected for that input. iPhone, iPad and
-portrait frames still default to 2x. A batch also defaults to 2x, never
-7680 forced onto a mixed queue; picking 7680x2160 for a queue finishes each
-smaller 32:9 photo exactly and fails a non-32:9 photo alone. Over 4x is
-refused, never stretched; a final file over **64 MP** or a native 4x pass over **160 MP** is refused
-with the numbers, and in a batch one oversized photo fails alone. Models:
-**RealESRGAN x4plus** by default, **4x foolhardy Remacri** as an explicit
-non-commercial choice. No prompt, deterministic, so candidates and seed do
-not apply and no seed is invented for the filename. Transparency is
-Lanczos-sized and reattached, so cutout edges can halo slightly. It invents
-plausible detail, not true detail, and can look waxy or crunchy on faces
-and text.
+**Upscale.** ComfyUI core `UpscaleModelLoader` + `ImageUpscaleWithModel`,
+plus an area `ImageScale` to the exact target under 4x. **Since stable 1.6.1 / AMD 1.7-beta.1, a
+wallpaper PanGen made keeps full-resolution data** in local
+`app-data/result-data` (native frame, any previous stage, and a copy of your
+original photo; never leaving this PC), and upscaling that exact file renders
+each layer from its real source — the subject is never stretched from the
+shrunken copy in the finished file. A layer needing over 4x gets disclosed
+cascaded model passes; very large passes are tiled; the final cap is **64 MP** (32 MP on AMD 8 GB)
+and large targets need substantial RAM. Renamed/copied/moved exact files still
+match by ID, size and pixel hash; copies whose pixels changed (edits, resizes, JPEGs, most screenshots/clipboard),
+wallpapers made before that data existed and foreign pictures use the finished pixels only, and the route
+note says which. **One smaller 32:9 frame defaults to 7680x2160 exact**; 2x,
+full 4x and custom width stay, batches default to 2x and each photo is checked
+alone. **RealESRGAN x4plus** by default, **4x foolhardy Remacri** explicit and
+non-commercial. Beyond the seam feather the original is pixel-exact direct
+rendering; the feather is a blend and detail beyond the original is invented.
+Transparency is Lanczos-sized and reattached, so semi-transparent edges can
+halo slightly. Models shows the wallpaper-data total (several MB per Qwen
+wallpaper, FLUX can be more; 2,000 can be many GB, potentially tens) and can
+clear it. The output folder holds PNGs only; JSON sidecars live in app-data
+(a batch ZIP includes them inside the ZIP), and PanGen's own old sidecars are
+moved once with verified copies — foreign JSON is never touched.
 
 **Remove background.** Two methods. **AI cutout:** BiRefNet-general-lite
 ONNX on CPU in the app itself (no ComfyUI node, no VRAM), the author's
@@ -537,25 +558,28 @@ thumbnails are 160px or 900px in `app-data/thumbs/` (PNG when transparency
 must be preserved, JPEG when opaque), never 5,000 full PNG decodes.
 **Rerun / tweak** fills the prompt and settings back in (that result's
 seed, one candidate), **Use as input** loads the result itself, and
-**Wallpaper** sets it. Your original photo is deliberately **not** copied
-into history, so tweaking an Edit/Extend means adding the photo again.
+**Wallpaper** sets it. Since stable 1.6.1 / AMD 1.7-beta.1 a wallpaper original **is** copied into
+local app-data (never leaving this PC) so its upscale and Rerun can use the
+real photo; other tools copy no original, so tweaking those means adding the
+photo again. Clearing History is not a disk clear-out.
 **Delete**, on a result card or in History, asks once and then removes the
 history entry and the actual output PNG (with its sidecar, thumbnail and
-transparent companion or Just the logo Klein intermediate); **Remove record only** and **Clear history list**
+transparent companion or Just the logo stage-1 intermediate); **Remove record only** and **Clear history list**
 keep the PNGs. Only safe output-folder PNG names can be deleted this way —
 never inputs, models or anything outside `output/`.
 Removing a record or clearing the list never deletes an output PNG. A
 missing JSON file reads as empty; a corrupt one is first preserved beside
 it as a content-hashed `.corrupt-*.bak` backup that later writes do not
 overwrite. Output PNGs, sidecars and JSON writes are atomic, and new
-sidecars/History entries carry PanGen 1.6-beta.1; old entries keep their recorded version.
+sidecars/History entries carry PanGen 1.7-beta.1; old entries keep their recorded version.
 
 **Saved prompts** (`app-data/presets.json`) keep a name, the prompt, and
 the full current settings. Saving the same name replaces it; Apply and
 Delete are one click.
 
 **Models** lists every pack file by file — Qwen 2.1 Outpaint (about
-17.6 GB, five files including both LoRAs, 16 GB only), FLUX.1 Fill Q6_K / Q8_0 / Q3_K_S plus the shared FLUX
+17.6 GB, five files including both LoRAs, 16 GB only), Qwen 2.1 Edit
+(12GB) (the 17.29 GB base trio only, optional and unticked), FLUX.1 Fill Q6_K / Q8_0 / Q3_K_S plus the shared FLUX
 text encoders and VAE, FLUX.2 Klein 4B Edit + Create (about 12.5 GB),
 **AI Upscale** (RealESRGAN + Remacri, about 134 MB, ComfyUI
 `models/upscale_models/`), and **AI Background Removal**
@@ -632,7 +656,7 @@ canvases are guarded, solid-background flood fill votes on the whole border
 instead of trusting a subject in one corner, and background cancellation is
 checked before saving. The loopback backend rejects foreign browser origins
 and non-loopback hosts, serves only strict non-hidden output PNGs (no
-traversal or symlinks), and `/health` reports version 1.6-beta.1, build hash,
+traversal or symlinks), and `/health` reports version 1.7-beta.1, build hash,
 profile and startup/current config fingerprints.
 
 ## Licences
@@ -653,7 +677,7 @@ profile and startup/current config fingerprints.
   candidates to 1, and close and reopen PanGen after an OOM. On 8 GB, watch system
   RAM too; heavy disk swapping means close everything else.
 - **A model is missing:** open **Models** in the app and download the pack
-  there, or run `PanGen-Setup-1.6-beta.1.exe` again and turn on the exact
+  there, or run `PanGen-Setup-1.7-beta.1.exe` again and turn on the exact
   toggle the error names. Either way partials resume and finished files
   are skipped at exact size. If a newly downloaded model does not appear
   in the chooser, close and reopen PanGen; a newly installed
@@ -722,7 +746,7 @@ The local backend is smoke-tested over real HTTP, including that its root
 address answers JSON rather than a page and that `/ui-info` gives the
 native window the profile, model chooser, preset sizes and create plans.
 
-PanGen tests also cover all three Qwen route contracts and workflow JSON, portrait/landscape/square geometry across presets, partial/shared model state, ComfyUI queue/timeout fakes, 5,000-row/corrupt History, HTTP origin/output/thumbnail guards, seeds, flood fill, mask guards, atomic writes and 16-bit grayscale. Just the logo tests cover key-colour choice, the optional prompt, explicit-only routing, key cleanup with counters, fake BiRefNet, missing/erroring BiRefNet flood fallback, trim keeping every visible pixel, cancel between stages, attempts/seeds/OOM retry, validation before Klein, batch failure isolation, custom folder/History/ZIP/Delete, intermediate naming, and presets/settings. Training prompt's quality evidence is the real-GPU 1.0 hard tests that promoted it; Updater tests cover numeric version comparison (1.10 over 1.9), draft/prerelease/malformed releases, missing Setup or digest, redirect hosts, size and SHA-256 refusal, skip/settings, notes excerpts and the update command line against an in-process fake — no test release was published. 1.5 itself (including a real update handoff, Just the logo on a real 12 GB 3060) and the v1 route still need their own real Windows/GPU check. The 1.6-beta.1 AMD profiles are untested on real AMD hardware; automated tests cover six-profile logic, detection fixtures, vendor routing and HIP error strings, not a GPU run.
+PanGen tests also cover all three Qwen route contracts and workflow JSON, portrait/landscape/square geometry across presets, partial/shared model state, ComfyUI queue/timeout fakes, 5,000-row/corrupt History, HTTP origin/output/thumbnail guards, seeds, flood fill, mask guards, atomic writes and 16-bit grayscale. Just the logo tests cover key-colour choice, the optional prompt, explicit-only routing, key cleanup with counters, fake BiRefNet, missing/erroring BiRefNet flood fallback, trim keeping every visible pixel, cancel between stages, attempts/seeds/OOM retry, validation before Klein, batch failure isolation, custom folder/History/ZIP/Delete, intermediate naming, and presets/settings. Qwen v2's quality evidence is the real-GPU 1.0 hard tests that promoted it; Updater tests cover numeric version comparison (1.10 over 1.9), draft/prerelease/malformed releases, missing Setup or digest, redirect hosts, size and SHA-256 refusal, skip/settings, notes excerpts and the update command line against an in-process fake — no test release was published. 1.5 itself (including a real update handoff, Just the logo on a real 12 GB 3060) and the v1 route still need their own real Windows/GPU check. The 1.7-beta.1 AMD profiles are untested on real AMD hardware; automated tests cover six-profile logic, detection fixtures, vendor routing, updater refusals and HIP error strings, not a GPU run.
 
 Not yet verified on Windows: the native window itself (built on Linux,
 never run on a real PC yet) — its layout at real display scaling, the

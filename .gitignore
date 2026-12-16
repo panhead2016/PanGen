@@ -14,3 +14,5 @@ windows/payload.zip
 *.exe
 *.pdb
 *.zip
+.merge-1.7/
+packages/

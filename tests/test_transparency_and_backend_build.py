@@ -113,7 +113,7 @@ class ThumbnailTests(unittest.TestCase):
         return w.output_thumbnail(name, self.output, self.data)
 
     def test_transparent_previews_transparent_and_old_cache_is_ignored(self):
-        # The 12 GB PC case: the pre-fix 360px JPEG is sitting there, fresher
+        # the other install's case: the pre-fix 360px JPEG is sitting there, fresher
         # than the source, full of glitch bars.  No manual cache delete.
         _glitch_logo().save(self.output / "logo.png")
         self.thumbs.mkdir(parents=True)
@@ -229,7 +229,9 @@ class ThumbnailTests(unittest.TestCase):
                                  self.output, self.data)
         self.assertTrue(result["deleted_thumbnail"])
         self.assertEqual(list(self.thumbs.iterdir()), [])
-        self.assertEqual(list(self.output.iterdir()), [])
+        # 1.6.1: loose output JSON is never PanGen's to delete.
+        self.assertEqual(sorted(p.name for p in self.output.iterdir()),
+                         ["logo-transparent.png.json", "logo.png.json"])
 
 
 class AlphaPathTests(unittest.TestCase):

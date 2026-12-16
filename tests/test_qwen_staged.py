@@ -500,7 +500,7 @@ class OomRetryTests(unittest.TestCase):
         def fake_generate(source, preset, mode, prompt, seed, steps,
                           ultrawide_7680, progress, model=None,
                           cancel_event=None, **kw):
-            self.assertEqual(kw, {})       # no stages from the payload
+            self.assertEqual(set(kw), {"state_out"})  # no stages from the payload
             plan = w.qwen_outpaint_plan(source.size, preset, mode)
             calls.append((mode, plan["stage_count"], plan["frame_size"]))
             if len(calls) == 1:
