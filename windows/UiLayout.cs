@@ -189,12 +189,21 @@ public static class Ui
         if (b.Padding != Padding.Empty) b.Padding = Padding.Empty;
         b.AutoSize = false;
         var text = MeasureText(b, b.Text);
-        int width = text.Width + padding.Horizontal + Px(b, 8);
+        // MinimumSize is authored in logical units like padding.
+        // Honour it here: WinForms enforces it AFTER SetBounds, so a
+        // row that measured smaller placed the button at the right
+        // edge and the enforced size ran off the window (installer
+        // Install cut off, 2.0 on real Windows).
+        int width = Math.Max(text.Width + padding.Horizontal + Px(b, 8),
+            Px(b, b.MinimumSize.Width));
+        int height = Math.Max(Math.Max(text.Height, LineHeight(b)) + padding.Vertical + Px(b, 4),
+            Px(b, b.MinimumSize.Height));
         if (maxWidth > 0 && width > maxWidth)
             return new Size(Math.Max(1, maxWidth),
-                MeasureHeight(b, b.Text, Math.Max(1, maxWidth - padding.Horizontal))
-                + padding.Vertical);
-        return new Size(width, Math.Max(text.Height, LineHeight(b)) + padding.Vertical + Px(b, 4));
+                Math.Max(height,
+                    MeasureHeight(b, b.Text, Math.Max(1, maxWidth - padding.Horizontal))
+                    + padding.Vertical));
+        return new Size(width, height);
     }
 
     /// A label in a row: one line if it fits, otherwise the full row
