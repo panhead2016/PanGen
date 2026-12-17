@@ -31,27 +31,27 @@ namespace LocalGenerator;
 public static class Theme
 {
     /// The window itself.
-    public static readonly Color Bg = Color.FromArgb(19, 21, 29);
+    public static readonly Color Bg = Color.FromArgb(24, 26, 37);
     /// Cards and large panels, one step off the window.
-    public static readonly Color Panel = Color.FromArgb(26, 29, 39);
+    public static readonly Color Panel = Color.FromArgb(30, 32, 45);
     /// Controls sitting on the window or on a panel: buttons, task cards.
-    public static readonly Color Surface = Color.FromArgb(33, 36, 50);
+    public static readonly Color Surface = Color.FromArgb(37, 40, 56);
     /// Hover, icon tiles, the progress track: one step above Surface.
-    public static readonly Color Surface2 = Color.FromArgb(42, 46, 62);
+    public static readonly Color Surface2 = Color.FromArgb(42, 46, 64);
     /// Text/combo fields and picture wells, inset rather than lifted.
-    public static readonly Color Field = Color.FromArgb(22, 24, 34);
+    public static readonly Color Field = Color.FromArgb(33, 36, 51);
     /// The one border colour.  Subtle, but a real edge on every surface.
-    public static readonly Color Line = Color.FromArgb(53, 58, 77);
-    public static readonly Color Text = Color.FromArgb(238, 239, 246);
-    public static readonly Color Muted = Color.FromArgb(172, 177, 195);
+    public static readonly Color Line = Color.FromArgb(58, 63, 84);
+    public static readonly Color Text = Color.FromArgb(242, 243, 248);
+    public static readonly Color Muted = Color.FromArgb(168, 173, 190);
     /// Violet for borders, icons, focus and progress.  The solid
     /// primary-button violet is a shade deeper (NativeApi.cs), because
     /// this one is tuned to be read ON dark, not to carry white text.
-    public static readonly Color Accent = Color.FromArgb(151, 116, 240);
+    public static readonly Color Accent = Color.FromArgb(139, 92, 246);
     /// Selected cards, chips and notes: a violet tint, not a purple block.
-    public static readonly Color AccentSoft = Color.FromArgb(48, 40, 76);
+    public static readonly Color AccentSoft = Color.FromArgb(52, 42, 88);
     /// Text and icons on AccentSoft, and violet text anywhere dark.
-    public static readonly Color AccentText = Color.FromArgb(203, 187, 255);
+    public static readonly Color AccentText = Color.FromArgb(196, 172, 255);
 
     // Segoe UI Variable where Windows really has it, Segoe UI otherwise.
     // Probed once against the installed families, per style: GDI+ sees
@@ -82,6 +82,36 @@ public static class Theme
     {
         try { return new Font(bold ? BoldFamily : RegularFamily, size, bold ? FontStyle.Bold : FontStyle.Regular); }
         catch { return new Font("Segoe UI", size, bold ? FontStyle.Bold : FontStyle.Regular); }
+    }
+
+    private static readonly string? SemiboldFamily = PickNamed("Segoe UI Semibold", "Segoe UI Variable Text Semibold");
+    private static string? PickNamed(params string[] wanted)
+    {
+        try
+        {
+            using var installed = new InstalledFontCollection();
+            foreach (var name in wanted)
+                foreach (var family in installed.Families)
+                    if (family.Name.Equals(name, StringComparison.OrdinalIgnoreCase)
+                        && family.IsStyleAvailable(FontStyle.Regular))
+                        return family.Name;
+        }
+        catch { }
+        return null;
+    }
+
+    /// Exact pixel size (E1 main window, NativeE1.cs).  Semibold where
+    /// Windows has it, bold otherwise -- the mockup's 600-weight labels.
+    public static Font FontPx(float px, bool bold = false, bool semibold = false)
+    {
+        try
+        {
+            if (semibold && SemiboldFamily != null)
+                return new Font(SemiboldFamily, px, FontStyle.Regular, GraphicsUnit.Pixel);
+            return new Font(bold || semibold ? BoldFamily : RegularFamily, px,
+                bold || semibold ? FontStyle.Bold : FontStyle.Regular, GraphicsUnit.Pixel);
+        }
+        catch { return new Font("Segoe UI", px, bold || semibold ? FontStyle.Bold : FontStyle.Regular, GraphicsUnit.Pixel); }
     }
 
     // The two pieces of window chrome WinForms will not theme for us:

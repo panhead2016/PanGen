@@ -75,8 +75,12 @@ public static class Ui
         foreach (var host in hosts) Repaint(host);
     }
 
-    /// Logical 96-DPI units to this control's device pixels.
-    public static int Px(Control c, int logical) => LayoutLogic.Px(c.DeviceDpi, logical);
+    /// Logical 96-DPI units to this control's device pixels.  Inside
+    /// the E1 main window the design scale rules instead of DPI
+    /// (NativeE1.cs); dialogs and Setup keep real DPI.
+    public static int Px(Control c, int logical) =>
+        E1.Unit(c) is { } unit ? (int)Math.Round(logical * unit)
+            : LayoutLogic.Px(c.DeviceDpi, logical);
 
     public static Padding Pad(Control c, int all) => new(Px(c, all));
 
@@ -128,8 +132,8 @@ public static class Ui
             if (applied) return;
             applied = true;
             if (minWidth > 0)
-                form.MinimumSize = new Size(Px(form, minWidth), Px(form, minHeight));
-            form.ClientSize = new Size(Px(form, width), Px(form, height));
+                form.MinimumSize = new Size(LayoutLogic.Px(form.DeviceDpi, minWidth), LayoutLogic.Px(form.DeviceDpi, minHeight));
+            form.ClientSize = new Size(LayoutLogic.Px(form.DeviceDpi, width), LayoutLogic.Px(form.DeviceDpi, height));
             // WinForms centred the unscaled window; centre the scaled
             // one too (Wine at 150/200% showed it right/down of centre).
             if (form.StartPosition == FormStartPosition.CenterScreen)

@@ -43,7 +43,7 @@ public sealed class PanToggle : Button
             TextFormatFlags.VerticalCenter | TextFormatFlags.NoPrefix | TextFormatFlags.EndEllipsis);
         int w = PanPaint.Px(this, 50), h = PanPaint.Px(this, 28);
         var track = new Rectangle(Width - px - w, (Height - h) / 2, w, h);
-        PanPaint.Surface(g, track, h / 2f, _on ? PanPaint.Primary : Theme.Field, _on ? PanPaint.PrimaryLine : Theme.Line, 1f);
+        PanPaint.Surface(g, track, h / 2f, _on ? PanPaint.Primary : Theme.Surface, _on ? PanPaint.PrimaryLine : Theme.Line, 1f);
         int d = h - PanPaint.Px(this, 6);
         using var brush = new SolidBrush(Color.White);
         g.FillEllipse(brush, _on ? track.Right - d - PanPaint.Px(this, 3) : track.X + PanPaint.Px(this, 3), track.Y + (h - d) / 2, d, d);
@@ -73,11 +73,15 @@ public sealed class PanCheckBox : Button
     {
         var g = e.Graphics; g.SmoothingMode = SmoothingMode.AntiAlias;
         PanPaint.FillBackdrop(g, this);
+        bool card = Height >= PanPaint.Px(this, 30);
+        if (card)
+            PanPaint.Surface(g, ClientRectangle, PanPaint.Scale(this, 6f), Theme.Surface, Theme.Line,
+                Math.Max(1f, PanPaint.Scale(this, 1f)));
         int box = PanPaint.Px(this, 18);
-        var rect = new Rectangle(PanPaint.Px(this, 6), (Height - box) / 2, box, box);
+        var rect = new Rectangle(PanPaint.Px(this, card ? 13 : 6), (Height - box) / 2, box, box);
         PanPaint.Surface(g, rect, PanPaint.Scale(this, 4f),
-            _on ? PanPaint.Primary : Theme.Field,
-            _on ? PanPaint.PrimaryLine : Theme.Line, 1.2f);
+            _on ? PanPaint.Primary : Theme.Surface,
+            _on ? Theme.Accent : Theme.Line, Math.Max(1f, PanPaint.Scale(this, 1f)));
         if (_on)
         {
             using var pen = new Pen(Color.White, Math.Max(1.6f, PanPaint.Scale(this, 2f)));
@@ -97,81 +101,81 @@ public sealed class PanCheckBox : Button
     }
 }
 
-/// Toolbar / playful button: icon animates on hover (gear spins, clock
-/// winds back, box bounces, skillet wiggles), whole button lifts.
+/// E1 toolbar / primary button: plain text, no icon glyphs (the
+/// Output folder button keeps the mockup's little folder), subtle
+/// lift on hover and press, nothing else moving.
 public sealed class PanPlayButton : Button
 {
     private readonly string _icon;
-    private readonly System.Windows.Forms.Timer _timer = new() { Interval = 16 };
-    private float _phase;
     private bool _hover, _pressed;
     public bool Active;
     public bool Primary;
+    /// The violet-outlined Output folder button.
+    public bool VioletOutline;
     public PanPlayButton(string text, string icon)
     {
         Text = text; _icon = icon; Font = Theme.Font(10.5f, bold: true);
         BackColor = Theme.Panel; ForeColor = Theme.Text; Cursor = Cursors.Hand;
         FlatStyle = FlatStyle.Flat; FlatAppearance.BorderSize = 0; AutoSize = false;
-        TextAlign = ContentAlignment.MiddleLeft;
-        // Sizing only (Ui.ButtonSize): reserve the painted icon
-        // (12 + 22 + 10) plus air, or a row measures text alone and
-        // the label is squeezed/cut off (installer Install, 2.0).
-        Padding = new Padding(44, 8, 14, 8);
+        TextAlign = ContentAlignment.MiddleCenter;
+        Padding = new Padding(16, 8, 16, 8);
         SetStyle(ControlStyles.UserPaint | ControlStyles.AllPaintingInWmPaint | ControlStyles.OptimizedDoubleBuffer | ControlStyles.ResizeRedraw, true);
         DoubleBuffered = true;
-        _timer.Tick += (_, _) =>
-        {
-            _phase += 0.09f;
-            if (_phase >= 1f) { _phase = 1f; _timer.Stop(); }
-            Invalidate();
-        };
-        MouseEnter += (_, _) => { _hover = true; if (PanMotion.Enabled) { _phase = 0; _timer.Start(); } Invalidate(); };
-        MouseLeave += (_, _) => { _hover = false; _pressed = false; _timer.Stop(); _phase = 0; Invalidate(); };
+        MouseEnter += (_, _) => { _hover = true; Invalidate(); };
+        MouseLeave += (_, _) => { _hover = false; _pressed = false; Invalidate(); };
         MouseDown += (_, _) => { _pressed = true; Invalidate(); };
         MouseUp += (_, _) => { _pressed = false; Invalidate(); };
-        Disposed += (_, _) => _timer.Dispose();
     }
     protected override void OnPaint(PaintEventArgs e)
     {
         var g = e.Graphics; g.SmoothingMode = SmoothingMode.AntiAlias;
         PanPaint.FillBackdrop(g, this);
-        int lift = PanMotion.Enabled && _hover && !_pressed ? PanPaint.Px(this, 2) : 0;
+        int lift = PanMotion.Enabled && Enabled && _hover && !_pressed ? PanPaint.Px(this, 1) : 0;
         var bounds = new Rectangle(0, -lift, Width, Height);
-        Color fill = !Enabled ? (Primary ? Color.FromArgb(54, 48, 82) : PanPaint.DisabledFill)
-            : Primary ? (_pressed ? PanPaint.PrimaryPressed : _hover ? PanPaint.PrimaryHover : PanPaint.Primary)
-            : Active ? Theme.AccentSoft : _hover ? Theme.Surface2 : Theme.Panel;
-        PanPaint.Surface(g, bounds, PanPaint.Scale(this, 7f), fill,
-            Primary ? PanPaint.PrimaryLine : Active ? PanPaint.AccentLine : fill, 1f);
-        int iconSize = PanPaint.Px(this, 22);
-        var iconRect = new Rectangle(PanPaint.Px(this, 12), (Height - iconSize) / 2 - lift, iconSize, iconSize);
-        float p = PanMotion.Enabled ? _phase : 0;
-        var state = g.Save();
-        float cx = iconRect.X + iconRect.Width / 2f, cy = iconRect.Y + iconRect.Height / 2f;
-        g.TranslateTransform(cx, cy);
-        switch (_icon)
+        float radius = PanPaint.Scale(this, Primary ? 8f : 7f);
+        if (Primary)
         {
-            case "settings": g.RotateTransform(180f * p); break;
-            case "history": g.RotateTransform(-360f * p); break;
-            case "models": g.TranslateTransform(0, -PanPaint.Px(this, 5) * (float)Math.Sin(Math.PI * p)); break;
-            case "skillet": g.RotateTransform(14f * (float)Math.Sin(2 * Math.PI * p)); break;
+            Color fill = !Enabled ? E1.GenerateOff
+                : _pressed ? PanPaint.PrimaryPressed : _hover ? PanPaint.PrimaryHover : PanPaint.Primary;
+            PanPaint.Surface(g, bounds, radius, fill, null);
+            TextRenderer.DrawText(g, Text, Font, bounds,
+                Enabled ? Color.White : E1.GenerateOffText,
+                TextFormatFlags.VerticalCenter | TextFormatFlags.HorizontalCenter | TextFormatFlags.NoPrefix | TextFormatFlags.EndEllipsis);
         }
-        g.TranslateTransform(-cx, -cy);
-        if (_icon != "") PanIcons.Draw(g, _icon == "settings" ? "sliders" : _icon == "models" ? "model" : _icon,
-            iconRect, Primary ? Color.White : Active ? Theme.AccentText : Theme.Text, Math.Max(1.4f, PanPaint.Scale(this, 1.7f)));
-        g.Restore(state);
-        if (_icon == "")
+        else if (VioletOutline)
         {
-            TextRenderer.DrawText(g, Text, Font, new Rectangle(0, -lift, Width, Height),
-                Theme.Text, TextFormatFlags.VerticalCenter | TextFormatFlags.HorizontalCenter | TextFormatFlags.NoPrefix);
+            PanPaint.Surface(g, bounds, radius,
+                _pressed ? Theme.Surface : Theme.Surface2, Theme.Accent,
+                Math.Max(1f, PanPaint.Scale(this, 1.5f)));
+            // The mockup's folder glyph, at its place: centre x=44
+            // design, 38 wide (22/19 logical).
+            int w = PanPaint.Px(this, 19), h = (int)(w * 0.74f);
+            int x = PanPaint.Px(this, 22) - w / 2, y = (Height - h) / 2 - lift;
+            using var pen = new Pen(Theme.AccentText, Math.Max(1.2f, PanPaint.Scale(this, 1.5f)))
+                { StartCap = LineCap.Round, EndCap = LineCap.Round, LineJoin = LineJoin.Round };
+            int tab = PanPaint.Px(this, 3);
+            using (var path = PanPaint.Path(new RectangleF(x, y + tab, w, h - tab), PanPaint.Scale(this, 2.5f)))
+                g.DrawPath(pen, path);
+            g.DrawLines(pen, new[]
+            {
+                new PointF(x + 1, y + tab), new PointF(x + 1, y),
+                new PointF(x + w * 0.42f, y), new PointF(x + w * 0.52f, y + tab),
+            });
+            int tx = PanPaint.Px(this, 41);
+            TextRenderer.DrawText(g, Text, Font,
+                new Rectangle(tx, -lift, Math.Max(1, Width - tx), Height), Theme.Text,
+                TextFormatFlags.VerticalCenter | TextFormatFlags.NoPrefix | TextFormatFlags.EndEllipsis);
         }
         else
         {
-            int x = iconRect.Right + PanPaint.Px(this, 10);
-            TextRenderer.DrawText(g, Text, Font, new Rectangle(x, -lift, Math.Max(1, Width - x - PanPaint.Px(this, 8)), Height),
-                !Enabled ? PanPaint.DisabledText : Primary ? Color.White : Theme.Text,
-                TextFormatFlags.VerticalCenter | TextFormatFlags.NoPrefix | TextFormatFlags.EndEllipsis);
+            PanPaint.Surface(g, bounds, radius,
+                !Enabled ? PanPaint.DisabledFill : _pressed ? Theme.Surface : _hover ? Theme.Surface : PanPaint.Backdrop(this),
+                Theme.Line, Math.Max(1f, PanPaint.Scale(this, 1f)));
+            TextRenderer.DrawText(g, Text, Font, bounds,
+                Enabled ? Theme.Text : PanPaint.DisabledText,
+                TextFormatFlags.VerticalCenter | TextFormatFlags.HorizontalCenter | TextFormatFlags.NoPrefix | TextFormatFlags.EndEllipsis);
         }
-        if (Focused && ShowFocusCues) PanPaint.FocusRing(g, this, PanPaint.Scale(this, 7f), Theme.Accent);
+        if (Focused && ShowFocusCues) PanPaint.FocusRing(g, this, radius, Theme.Accent);
     }
 }
 
@@ -193,9 +197,9 @@ public sealed class PanProgressTile : Control
     {
         var g = e.Graphics; g.SmoothingMode = SmoothingMode.AntiAlias;
         PanPaint.FillBackdrop(g, this);
-        PanPaint.Surface(g, ClientRectangle, PanPaint.Scale(this, 7f), Theme.Surface, Queued ? Theme.Line : PanPaint.AccentLine, 1.5f);
-        using var big = Theme.Font(16f, bold: true);
-        using var small = Theme.Font(9.5f);
+        PanPaint.Surface(g, ClientRectangle, PanPaint.Scale(this, 9f), Theme.Surface, Queued ? Theme.Line : Theme.Accent, Math.Max(1f, PanPaint.Scale(this, 1.5f)));
+        using var big = E1.Unit(this) is { } u ? Theme.FontPx((float)(20 * u), bold: true) : Theme.Font(16f, bold: true);
+        using var small = E1.Unit(this) is { } u2 ? Theme.FontPx((float)(13 * u2)) : Theme.Font(9.5f);
         string head = Queued ? "Queued" : $"{Percent:0}%";
         TextRenderer.DrawText(g, head, big, new Rectangle(0, Height / 2 - PanPaint.Px(this, 34), Width, PanPaint.Px(this, 30)),
             Theme.Text, TextFormatFlags.HorizontalCenter | TextFormatFlags.NoPrefix);

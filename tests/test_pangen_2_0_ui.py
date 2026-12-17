@@ -13,7 +13,7 @@ class PanGen20(unittest.TestCase):
                   "UpscaleChoiceAsync","ShowResultMenu","ShowDetail",
                   "AddProgressTile","ShowToast"]:
             self.assertIn(s, app)
-        for s in ["settings","history","models","skillet","PanProgressTile","PanFavorites"]:
+        for s in ["PanProgressTile","PanFavorites","VioletOutline"]:
             self.assertIn(s, ui)
         self.assertNotIn('"Just the logo"', app)
         # No results search bar (History search stays).
@@ -32,31 +32,30 @@ class PanGen20(unittest.TestCase):
         self.assertNotIn("ComboBox _upscaleScale", app)
         self.assertNotIn("ComboBox _upscaleModel", app)
         self.assertNotIn("ComboBox _backgroundMethod", app)
-        # Every remaining select is capped, never pane-width.
-        for cap in ["Math.Min(S(380), width)", "Math.Min(S(480),width)",
-                    "field == _resolution ? 360"]:
-            self.assertIn(cap, app)
-        self.assertIn("Math.Min(S(660), width)", inst)
-        self.assertNotIn("_output.SetBounds(x, y + more.Height + S(7), width", app)
-        # D2: top toolbar, no sidebar; version is small subtext.
-        self.assertIn("_toolbarButtons", app)
-        self.assertIn("_overflowButton", app)
-        self.assertIn("Saved prompts and Help & limits", app)
-        self.assertNotIn("_sidebarButtons", app)
-        self.assertIn("int toolbar = S(56)", app)
-        # Best quality is a desktop checkbox, not a phone switch.
+        # E1: mockup measurements, left panel, no drawers, no tab icons.
+        e1 = self.read("windows/NativeE1.cs")
+        for name in ["3823", "2128", "D(132)", "D(900)", "D(62)", "D(828)",
+                     "_outputFolderButton", "ShowOutputFolderDialog",
+                     '"Training prompt"', '"Other sizes"', "_promptCard",
+                     "LayoutAdvanced(width)"]:
+            self.assertIn(name, app + e1)
+        self.assertNotIn("Saved prompts and Help & limits", app)
+        self.assertNotIn('PanPlayButton("History", "history")', app)
+        self.assertIn("plain-text tab", api)
         self.assertIn('PanCheckBox _bestQuality', app)
         self.assertIn("class PanCheckBox", self.read("windows/Native20.cs"))
-        # Task icon hover animations, honouring the switch.
-        for name in ["_animTimer", 'case "wallpaper":', 'case "edit":',
-                     'case "create":', 'case "upscale":', "PanMotion.Enabled"]:
-            self.assertIn(name, api)
-        # Best quality grouped with Generate, honest per task.
-        for name in ["_generateGroup", "BestQualityApplies",
-                     "On = Qwen best", "Off = Klein fast", "Off = FLUX Fill",
-                     "Qwen pack missing"]:
+        for name in ["BestQualityApplies", "On = Qwen best", "Off = Klein fast",
+                     "Off = FLUX Fill", "Qwen pack missing", "_bestCard"]:
             self.assertIn(name, app)
-        self.assertNotIn("_actions.AlignRight = true", app)
+        # E1 QA: no duplicate route bar under the Generate hint, no
+        # middot tech chain or half-clipped sliver at the panel bottom;
+        # labelled ADVANCED controls, then TECHNICAL DETAIL.
+        self.assertNotIn("Wrapped(_routeNote", app)
+        self.assertNotIn("profile  ·  ComfyUI", app)
+        for name in ["GenerateHint()", 'Section("ADVANCED")',
+                     'Section("TECHNICAL DETAIL")', "DetailLines",
+                     "viewport - y < D(420)", "Block(_backendCaption"]:
+            self.assertIn(name, app)
     def test_installer_spec(self):
         inst = self.read("windows/Installer.cs")
         for s in ["Welcome to","1 — Where it lives","2 — Graphics card (auto-detected)",

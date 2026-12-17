@@ -55,24 +55,23 @@ and are not the stable download.
    launch and first generation are slower while models load. Closing
    the window stops both again and frees your VRAM.
 5. **Pick a job in the top toolbar, then press Generate.** Wallpaper,
-   Edit, Create and Upscale are tabs across the top; History, Models
-   and Settings are on the right, with Saved prompts and Help & limits
-   in the **More** menu. **Best quality** is a checkbox in the same group
-   as the **Generate** button, under the controls: ticked = Qwen best,
-   unticked = Klein fast for Edit/Create/Cut out a logo, and unticked =
-   FLUX Fill for Wallpaper (the note under it says which, and it hides
-   where it cannot change
-   the model — Upscale, Paint an area, Remove background, and profiles
-   with no Qwen for that job). Forcing a specific model lives in
-   **More options**. A missing model refuses plainly — nothing is
-   quietly substituted.
+   Edit, Create and Upscale are plain-text tabs across the top (no tab
+   icons); **Output folder** (violet outline), History, Models,
+   Settings and Help & limits are on the right. Controls live in a
+   fixed left panel, results on the right. Every size and option is
+   visible in labelled sections — no More drawers; the panel scrolls
+   to the technical detail below Generate. **Best quality** is a
+   checkbox card above **Generate**: ticked = Qwen best, unticked =
+   Klein fast for Edit/Create/Cut out a logo, and unticked = FLUX Fill
+   for Wallpaper (the note says which, and it hides where it cannot
+   change the model). The real model picker is in **Options**. A
+   missing model refuses plainly — nothing is quietly substituted.
    - **Wallpaper** — drop in a photo, choose iPhone, iPad, Ultrawide,
-     Mac or More sizes, and PanGen generates the scene outward. Your
+     Mac or an Other sizes chip, and PanGen generates the scene outward. Your
      photo is never cropped, and the original is composited back.
    - **Edit** — Change something, **Cut out a logo** (transparent logo
      in one go), Paint an area, or Remove background.
-   - **Create** — type words, pick Square, Tall or Wide (more sizes in
-     More options).
+   - **Create** — type words, pick a size card or chip.
    - **Upscale** — drop in an image and pick the 2x, 4x, 7680 wide or
      Custom width pill, then the RealESRGAN or Remacri pill.
      Every finished image also has an **Upscale** button in its detail
@@ -80,7 +79,7 @@ and are not the stable download.
 6. **Drop things in.** The drop area says **"Drop an image or a whole
    folder here"** — or drag over the whole window and drop anywhere.
    Ctrl+V pastes a photo too (text still wins inside a text box).
-7. **Find your pictures.** Results are small previews in a grid; a
+7. **Find your pictures.** Results are big cards in a grid; a
    progress tile appears the moment you press Generate (batch shows
    queued tiles and a count), and a finished image pops in top-left
    with a **NEW** badge, a toast, a taskbar flash and an optional ding
@@ -242,28 +241,27 @@ Profiles:
 ## Pick the job first
 
 Four tasks organise the top toolbar: **Wallpaper**, **Edit**,
-**Create**, and **Upscale** tabs, with History / Models / Settings on
-the right and Saved prompts / Help & limits in the **More** menu. There
-is no sidebar. Only that job's controls appear, in a denser controls
-row above a full-width results grid, with a status bar along the
-bottom (Ready, output folder, GPU profile). Wallpaper has iPhone /
-iPad / Ultrawide / Mac pills (the rest under More), the general
-background prompt filled in when the box is empty, and the **Best
-quality** checkbox beside Generate. Hovering a toolbar tab animates
-its icon (Wallpaper expands, the Edit pencil scribbles, Create sparkles twinkle, Upscale arrows expand) unless
-animations are off in Settings. Edit contains
-four modes in a 2x2 grid: Change something,
-**Cut out a logo** (transparent PNG, one go), Paint an area, and Remove
-background (transparent PNG). Create starts from a prompt and does not
-use an image. Upscale shows only its target and model. Auto prompt
-routing, native-resolution detail, seeds, steps and other technical
-controls live under **More options**; the short summary above
-Generate always says what will actually run. Drop, paste, or pick an
-image or folder. Results accumulate image-first, with a before/after
-slider where it applies — drag the divider, double-click or press **+**
-to zoom (up to 5x), then drag to pan. **Use as next input**, **Set as
-wallpaper**, **Save a copy**, and **Open output folder** stay on every
-result.
+**Create**, and **Upscale** plain-text tabs, with **Output folder**,
+History, Models, Settings and Help & limits on the right. Controls
+sit in a fixed-width left panel in labelled sections (Your image,
+Size, prompt, Options, Best quality, Generate), big result cards fill
+the right, and a status bar along the bottom shows Ready, the output
+folder and the GPU profile. Every size the task offers is a card or a
+chip, all visible; the background prompt is a collapsed Default /
+Training prompt row with Saved and Edit… (Edit expands it in place);
+Attempts, Seed, Resolution and the real Model picker are in Options,
+and steps, guidance, checks and Auto are in the open below Generate —
+the panel scrolls, nothing hides in a drawer. Hover is a subtle lift
+only, unless animations are off in Settings. Edit contains four modes
+in a 2x2 grid: Change something, **Cut out a logo** (transparent PNG,
+one go), Paint an area, and Remove background (transparent PNG).
+Create starts from a prompt and does not use an image. Upscale shows
+only its target and model. Drop, paste, or pick an image or folder.
+Results accumulate newest first, with a before/after slider where it
+applies — drag the divider, double-click or press **+** to zoom (up to
+5x), then drag to pan. **Upscale**, **Open** and **···** stay on every
+card; Use as next input, Set as wallpaper and Save a copy are in the
+inspector and right-click menu.
 
 PNG, JPG, WebP, BMP, GIF and TIFF sources all preview as the actual
 picture — in the image area, batch queue, Paint area, and before/after.

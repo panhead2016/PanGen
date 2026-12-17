@@ -741,11 +741,10 @@ Check(Logic.ChooseInstallDir("exe", true, "old", true, "new", true) == "exe"
           && src.Contains("LayoutProgressIfGeometryChanged();")
           && src.Contains("if (_progress.Text != progressText)"),
           "geometry gates for generation and Setup ticks; changed text only; cards cached by width/DPI/count");
-    Check(src.Contains("Best quality") && src.Contains("Specific model (wallpaper)")
-          && src.Contains("Specific model (Edit / Create / Cut out a logo)")
+    Check(src.Contains("Best quality") && src.Contains("_optionsLabel")
           && src.Contains("ApplyBestQuality")
           && !src.Contains("fixed for Create"),
-          "2.0 Best quality checkbox main screen, specific models in More options");
+          "E1 Best quality card, real model picker in Options");
     Check(src.Contains("\"7680 wide\"") && src.Contains("7680 × 2160 exact")
           && src.Contains("Full native pass")
           && src.Contains("Custom width") && src.Contains("ApplyUpscaleDefault();")
@@ -756,10 +755,9 @@ Check(Logic.ChooseInstallDir("exe", true, "old", true, "new", true) == "exe"
     Check(src.Contains("_generateGroup") && src.Contains("BestQualityApplies")
           && src.Contains("On = Qwen best") && src.Contains("Off = Klein fast")
           && src.Contains("Off = FLUX Fill") && src.Contains("Qwen pack missing")
-          && src.Contains("Math.Min(S(380), width)")
-          && src.Contains("Math.Min(S(480),width)")
-          && src.Contains("_toolbarButtons") && src.Contains("_overflowButton") && !src.Contains("_sidebarButtons") && src.Contains("PanCheckBox _bestQuality"),
-          "D2 2.0: capped selects, top toolbar no sidebar, Best quality grouped with Generate and honest per task");
+          && src.Contains("D(900)") && src.Contains("D(132)") && src.Contains("D(828)")
+          && src.Contains("_toolbarButtons") && src.Contains("_outputFolderButton") && !src.Contains("_sidebarButtons") && src.Contains("PanCheckBox _bestQuality"),
+          "E1 2.0: mockup measurements, left panel, Best quality card above Generate and honest per task");
     Check(src.Contains("RemoveOldLaunchers") && src.Contains("RemoveOldShortcuts")
           && src.Contains("OldUninstallKey") && src.Contains("Uninstall\\PanGen"),
           "Setup cleans its own old launcher, shortcuts and Apps entry");
@@ -772,14 +770,37 @@ Check(Logic.ChooseInstallDir("exe", true, "old", true, "new", true) == "exe"
     var composer = SourceSlice("private void LayoutComposerCore()", "private readonly List<(Label Label");
     var sizeDetail = SourceSlice("private void UpdateSizeDetail()", "// ---- input");
     Check(composer.Contains("var placed = new HashSet<Control>();")
-          && composer.Contains("if (!placed.Contains(c)) c.Visible = false;")
+          && composer.Contains("if (!placed.Contains(c) && !(_fieldHosts.TryGetValue(c, out var h) && placed.Contains(h)))")
           && !composer.Contains("{ b.Visible = false;")
-          && composer.IndexOf("if (!placed.Contains(c))", StringComparison.Ordinal)
-             > composer.IndexOf("_routeNote.Visible = true;", StringComparison.Ordinal)
+          && composer.IndexOf("if (!placed.Contains(c)", StringComparison.Ordinal)
+             > composer.IndexOf("int extra = LayoutAdvanced(width);", StringComparison.Ordinal)
           && composer.Contains("focused.Focus();")
           && composer.Contains("_leftScroll.ScrollTo(scrollY);")
           && composer.Contains("text.Select("),
           "composer hides only what it did not place, at the end; focus, caret and scroll restored");
+    // E1 QA, 2026-12-16: the hint under Generate already said "Add an
+    // image to generate", and a route bar under it said it again,
+    // with a middot tech chain and a half-clipped sentence at the
+    // panel bottom.  One immediate status now (a real problem whole
+    // and wrapped, never buried), then labelled ADVANCED controls
+    // and TECHNICAL DETAIL that never start in a bottom sliver.
+    var advanced = SourceSlice("private int LayoutAdvanced(int width)", "private bool _layingOutRight;");
+    Check(!src.Contains("Wrapped(_routeNote")
+          && src.Contains("private string GenerateHint()")
+          && src.Contains("_routeKind == NativeNoteKind.Error && _routeText != \"\"")
+          && composer.Contains("viewport - y < D(420)")
+          && composer.Contains("y = viewport + D(48);")
+          && src.Contains("Section(\"ADVANCED\")") && src.Contains("Section(\"TECHNICAL DETAIL\")")
+          && advanced.Contains("Header(_advancedLabel);") && advanced.Contains("Header(_technicalLabel);")
+          && advanced.Contains("Block(_routeCaption, (_routeNote, showRoute));")
+          && advanced.Contains("Block(_sizeCaption, (_sizeDetail, showSize));")
+          && advanced.Contains("Block(_backendCaption, (_routeDetail, showBackend));")
+          && advanced.IndexOf("Header(_advancedLabel);", StringComparison.Ordinal)
+             < advanced.IndexOf("Header(_technicalLabel);", StringComparison.Ordinal)
+          && src.Contains("private static string DetailLines(string text)")
+          && src.Contains("Klein model: {NativeJson.Str")
+          && !src.Contains("profile  ·  ComfyUI"),
+          "E1 below Generate: no duplicate route bar, labelled ADVANCED/TECHNICAL DETAIL, no clipped sliver, one fact per line");
     Check(sizeDetail.Contains("LayoutComposerIfGeometryChanged();")
           && !sizeDetail.Contains("\n        LayoutComposer();")
           && src.Contains("task == \"wallpaper\" && _prompt.Text != NativeTasks.BackgroundPrompt")
@@ -910,13 +931,13 @@ Check(Logic.ChooseInstallDir("exe", true, "old", true, "new", true) == "exe"
           && src.Contains("NativeJobLookup.Transient")
           && src.Contains("Pause after this photo")
           && src.Contains("7680 × 2160 (exact ultrawide)")
-          && src.Contains("Image(); Sizes(); Model(); Prompt(46);")
+          && src.Contains("Image(); Sizes(); Prompt(); Options();")
           && src.Contains("RefreshPendingRerunBanner")
           && src.Contains("ui-state.json")
           && src.Contains("Clipboard.ContainsText()"),
-          "release guards: double Generate, running mutations, one Setup, transient resume, pause, model before prompt");
-    Check(src.Contains("Section(\"Output folder\")")
-          && src.Contains("FitLabel(_outputFolderLabel")
+          "release guards: double Generate, running mutations, one Setup, transient resume, pause, E1 panel order");
+    Check(src.Contains("_outputFolderButton")
+          && src.Contains("ShowOutputFolderDialog")
           && src.Contains("FolderBrowserDialog")
           && src.Contains("\"/output-folder\"")
           && src.Contains("Reset to default")
@@ -935,18 +956,18 @@ Check(Logic.ChooseInstallDir("exe", true, "old", true, "new", true) == "exe"
     // apply and none that do not, and a card that keeps the opaque
     // intermediate beside the transparent final.
     Check(src.Contains("(\"logo\", \"Cut out a logo\", \"Transparent PNG, one go\")")
-          && src.Contains("Grid(_editModeButtons, 4, 44, 8);")
+          && src.Contains("modes as 2x2 cards")
           && !src.Contains("Grid(_editModeButtons, 3,")
           && src.Contains("Extra instructions (optional)")
           && src.Contains("Leave blank, or add anything specific…")
           && src.Contains("NativeUi.Check(\"Trim empty transparent margins\")")
           && src.Contains("{stage1} isolates the logo, then PanGen removes the background. {stage1} redraws the whole frame, so proofread spelling and colours.")
-          && src.Contains("else if (editMode == \"logo\") { EditModel(); Prompt(46); Logo(); }")
+          && src.Contains("else if (editMode == \"logo\") { Prompt(); Logo(); }")
           && src.Contains("((ResponsiveCheckBox)_trimLogo).FitHeight();"),
           "Cut out a logo: edit-mode row, optional instructions, trim tick and caveat measured in the main flow");
     Check(src.Contains("kind is \"edit\" or \"create\" or \"extend\" or \"mask_edit\" or \"logo\"")
           && src.Contains("if (kind is \"edit\" or \"create\") checks.Add(_transparent);")
-          && src.Contains(", then background removal — picked for Cut out a logo.")
+          && src.Contains("EditModelContext() != null")
           && src.Contains("Cut out a logo  ·  transparent PNG  ·  ")
           && src.Contains("NativeTasks.RequiresPrompt(routeKind)")
           && src.Contains("RememberPrompt();")
@@ -961,7 +982,7 @@ Check(Logic.ChooseInstallDir("exe", true, "old", true, "new", true) == "exe"
           && src.Contains("Cut out a logo: Edit, then Cut out a logo.")
           && src.Contains("proofread the result letter by letter at zoom"),
           "logo card, compare, History filter and Help: intermediate kept, no stretched before, drift caveat");
-    Check(src.Contains("class PanPromptHost") && src.Contains("Place(_promptHost,")
+    Check(src.Contains("class PanPromptHost") && src.Contains("Put(_promptHost,")
           && src.Contains("_box.BorderStyle = BorderStyle.None;"),
           "the prompt is a real TextBox in a rounded padded host, not a square frame");
 }

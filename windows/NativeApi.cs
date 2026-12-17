@@ -351,6 +351,8 @@ public sealed class NativeImagePreview : Control
 {
     private Bitmap? _image;
     private bool _transparent;
+    public bool IsNew;
+    public bool Favorite;
 
     public NativeImagePreview()
     {
@@ -375,19 +377,42 @@ public sealed class NativeImagePreview : Control
 
     protected override void OnPaint(PaintEventArgs e)
     {
-        base.OnPaint(e);
-        if (_image == null || ClientSize.Width <= 0 || ClientSize.Height <= 0) return;
-        var scale = Math.Min((double)ClientSize.Width / _image.Width,
-            (double)ClientSize.Height / _image.Height);
-        int w = Math.Max(1, (int)Math.Round(_image.Width * scale));
-        int h = Math.Max(1, (int)Math.Round(_image.Height * scale));
-        var rect = new Rectangle((ClientSize.Width - w) / 2, (ClientSize.Height - h) / 2, w, h);
         var g = e.Graphics;
-        if (_transparent) NativeImages.DrawCheckerboard(g, rect, Ui.Px(this, 16));
-        g.InterpolationMode = InterpolationMode.HighQualityBicubic;
-        g.PixelOffsetMode = PixelOffsetMode.Half;
-        g.CompositingQuality = CompositingQuality.HighQuality;
-        g.DrawImage(_image, rect);
+        g.SmoothingMode = SmoothingMode.AntiAlias;
+        PanPaint.FillBackdrop(g, this);
+        PanPaint.Surface(g, ClientRectangle, PanPaint.Scale(this, 6f),
+            BackColor.A > 0 ? BackColor : Theme.Field, null);
+        if (_image != null && ClientSize.Width > 0 && ClientSize.Height > 0)
+        {
+            var scale = Math.Min((double)ClientSize.Width / _image.Width,
+                (double)ClientSize.Height / _image.Height);
+            int w = Math.Max(1, (int)Math.Round(_image.Width * scale));
+            int h = Math.Max(1, (int)Math.Round(_image.Height * scale));
+            var rect = new Rectangle((ClientSize.Width - w) / 2, (ClientSize.Height - h) / 2, w, h);
+            var oldClip = g.Clip;
+            using (var path = PanPaint.Path(ClientRectangle, PanPaint.Scale(this, 6f))) g.SetClip(path);
+            if (_transparent) NativeImages.DrawCheckerboard(g, rect, Ui.Px(this, 16));
+            g.InterpolationMode = InterpolationMode.HighQualityBicubic;
+            g.PixelOffsetMode = PixelOffsetMode.Half;
+            g.CompositingQuality = CompositingQuality.HighQuality;
+            g.DrawImage(_image, rect);
+            g.Clip = oldClip;
+        }
+        if (IsNew)
+        {
+            using var f = E1.Unit(this) is { } u ? Theme.FontPx((float)(13 * u), bold: true) : Theme.Font(8.5f, bold: true);
+            var r = new Rectangle(PanPaint.Px(this, 8), PanPaint.Px(this, 8), PanPaint.Px(this, 58), PanPaint.Px(this, 26));
+            PanPaint.Surface(g, r, PanPaint.Scale(this, 5f), PanPaint.Primary, null);
+            TextRenderer.DrawText(g, "NEW", f, r, Color.White,
+                TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter | TextFormatFlags.NoPrefix);
+        }
+        if (Favorite)
+        {
+            using var f = E1.Unit(this) is { } u ? Theme.FontPx((float)(18 * u), bold: true) : Theme.Font(13f, bold: true);
+            TextRenderer.DrawText(g, "★", f,
+                new Rectangle(Width - PanPaint.Px(this, 40), PanPaint.Px(this, 6), PanPaint.Px(this, 34), PanPaint.Px(this, 34)),
+                Color.Gold, TextFormatFlags.HorizontalCenter | TextFormatFlags.NoPrefix);
+        }
     }
 
     protected override void Dispose(bool disposing)
@@ -540,14 +565,14 @@ internal static class PanPaint
     // The solid violet, primary buttons and the skillet tile only.
     // Deeper than Theme.Accent so white text on it is 5.4:1, and its
     // hover is a step lighter rather than a different colour.
-    internal static readonly Color Primary = Color.FromArgb(117, 83, 207);
-    internal static readonly Color PrimaryHover = Color.FromArgb(124, 90, 214);
-    internal static readonly Color PrimaryPressed = Color.FromArgb(104, 73, 188);
+    internal static readonly Color Primary = Color.FromArgb(139, 92, 246);
+    internal static readonly Color PrimaryHover = Color.FromArgb(150, 106, 250);
+    internal static readonly Color PrimaryPressed = Color.FromArgb(124, 78, 226);
     internal static readonly Color PrimaryLine = Color.FromArgb(141, 110, 228);
     // Selected, hovered/pressed: the AccentSoft tint breathing a little.
     internal static readonly Color AccentHover = Color.FromArgb(56, 47, 87);
     internal static readonly Color AccentPressed = Color.FromArgb(43, 36, 69);
-    internal static readonly Color AccentLine = Color.FromArgb(128, 103, 205);
+    internal static readonly Color AccentLine = Color.FromArgb(139, 92, 246);
     // Danger is red text on a normal surface, never a red block; the
     // fill only warms up under the pointer.
     internal static readonly Color DangerLine = Color.FromArgb(99, 66, 76);
@@ -558,7 +583,7 @@ internal static class PanPaint
     internal static readonly Color DisabledLine = Color.FromArgb(45, 49, 64);
     internal static readonly Color DisabledText = Color.FromArgb(152, 157, 175);
 
-    internal static float Scale(Control c, float logical) => logical * c.DeviceDpi / 96f;
+    internal static float Scale(Control c, float logical) => logical * (float)(E1.Unit(c) ?? c.DeviceDpi / 96.0);
     internal static int Px(Control c, int logical) => Ui.Px(c, logical);
 
     internal static Color Blend(Color a, Color b, float t) => Color.FromArgb(
@@ -773,9 +798,9 @@ public sealed class PanButton : Button
         {
             // Readable, not vanished: Generate greyed out mid-job still
             // says Generate.
-            fill = _primary ? Color.FromArgb(54, 48, 82) : PanPaint.DisabledFill;
-            line = _primary ? Color.FromArgb(72, 64, 104) : PanPaint.DisabledLine;
-            text = _primary ? Color.FromArgb(190, 184, 212)
+            fill = _primary ? E1.GenerateOff : PanPaint.DisabledFill;
+            line = _primary ? E1.GenerateOff : PanPaint.DisabledLine;
+            text = _primary ? E1.GenerateOffText
                 : _danger ? Color.FromArgb(192, 148, 154) : PanPaint.DisabledText;
         }
         else if (_primary)
@@ -803,8 +828,9 @@ public sealed class PanButton : Button
             fill = pressed ? PanPaint.Blend(BackColor, Color.Black, 0.10f)
                 : hover ? PanPaint.Blend(BackColor, Color.White, 0.08f) : BackColor;
 
-        float radius = PanPaint.Scale(this, 9f);
-        PanPaint.Surface(g, ClientRectangle, radius, fill, line,
+        float radius = PanPaint.Scale(this, 6f);
+        int lift = PanMotion.Enabled && Enabled && hover && !pressed ? PanPaint.Px(this, 1) : 0;
+        PanPaint.Surface(g, new Rectangle(0, -lift, Width, Height), radius, fill, line,
             Math.Max(1f, PanPaint.Scale(this, 1f)));
         // Air inside the edge, more on the side the text hangs from
         // (Advanced is a left-aligned toggle).  Ui.ButtonSize already
@@ -816,7 +842,7 @@ public sealed class PanButton : Button
         int l = PanPaint.Px(this, left ? 14 : 8), r = PanPaint.Px(this, right ? 14 : 8);
         int v = PanPaint.Px(this, 3);
         TextRenderer.DrawText(g, Text, Font,
-            new Rectangle(l, v, Math.Max(1, Width - l - r), Math.Max(1, Height - v * 2)),
+            new Rectangle(l, v - lift, Math.Max(1, Width - l - r), Math.Max(1, Height - v * 2)),
             text, TextFormatFlags.WordBreak | TextFormatFlags.NoPrefix | PanPaint.Align(TextAlign));
         if (Focused && ShowFocusCues)
             PanPaint.FocusRing(g, this, radius, _primary ? Theme.AccentText : Theme.Accent);
@@ -961,107 +987,25 @@ public sealed class PanTaskButton : Button
 
     protected override void OnPaint(PaintEventArgs e)
     {
+        // E1: a plain-text tab.  No icon, no detail line -- the picked
+        // tab is a violet-tinted pill, the rest are quiet text, and
+        // hover is a subtle lift only.
         var g = e.Graphics;
         g.SmoothingMode = SmoothingMode.AntiAlias;
         PanPaint.FillBackdrop(g, this);
         int Px(int v) => PanPaint.Px(this, v);
-        var (fill, line) = PanPaint.Selectable(_active, Enabled, _state);
-        // Lift on hover, settle on press -- painted, never laid out,
-        // so neighbours never move.
         int lift = !PanMotion.Enabled || !Enabled ? 0
-            : _state.Pressed ? -Px(1) : _state.Hover ? Px(2) : 0;
-        // Sidebar tasks are plain text until picked: selected gets
-        // the violet fill, hover a whisper, no heavy boxes.
-        if (!_active && Enabled && !_state.Hover && !_state.Pressed)
-        { fill = Theme.Panel; line = Theme.Panel; }
-        else if (!_active && Enabled) line = fill;
+            : _state.Pressed ? -Px(1) : _state.Hover ? Px(1) : 0;
         float radius = PanPaint.Scale(this, 7f);
-        PanPaint.Surface(g, new Rectangle(0, -lift, Width, Height), radius, fill, line,
-            Math.Max(1f, PanPaint.Scale(this, _active ? 1.25f : 1f)));
-
-        // D2 top-toolbar tab: at tab height the detail line and dot
-        // drop away, the icon tile shrinks, and the label centres --
-        // same button, same hover animation, desktop proportions.
-        bool tab = Height < Px(52);
-        int tile = tab ? Math.Max(Px(24), Height - Px(12))
-            : Math.Max(Px(28), Math.Min(Px(42), Height - Px(20)));
-        var tileBounds = new Rectangle(Px(tab ? 8 : 14), (Height - tile) / 2 - lift, tile, tile);
-        PanPaint.Surface(g, tileBounds, PanPaint.Scale(this, 6f),
-            !Enabled ? Color.FromArgb(36, 38, 52)
-                : _active ? Color.FromArgb(66, 54, 104)
-                : _state.Hover ? Color.FromArgb(51, 56, 75) : Theme.Panel);
-        int iconInset = Px(tab ? 5 : 9);
-        var iconBounds = new Rectangle(tileBounds.X + iconInset,
-            tileBounds.Y + iconInset, tile - iconInset * 2, tile - iconInset * 2);
-        var iconState = g.Save();
-        if (PanMotion.Enabled && Enabled && _state.Hover && !_state.Pressed)
-        {
-            // p is one smooth 0..1..0 pulse per hover cycle.
-            float p = (float)Math.Sin(Math.PI * _animPhase);
-            float wave = (float)Math.Sin(2 * Math.PI * _animPhase);
-            float cx = iconBounds.X + iconBounds.Width / 2f;
-            float cy = iconBounds.Y + iconBounds.Height / 2f;
-            g.TranslateTransform(cx, cy);
-            switch (Icon)
-            {
-                case "wallpaper":
-                    // The frame expands sideways and slides.
-                    g.TranslateTransform(Px(2) * wave, 0);
-                    g.ScaleTransform(1f + 0.20f * p, 1f + 0.08f * p);
-                    break;
-                case "edit":
-                    // The pencil scribbles.
-                    g.TranslateTransform(Px(2) * wave, Px(1) * p);
-                    g.RotateTransform(13f * wave);
-                    break;
-                case "create":
-                    // Sparkles twinkle.
-                    float twinkle = 0.88f + 0.30f * p;
-                    g.ScaleTransform(twinkle, twinkle);
-                    g.RotateTransform(9f * wave);
-                    break;
-                case "upscale":
-                    // The arrows push outward.
-                    float expand = 1f + 0.26f * p;
-                    g.ScaleTransform(expand, expand);
-                    break;
-            }
-            g.TranslateTransform(-cx, -cy);
-        }
-        PanIcons.Draw(g, Icon, iconBounds,
-            !Enabled ? PanPaint.DisabledText
-                : _active ? Theme.AccentText : Color.FromArgb(190, 182, 218),
-            Math.Max(1.3f, PanPaint.Scale(this, 1.7f)));
-        g.Restore(iconState);
-
-        int x = tileBounds.Right + Px(tab ? 8 : 12);
-        int width = Math.Max(1, Width - Px(tab ? 8 : 14) - x);
-        // The dot lives on the title line, so only the title gives up
-        // room for it; the detail below keeps the full width, and
-        // picking a card never reflows its text.
-        int titleWidth = Math.Max(1, width - (tab ? 0 : Px(18)));
-        int title = Math.Max(Px(14), PanPaint.TextHeight(g, Text, Font, titleWidth,
-            TextFormatFlags.SingleLine | TextFormatFlags.EndEllipsis));
-        using var detailFont = Theme.Font(9f);
-        int detail = tab ? 0 : PanPaint.TextHeight(g, _detail, detailFont, width, TextFormatFlags.WordBreak);
-        int gap = detail > 0 ? Px(2) : 0;
-        // Even a compact 58px card must hold a title and two detail
-        // lines; taller cards just get the air back, centred.
-        detail = Math.Min(detail, Math.Max(0, Height - Px(4) - title - gap));
-        int y = Math.Max(Px(2), (Height - title - gap - detail) / 2) - lift;
-        TextRenderer.DrawText(g, Text, Font, new Rectangle(x, y, titleWidth, title),
-            !Enabled ? PanPaint.DisabledText : _active || _state.Hover ? Theme.Text : PanPaint.SoftText,
+        if (_active || _state.Hover || _state.Pressed)
+            PanPaint.Surface(g, new Rectangle(0, -lift, Width, Height), radius,
+                _active ? Theme.AccentSoft : Theme.Surface,
+                _active ? Theme.Accent : Theme.Line,
+                Math.Max(1f, PanPaint.Scale(this, 1f)));
+        TextRenderer.DrawText(g, Text, Font, new Rectangle(0, -lift, Width, Height),
+            !Enabled ? PanPaint.DisabledText : _active || _state.Hover ? Theme.Text : Theme.Muted,
             TextFormatFlags.SingleLine | TextFormatFlags.EndEllipsis | TextFormatFlags.NoPrefix
-                | TextFormatFlags.VerticalCenter);
-        if (detail > 0)
-            TextRenderer.DrawText(g, _detail, detailFont,
-                new Rectangle(x, y + title + gap, width, detail),
-                !Enabled ? Color.FromArgb(132, 137, 154)
-                    : _active ? Color.FromArgb(190, 185, 212) : Theme.Muted,
-                TextFormatFlags.WordBreak | TextFormatFlags.EndEllipsis | TextFormatFlags.NoPrefix);
-        if (_active && !tab)
-            PanPaint.Dot(g, this, Width - Px(15), y + title / 2f,
-                Enabled ? Theme.Accent : PanPaint.DisabledText);
+                | TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter);
         if (Focused && ShowFocusCues) PanPaint.FocusRing(g, this, radius, Theme.Accent);
     }
 }
@@ -1117,14 +1061,15 @@ public sealed class PanChoiceButton : Button
         var (fill, line) = PanPaint.Selectable(_active, Enabled, _state);
         float radius = PanPaint.Scale(this, 7f);
         PanPaint.Surface(g, ClientRectangle, radius, fill, line,
-            Math.Max(1f, PanPaint.Scale(this, _active ? 1.25f : 1f)));
+            Math.Max(1f, PanPaint.Scale(this, _active ? 1.5f : 1f)));
 
-        // Room for the dot is reserved on both sides, picked or not,
+        // Room reserved both sides is reserved on both sides, picked or not,
         // so a centred name never shifts when it is chosen.
         int width = Math.Max(1, Width - Px(22));
         int detailWidth = Math.Max(1, Width - Px(16));
         int title = PanPaint.TextHeight(g, Text, Font, width, TextFormatFlags.WordBreak);
-        using var detailFont = Theme.Font(9f);
+        using var detailFont = Font.Unit == GraphicsUnit.Pixel
+            ? Theme.FontPx(Math.Max(7f, Font.Size * 0.8f)) : Theme.Font(9f);
         int detail = PanPaint.TextHeight(g, _detail, detailFont, detailWidth, TextFormatFlags.WordBreak);
         int gap = detail > 0 ? Px(2) : 0;
         int room = Math.Max(1, Height - Px(6));
@@ -1149,12 +1094,9 @@ public sealed class PanChoiceButton : Button
             TextRenderer.DrawText(g, _detail, detailFont,
                 new Rectangle((Width - detailWidth) / 2, y + title + gap, detailWidth, detail),
                 !Enabled ? Color.FromArgb(132, 137, 154)
-                    : _active ? Color.FromArgb(190, 185, 212) : Theme.Muted,
+                    : _active ? Theme.AccentText : Theme.Muted,
                 TextFormatFlags.WordBreak | TextFormatFlags.EndEllipsis | TextFormatFlags.NoPrefix
                     | TextFormatFlags.HorizontalCenter);
-        if (_active)
-            PanPaint.Dot(g, this, Width - Px(12), Px(12),
-                Enabled ? Theme.Accent : PanPaint.DisabledText);
         if (Focused && ShowFocusCues) PanPaint.FocusRing(g, this, radius, Theme.Accent);
     }
 }
@@ -1524,7 +1466,7 @@ internal sealed class PanComboBox : ComboBox
     // Ui.FieldHeight the layout reserved for it.
     private void SizeItems()
     {
-        int height = Ui.LineHeight(this) + Ui.Px(this, 10);
+        int height = E1.Unit(this) != null ? Ui.Px(this, 32) : Ui.LineHeight(this) + Ui.Px(this, 10);
         if (ItemHeight != height) ItemHeight = height;
     }
 
@@ -1584,20 +1526,17 @@ internal sealed class PanComboBox : ComboBox
         int x = Width - button;
         using (var field = new SolidBrush(Theme.Field))
             g.FillRectangle(field, ClientRectangle);
-        int inset = PanPaint.Px(this, 10);
+        int inset = PanPaint.Px(this, 12);
         TextRenderer.DrawText(g,
             SelectedIndex >= 0 ? GetItemText(Items[SelectedIndex]) ?? "" : Text, Font,
             new Rectangle(inset, 0, Math.Max(1, x - inset - PanPaint.Px(this, 4)), Height),
             Enabled ? Theme.Text : PanPaint.DisabledText,
             TextFormatFlags.SingleLine | TextFormatFlags.EndEllipsis | TextFormatFlags.NoPrefix
                 | TextFormatFlags.VerticalCenter);
-        using (var fill = new SolidBrush(Enabled && (_hover || DroppedDown) ? Theme.Surface : Theme.Field))
-            g.FillRectangle(fill, x, 0, button, Height);
+
         float lineWidth = Math.Max(1f, PanPaint.Scale(this, 1f));
-        using (var seam = new Pen(Theme.Line, lineWidth))
-            g.DrawLine(seam, x, PanPaint.Scale(this, 5f), x, Height - PanPaint.Scale(this, 5f));
         float cx = x + button / 2f, cy = Height / 2f;
-        float w = PanPaint.Scale(this, 4.5f), h = PanPaint.Scale(this, 2.4f);
+        float w = PanPaint.Scale(this, 5.5f), h = PanPaint.Scale(this, 3f);
         using (var chevron = new Pen(Enabled ? Theme.Muted : PanPaint.DisabledText,
                    Math.Max(1.2f, PanPaint.Scale(this, 1.6f)))
                { StartCap = LineCap.Round, EndCap = LineCap.Round, LineJoin = LineJoin.Round })
@@ -1605,11 +1544,10 @@ internal sealed class PanComboBox : ComboBox
             {
                 new PointF(cx - w, cy - h), new PointF(cx, cy + h), new PointF(cx + w, cy - h),
             });
-        using var border = new Pen(!Enabled ? PanPaint.DisabledLine
+        PanPaint.Surface(g, ClientRectangle, PanPaint.Scale(this, 6f), Color.Transparent,
+            !Enabled ? PanPaint.DisabledLine
             : Focused || DroppedDown ? Theme.Accent
             : _hover ? PanPaint.HoverLine : Theme.Line, lineWidth);
-        g.DrawRectangle(border, lineWidth / 2, lineWidth / 2,
-            Width - lineWidth, Height - lineWidth);
     }
 }
 
@@ -1780,21 +1718,21 @@ public sealed class NativeCard : Panel
         g.SmoothingMode = SmoothingMode.AntiAlias;
         PanPaint.FillBackdrop(g, this);
         int lift = PanMotion.Enabled && _hover ? PanPaint.Px(this, 2) : 0;
-        PanPaint.Surface(g, new Rectangle(0,-lift,Width,Height), PanPaint.Scale(this, 14f),
-            BackColor.A > 0 ? BackColor : Theme.Panel,
+        PanPaint.Surface(g, new Rectangle(0,-lift,Width,Height), PanPaint.Scale(this, 9f),
+            Theme.Surface,
             IsNew ? Theme.Accent : _hover ? PanPaint.HoverLine : Theme.Line,
-            Math.Max(1f, PanPaint.Scale(this, IsNew ? 2.5f : 1f)));
+            Math.Max(1f, PanPaint.Scale(this, IsNew ? 1.5f : 1f)));
         if (IsNew)
         {
-            using var f = Theme.Font(8.5f, bold: true);
-            var r = new Rectangle(PanPaint.Px(this,8), PanPaint.Px(this,8)-lift, PanPaint.Px(this,44), PanPaint.Px(this,22));
-            PanPaint.Surface(g, r, r.Height/2f, PanPaint.Primary, null);
+            using var f = E1.Unit(this) is { } u ? Theme.FontPx((float)(13 * u), bold: true) : Theme.Font(8.5f, bold: true);
+            var r = new Rectangle(PanPaint.Px(this,18), PanPaint.Px(this,18)-lift, PanPaint.Px(this,58), PanPaint.Px(this,26));
+            PanPaint.Surface(g, r, PanPaint.Scale(this, 5f), PanPaint.Primary, null);
             TextRenderer.DrawText(g, "NEW", f, r, Color.White, TextFormatFlags.HorizontalCenter|TextFormatFlags.VerticalCenter|TextFormatFlags.NoPrefix);
         }
         if (Favorite)
         {
             using var f = Theme.Font(13f, bold: true);
-            TextRenderer.DrawText(g, "⭐", f, new Rectangle(Width-PanPaint.Px(this,34), PanPaint.Px(this,4)-lift, PanPaint.Px(this,30), PanPaint.Px(this,28)),
+            TextRenderer.DrawText(g, "★", f, new Rectangle(Width-PanPaint.Px(this,34), PanPaint.Px(this,4)-lift, PanPaint.Px(this,30), PanPaint.Px(this,28)),
                 Color.Gold, TextFormatFlags.HorizontalCenter|TextFormatFlags.NoPrefix);
         }
     }
