@@ -129,10 +129,15 @@ public sealed class NativeMainForm : Form
     private readonly PanCheckBox _bestQuality = new("Best quality");
     private readonly Label _bestQualityNote;
     private readonly PanCheckBox _favoritesOnly = new("Favorites");
-    private readonly BufferedPanel _detailPanel = new() { Visible = false, BackColor = Theme.Panel };
     private NativeCard? _selectedCard;
-    private readonly Label _toast;
-    private readonly System.Windows.Forms.Timer _toastTimer = new() { Interval = 6000 };
+    // F1b: the green Complete! banner above Results, its ~6 second
+    // timer and short fade, and how many images landed in this burst.
+    private readonly PanCompleteBanner _complete = new() { Visible = false };
+    private readonly System.Windows.Forms.Timer _completeTimer = new() { Interval = 6000 };
+    private readonly System.Windows.Forms.Timer _completeFade = new() { Interval = 30 };
+    private NativeCard? _completeCard;
+    private int _completeCount;
+    private long _completeSoundAt;
     private PanProgressTile? _progressTile;
     private readonly List<PanProgressTile> _queuedTiles = new();
     private HashSet<string> _favorites = new();
@@ -323,10 +328,28 @@ public sealed class NativeMainForm : Form
         _headerButtons = headerButtons;
         _favorites = PanFavorites.Load(_root);
         _bestQualityNote = NativeUi.Text("On = Qwen best  ·  Off = Klein fast", 8.5f, muted: true);
-        _toast = NativeUi.Text("", 10f, bold: true); _toast.Visible = false; _toast.Cursor = Cursors.Hand;
-        _toast.BackColor = Theme.AccentSoft; Ui.LogicalPadding(_toast, new Padding(14,10,14,10));
-        _toast.Click += (_, _) => { _toast.Visible=false; if (_selectedCard != null) ShowDetail(_selectedCard); LayoutRight(); };
-        _toastTimer.Tick += (_, _) => { _toastTimer.Stop(); _toast.Visible=false; LayoutRight(); };
+        _leftScroll.UseCustomBar();
+        _resultsScroll.UseCustomBar();
+        _complete.ViewClicked += () =>
+        {
+            if (_completeCard is not { IsDisposed: false } card) return;
+            if (!card.Visible) _favoritesOnly.On = false;   // never view a hidden tile
+            LayoutRight();
+            _resultsScroll.ScrollTo(Math.Max(0, card.Top - D(12)));
+            _selectedCard = card;
+            ShowFullSize(card);
+        };
+        _complete.Dismissed += () => HideComplete();
+        _completeTimer.Tick += (_, _) =>
+        {
+            _completeTimer.Stop();
+            if (PanMotion.Enabled) _completeFade.Start(); else HideComplete();
+        };
+        _completeFade.Tick += (_, _) =>
+        {
+            _complete.Fade -= 0.09;
+            if (_complete.Fade <= 0) HideComplete(); else _complete.Invalidate();
+        };
         _dragOverlay = NativeUi.Text("Drop it anywhere", 16f, bold: true);
         _dragOverlay.Visible=false; _dragOverlay.TextAlign=ContentAlignment.MiddleCenter; _dragOverlay.BackColor=Theme.AccentSoft;
         var history = new PanPlayButton("History", "");
@@ -372,10 +395,10 @@ public sealed class NativeMainForm : Form
         _settingsButton = new PanPlayButton("Settings", "");
         _settingsButton.Click += (_, _) => ShowSettings();
         // E1 toolbar, right side: Output folder FIRST and obvious
-        // (violet outline, the mockup's folder glyph), then History,
+        // (amber outline, the mockup's folder glyph), then History,
         // Models, Settings, Help & limits -- plain text, no overflow
         // menu, no icons.  Saved prompts live on the prompt card.
-        _outputFolderButton = new PanPlayButton("Output folder", "folder") { VioletOutline = true };
+        _outputFolderButton = new PanPlayButton("Output folder", "folder") { AmberOutline = true };
         _outputFolderButton.Click += (_, _) => ShowOutputFolderDialog();
         _toolbarButtons.AddRange(new[] { _outputFolderButton, history, models, _settingsButton, limits });
         foreach (var b in _toolbarButtons) _header.Controls.Add(b);
@@ -472,8 +495,8 @@ public sealed class NativeMainForm : Form
             ("ultrawide", "Ultrawide", "3754 × 1056"),
             ("mac", "Mac", "3024 × 1964"),
             ("square", "Square", "1 : 1"),
-            ("landscape", "Landscape", ""),
-            ("portrait", "Portrait", ""),
+            ("landscape", "Landscape", "16 : 9"),
+            ("portrait", "Portrait", "2 : 3"),
             ("3840", "3840 × 2160", ""),
             ("2560", "2560 × 1440", ""),
             ("1920", "1920 × 1080", ""),
@@ -734,8 +757,8 @@ public sealed class NativeMainForm : Form
 
         // E1 prompt card: collapsed row (Default / Training prompt,
         // Saved, Edit…); Edit expands the real prompt box in place.
-        _promptName = NativeUi.Text("Default");
-        _promptSub = NativeUi.Text("Training prompt", muted: true);
+        _promptName = new PanLineLabel("Default");
+        _promptSub = new PanLineLabel("Training prompt") { ForeColor = Theme.Muted };
         _promptSaved = NativeUi.Button("Saved");
         _promptSaved.Click += (_, _) => _openPresets?.Invoke();
         _promptEdit = NativeUi.Button("Edit…");
@@ -834,7 +857,7 @@ public sealed class NativeMainForm : Form
         _banner = new Label
         {
             AutoSize = false, Font = Theme.Font(10f, bold: true), ForeColor = Theme.Text,
-            BackColor = Color.FromArgb(28, 52, 46),
+            BackColor = Color.FromArgb(30, 58, 50),
             TextAlign = ContentAlignment.TopLeft, Visible = false, Cursor = Cursors.Hand,
         };
         Ui.LogicalPadding(_banner, new Padding(12, 9, 12, 9));
@@ -878,7 +901,7 @@ public sealed class NativeMainForm : Form
         _right.Controls.AddRange(new Control[]
             { _resultsTitle, _resultsSub, _outputLink,
               _outputFolderLabel, _outputFolderPath, _outputFolderNote,
-              _outputFolderButtons, _banner, _progressPanel, _queuePanel, _favoritesOnly, _toast, _resultsScroll });
+              _outputFolderButtons, _banner, _progressPanel, _queuePanel, _favoritesOnly, _complete, _resultsScroll });
         _favoritesOnly.On = false;
         _favoritesOnly.OnChanged += (_, _) => ApplyResultFilter();
 
@@ -896,7 +919,7 @@ public sealed class NativeMainForm : Form
         };
         _gpuName = (Install.Str(Install.ReadJson(_root), "gpu_name") ?? "")
             .Replace("NVIDIA GeForce ", "").Replace("NVIDIA ", "").Trim();
-        Controls.AddRange(new Control[] { _header, _leftScroll, _actions, _right, _health, _statusBar, _detailPanel, _dragOverlay });
+        Controls.AddRange(new Control[] { _header, _leftScroll, _actions, _right, _health, _statusBar, _dragOverlay });
         _dragOverlay.BringToFront();
         _bestQuality.OnChanged += (_, _) => ApplyBestQuality();
         // The wheel scrolls whichever side it is over, cards and all,
@@ -940,7 +963,8 @@ public sealed class NativeMainForm : Form
             {
                 Control? f2 = this;
                 while (f2 is ContainerControl cc && cc.ActiveControl != null) f2 = cc.ActiveControl;
-                if (f2 is not TextBoxBase) { e.Handled=true; e.SuppressKeyPress=true; ShowDetail(_selectedCard); return; }
+                if (f2 is not (TextBoxBase or Button or ComboBox or CheckBox or NumericUpDown))
+                { e.Handled=true; e.SuppressKeyPress=true; ShowFullSize(_selectedCard); return; }
             }
             if (e.Control && e.KeyCode == Keys.V && !_running)
             {
@@ -1059,7 +1083,7 @@ public sealed class NativeMainForm : Form
         bool progress = panel && _progressHeadline.Text != "";
         bool status = panel && _status.Text != "";
         return string.Join("|", _right.ClientSize.Width, _right.ClientSize.Height,
-            DeviceDpi, _banner.Visible, H(_banner, _banner.Visible), _toast.Visible, H(_toast, _toast.Visible), panel,
+            DeviceDpi, _banner.Visible, H(_banner, _banner.Visible), _complete.Visible, panel,
             batch, H(_batchHeadline, batch), H(_batchDetail, batch),
             progress, H(_progressHeadline, progress), H(_progressDetail, progress),
             status, H(_status, status), _queuePanel.Visible,
@@ -1083,9 +1107,9 @@ public sealed class NativeMainForm : Form
     {
         _banner.BackColor = kind switch
         {
-            NativeNoteKind.Error => Color.FromArgb(54, 35, 44),
+            NativeNoteKind.Error => Color.FromArgb(62, 34, 30),
             NativeNoteKind.Neutral => Theme.Surface,
-            _ => Color.FromArgb(28, 52, 46),
+            _ => Color.FromArgb(30, 58, 50),
         };
         _banner.Text = text + "   (click to dismiss)";
         _banner.Visible = true;
@@ -1237,7 +1261,6 @@ public sealed class NativeMainForm : Form
         foreach (var l in new[] { _progressHeadline, _batchHeadline, _queueTitle })
             l.Font = DF(30, semibold: true);
         _banner.Font = DF(26, semibold: true);
-        _toast.Font = DF(26, semibold: true);
         foreach (var c in new[] { _trimLogo, _transparent, _ultra7680, _fallback }
                      .Concat(_alsoMake.Values))
             c.Font = DF(26);
@@ -1400,12 +1423,6 @@ public sealed class NativeMainForm : Form
         _right.SetBounds(panel, toolbar, Math.Max(D(300), ClientSize.Width - panel),
             Math.Max(D(200), bottom - toolbar));
         LayoutComposer();
-        if (_detailPanel.Visible)
-        {
-            int dw = Math.Min(D(820), Math.Max(D(520), ClientSize.Width * 34 / 100));
-            _detailPanel.SetBounds(ClientSize.Width - dw, toolbar, dw, bottom - toolbar);
-            _detailPanel.BringToFront();
-        }
         if (_dragOver)
         {
             _dragOverlay.Font = DF(32, bold: true);
@@ -1581,7 +1598,7 @@ public sealed class NativeMainForm : Form
         if (focused == this) focused = null;
         var caret = focused is TextBox box ? (box.SelectionStart, box.SelectionLength) : ((int, int)?)null;
         var placed = new HashSet<Control>();
-        _leftScroll.AutoScrollPosition = Point.Empty;
+        _leftScroll.ScrollTo(0);
         // E1 panel: 48 design px of air each side of a 900 panel, first
         // section 44 under the toolbar (176 in the mockup).  The
         // scrollbar lives inside the right margin, so the column keeps
@@ -1682,7 +1699,8 @@ public sealed class NativeMainForm : Form
                 {
                     "iphone" => "1320 × 2860", "ipad" => "1320 × 1760",
                     "ultrawide" => "3754 × 1056", "mac" => "3024 × 1964",
-                    "square" => "1 : 1", _ => "",
+                    "square" => "1 : 1", "landscape" => "16 : 9",
+                    "portrait" => "2 : 3", _ => "",
                 };
                 Put(b, x + (i % 2) * (bw + D(16)), y + (i / 2) * D(112), bw, D(96));
             }
@@ -1723,14 +1741,16 @@ public sealed class NativeMainForm : Form
             bool isDefault = task == "wallpaper" && _prompt.Text == NativeTasks.BackgroundPrompt;
             _promptName.Text = isDefault ? "Default"
                 : string.IsNullOrWhiteSpace(_prompt.Text) ? "No prompt yet" : "Your prompt";
-            _promptSub.Text = isDefault ? "Training prompt"
+            // Open, the words are in the box below and nowhere else:
+            // the card used to repeat the prompt right above itself.
+            _promptSub.Text = _promptOpen ? "Editing below"
+                : isDefault ? "Training prompt"
                 : string.IsNullOrWhiteSpace(_prompt.Text) ? "Edit… to write one"
                 : NativeText.ShortPrompt(_prompt.Text);
             _promptEdit.Text = _promptOpen ? "Done" : "Edit…";
             Put(_promptCard, x, y, width, D(96));
             _promptName.SetBounds(D(30), D(12), Math.Max(D(120), width - D(380)), D(40));
             _promptSub.SetBounds(D(30), D(52), Math.Max(D(120), width - D(380)), D(34));
-            _promptSub.AutoEllipsis = true;
             _promptSaved.SetBounds(width - D(330), D(18), D(134), D(60));
             _promptEdit.SetBounds(width - D(180), D(18), D(156), D(60));
             y += D(96);
@@ -1917,7 +1937,7 @@ public sealed class NativeMainForm : Form
                 break;
         }
 
-        // Best quality card, big violet Generate, small hint under --
+        // Best quality card, big amber Generate, small hint under --
         // the mockup's exact block.  Cancel/pause join under Generate
         // while a job runs.
         bool bestApplies = BestQualityApplies(out string bestNote);
@@ -1966,7 +1986,7 @@ public sealed class NativeMainForm : Form
             }
             else c.Visible = true;
         _composer.SetBounds(0, 0, _leftScroll.Width - SystemInformation.VerticalScrollBarWidth, y + D(48));
-        _leftScroll.AutoScrollMinSize = new Size(0, y + D(48));
+        _leftScroll.SetContentHeight(y + D(48));
         _leftScroll.SyncScrollbars(scrollY);
         if (focused is { Visible: true, IsDisposed: false })
         {
@@ -2085,7 +2105,10 @@ public sealed class NativeMainForm : Form
             check.Visible = checks.Contains(check);
         bool also = _batch.Count > 0 && (task == "wallpaper" || kind == "extend");
         _advancedNote.Visible = generative;
-        bool showAuto = task != "auto";
+        // No prompt-routing Auto on Upscale: there is no prompt there
+        // to work anything out from, and the backend default is the
+        // same whether this button is drawn or not.
+        bool showAuto = task is not ("auto" or "upscale");
         _autoButton.Visible = showAuto;
 
         bool showAdvanced = fields.Count > 0 || generative
@@ -2221,6 +2244,16 @@ public sealed class NativeMainForm : Form
         int x = D(56);
         int width = Math.Max(D(360), _right.ClientSize.Width - D(56) - Math.Max(D(56), SystemInformation.VerticalScrollBarWidth + D(12)));
         int y = D(50);
+        if (_complete.Visible)
+        {
+            // Above Results, at the mockup's place.  The error/info
+            // banner and progress below are separate controls, so a
+            // terminal error after a finished image is never hidden
+            // behind this one.
+            y = D(36);
+            _complete.SetBounds(x, y, width, D(86));
+            y += D(86 + 30);
+        }
         _resultsTitle.Text = "Results";
         _resultsTitle.SetBounds(x, y - D(6), width - D(300), D(56));
         _resultsSub.SetBounds(x, y + D(54), width - D(300), D(38));
@@ -2277,11 +2310,6 @@ public sealed class NativeMainForm : Form
             y += height + D(24);
         }
 
-        if (_toast.Visible)
-        {
-            _toast.Padding = new Padding(D(24), D(16), D(24), D(16));
-            y += FitLabel(_toast, width, x, y) + D(20);
-        }
         // The scrollbar lives in the right margin, like the panel's.
         _resultsScroll.BackColor = Theme.Bg;
         _results.BackColor = Theme.Bg;
@@ -2291,7 +2319,7 @@ public sealed class NativeMainForm : Form
         if (resultsKey != _resultsLayoutKey)
         {
             int scrollY = _resultsScroll.ScrollY;
-            _resultsScroll.AutoScrollPosition = Point.Empty;
+            _resultsScroll.ScrollTo(0);
             int ry = 0;
             int cols = Math.Clamp((int)Math.Round(content / (double)D(940)), 1, 5);
             int gap = D(36);
@@ -2304,7 +2332,7 @@ public sealed class NativeMainForm : Form
                 if (card is NativeCard or PanProgressTile)
                 {
                     card.Width = tileW;
-                    if (card is NativeCard nc) LayoutCard(nc); else card.Height = D(828);
+                    if (card is NativeCard nc) LayoutCard(nc); else card.Height = D(797);
                     if (col == 0) rowY = ry;
                     card.SetBounds(col * (tileW + gap), rowY, tileW, card.Height);
                     rowH = Math.Max(rowH, card.Height);
@@ -2327,7 +2355,7 @@ public sealed class NativeMainForm : Form
             FlushRow();
             ry += D(40);
             _results.SetBounds(0, 0, content, ry);
-            _resultsScroll.AutoScrollMinSize = new Size(0, ry);
+            _resultsScroll.SetContentHeight(ry);
             _resultsScrollY = LayoutLogic.ClampScroll(scrollY, ry, _resultsScroll.ClientSize.Height);
             _resultsLayoutKey = resultsKey;
         }
@@ -2338,16 +2366,21 @@ public sealed class NativeMainForm : Form
         Ui.RepaintHosts(_right, _progressPanel, _queuePanel, _resultsScroll, _results);
     }
 
-    /// E1 result card, 828 design px tall: picture well, title,
-    /// dimensions, Upscale / Open / ··· -- the mockup's card, with the
-    /// real thumbnail and the real actions behind the buttons.
+    /// F1b result tile, 797 design px tall: picture well, title,
+    /// dimensions, then the five main buttons and ··· in two rows --
+    /// Upscale / Before/after / Open folder, then Save a copy / Use
+    /// as next input / ···.  A tile with no before picture simply has
+    /// five buttons and the rows reflow (Upscale / Open folder / Save
+    /// a copy, then Use as next input / ···): no dead grey button, no
+    /// gap.  ··· is the mockup's narrow 0.45-weight button.
     private void LayoutCard(Control card)
     {
         if (card is not NativeCard nc) return;
-        nc.Height = D(828);
+        nc.Height = D(797);
         nc.Padding = Padding.Empty;
         int pad = D(20);
-        int ih = nc.Height - D(285);
+        int ih = nc.Height - D(300);
+        var buttons = new List<Control>();
         foreach (Control c in nc.Controls)
         {
             switch (c.Name)
@@ -2360,28 +2393,36 @@ public sealed class NativeMainForm : Form
                     break;
                 case "e1-title":
                     c.Visible = true; c.Font = DF(29, semibold: true); c.ForeColor = Theme.Text;
-                    c.SetBounds(D(28), pad + ih + D(20), Math.Max(1, nc.Width - D(56)), D(42));
+                    c.SetBounds(D(28), pad + ih + D(18), Math.Max(1, nc.Width - D(56)), D(42));
                     break;
                 case "e1-meta":
                     c.Visible = true; c.Font = DF(25); c.ForeColor = Theme.Muted;
-                    c.SetBounds(D(28), pad + ih + D(66), Math.Max(1, nc.Width - D(56)), D(38));
-                    break;
-                case "e1-upscale":
-                    c.Visible = true; c.Font = DF(26, semibold: true); c.BackColor = Theme.Surface2;
-                    c.SetBounds(D(28), nc.Height - D(84), D(210), D(60));
-                    break;
-                case "e1-open":
-                    c.Visible = true; c.Font = DF(26, semibold: true);
-                    c.SetBounds(D(254), nc.Height - D(84), D(150), D(60));
-                    break;
-                case "e1-menu":
-                    c.Visible = true; c.Font = DF(30, semibold: true);
-                    c.SetBounds(nc.Width - D(118), nc.Height - D(84), D(90), D(60));
+                    c.SetBounds(D(28), pad + ih + D(62), Math.Max(1, nc.Width - D(56)), D(38));
                     break;
                 default:
-                    c.Visible = false;
+                    if (c.Name.StartsWith("tile-")) buttons.Add(c);
+                    else c.Visible = false;
                     break;
             }
+        }
+        buttons.Sort((a, b) => string.CompareOrdinal(a.Name, b.Name));
+        int y = pad + ih + D(22 + 102);
+        for (int start = 0; start < buttons.Count; start += 3)
+        {
+            var row = buttons.Skip(start).Take(3).ToList();
+            int gap = D(14);
+            double total = row.Sum(b => b.Text == "···" ? 0.45 : 1.0);
+            int avail = nc.Width - D(56) - gap * (row.Count - 1);
+            int bx = D(28);
+            foreach (var b in row)
+            {
+                int bw = (int)Math.Round(avail * (b.Text == "···" ? 0.45 : 1.0) / total);
+                b.Visible = true;
+                b.Font = DF(25, semibold: true);
+                b.SetBounds(bx, y, bw, D(62));
+                bx += bw + gap;
+            }
+            y += D(62 + 14);
         }
     }
 
@@ -3658,7 +3699,7 @@ public sealed class NativeMainForm : Form
         };
         grid.DefaultCellStyle.BackColor = Theme.Panel;
         grid.DefaultCellStyle.ForeColor = Theme.Text;
-        grid.DefaultCellStyle.SelectionBackColor = Color.FromArgb(52, 44, 84);
+        grid.DefaultCellStyle.SelectionBackColor = Color.FromArgb(61, 42, 23);
         grid.DefaultCellStyle.SelectionForeColor = Theme.Text;
         grid.DefaultCellStyle.Font = Theme.Font(9.5f);
         grid.DefaultCellStyle.WrapMode = DataGridViewTriState.True;
@@ -4017,7 +4058,7 @@ public sealed class NativeMainForm : Form
         var label = new ResponsiveLabel
         {
             AutoSize = false, Font = Theme.Font(9.5f), ForeColor = NativeUi.Bad,
-            BackColor = Color.FromArgb(46, 28, 32), Padding = Ui.Scale(this, new Padding(12, 9, 12, 9)),
+            BackColor = Color.FromArgb(56, 32, 28), Padding = Ui.Scale(this, new Padding(12, 9, 12, 9)),
             Text = title + " failed — skipped, the batch carried on.\r\n" + message,
             TextAlign = ContentAlignment.TopLeft, Margin = new Padding(0, 0, 0, S(10)),
         };
@@ -4085,13 +4126,13 @@ public sealed class NativeMainForm : Form
             "logo" => "Cut out a logo  ·  transparent PNG",
             "create" => "Created image", "result" => "Result", _ => "Edited image",
         } + (final != "" ? "  ·  " + final : "");
-        var title = NativeUi.Text(cardTitle, 11f, bold: true);
-        title.Name = "e1-title"; title.AutoEllipsis = true;
-        var meta = NativeUi.Text(file
+        var title = new PanLineLabel(cardTitle);
+        title.Name = "e1-title";
+        string fullMeta = file
             + (string.IsNullOrWhiteSpace(metaLine) ? "" : "\r\n" + metaLine)
-            + "\r\n" + NativeText.ResultMeta(result), 8.5f, muted: true);
-        meta.Name = "e1-meta"; meta.AutoEllipsis = true;
-        meta.TextAlign = ContentAlignment.TopLeft;
+            + "\r\n" + NativeText.ResultMeta(result);
+        var meta = new PanLineLabel { ForeColor = Theme.Muted };
+        meta.Name = "e1-meta";
         // Any really transparent result gets the checkerboard, not
         // only a background cutout: an upscaled transparent logo is
         // the case that showed glitch bars (panhead2016, 2026-12-14).
@@ -4145,9 +4186,9 @@ public sealed class NativeMainForm : Form
                 danger: true);
 
         if (actions.Tag is List<(string, Func<Task>, bool)> recorded) card.Actions = recorded;
-        card.TitleText = cardTitle; card.MetaText = meta.Text; card.FileName = file;
+        card.TitleText = cardTitle; card.MetaText = fullMeta; card.FileName = file;
         // E1 card words: "Ultrawide wallpaper" over "3754 × 1056 · Qwen".
-        // The full record stays in TitleText/MetaText for the inspector.
+        // The full record stays in TitleText/MetaText for the full-size view.
         string outputKey = NativeJson.Str(result, "output") ?? NativeJson.Str(result, "preset") ?? "";
         title.Text = kind == "extend" ? outputKey switch
         {
@@ -4164,25 +4205,50 @@ public sealed class NativeMainForm : Form
             : model.Contains("Remacri") ? "Remacri"
             : model.Contains("BiRefNet") ? "BiRefNet" : model;
         meta.Text = string.Join(" · ", new[] { final, shortModel }.Where(v => v != ""));
-        var upscaleButton = NativeUi.Button("Upscale"); upscaleButton.Name = "e1-upscale";
-        upscaleButton.Click += async (_, _) =>
-        { try { await UpscaleChoiceAsync(file, resultId, NativeJson.Size(result["final_file_resolution"])); }
-          catch (Exception e) { Status(e.Message); } };
-        var openButton = NativeUi.Button("Open"); openButton.Name = "e1-open";
-        openButton.Click += (_, _) => ShowDetail(card);
-        var menuButton = NativeUi.Button("···"); menuButton.Name = "e1-menu";
-        menuButton.Click += (_, _) => ShowResultMenu(card, new Point(menuButton.Left, menuButton.Top));
-        card.Controls.AddRange(new Control[] { upscaleButton, openButton, menuButton });
+        card.DisplayTitle = title.Text;
         card.Kind = kind; card.Result = result; card.Before = before; card.Picture = picture;
         card.Favorite = _favorites.Contains(file) || (resultId != null && _favorites.Contains(resultId));
+        // F1b: five main buttons on the tile, plus ···.  Every one is
+        // the same recorded work the old inspector and right-click
+        // menu ran; Before/after is simply not built when there is no
+        // before picture, and LayoutCard reflows the two rows.
+        var tile = new List<(string Label, Func<Task>? Work)>();
+        Func<Task>? Recorded(string text) =>
+            card.Actions.FirstOrDefault(a => a.Text == text).Work;
+        tile.Add(("Upscale", Recorded("Upscale")));
+        if (Recorded("Before / after") is { } compare) tile.Add(("Before/after", compare));
+        tile.Add(("Open folder", Recorded("Open output folder")));
+        tile.Add(("Save a copy", Recorded("Save a copy…")));
+        tile.Add(("Use as next input", Recorded("Use as next input")));
+        tile.Add(("···", null));
+        for (int i = 0; i < tile.Count; i++)
+        {
+            var (label, work) = tile[i];
+            var b = NativeUi.Button(label);
+            b.AutoSize = false;   // or WinForms snaps the row height back and rows overlap
+            b.Name = $"tile-{i}";
+            if (label == "Upscale") b.BackColor = Theme.Surface2;
+            if (work == null)
+                b.Click += (_, _) => { _selectedCard = card; ShowTileMenu(card, b); };
+            else
+                b.Click += async (_, _) =>
+                {
+                    _selectedCard = card;
+                    try { await work(); }
+                    catch (Exception e) { Status(e.Message); }
+                };
+            card.Controls.Add(b);
+        }
         card.Controls.Add(picture);
         card.Controls.Add(actions);
         card.Controls.Add(meta);
         card.Controls.Add(title);
-        picture.Click += (_, _) => ShowDetail(card);
-        card.Click += (_, _) => ShowDetail(card);
-        card.MouseUp += (_, e) => { if (e.Button == MouseButtons.Right) ShowResultMenu(card, e.Location); };
-        picture.MouseUp += (_, e) => { if (e.Button == MouseButtons.Right) ShowResultMenu(card, e.Location); };
+        // The picture is the View button.  No inspector, no right-click
+        // menu: right-clicking a tile does nothing at all.
+        picture.Click += (_, _) => { _selectedCard = card; ShowFullSize(card); };
+        card.Click += (_, _) => _selectedCard = card;
+        title.Click += (_, _) => _selectedCard = card;
+        meta.Click += (_, _) => _selectedCard = card;
         return new ResultCardParts(card, picture, meta, file);
     }
 
@@ -4208,7 +4274,7 @@ public sealed class NativeMainForm : Form
         _results.Controls.Add(parts.Card);
         _results.Controls.SetChildIndex(parts.Card, _results.Controls.GetChildIndex(_resultsEmpty) + 1);
         RemoveProgressTile();
-        ShowToast(parts.Card);
+        ShowComplete(parts.Card);
         TrimResultCards();
         // Add-one/trim-one leaves the control count unchanged, so
         // the geometry key alone would wrongly skip restacking and
@@ -4275,7 +4341,7 @@ public sealed class NativeMainForm : Form
                 parts.Picture.SetImage(shown.Bitmap, shown.Transparent);
                 return;
             }
-            parts.Meta.Text += "\r\nPreview could not be loaded — the file may be corrupt or gone.";
+            parts.Meta.Text += "  ·  Preview could not be loaded — the file may be corrupt or gone.";
             _resultsLayoutKey = null;   // the card grew a line; restack once
             LayoutRight();
         });
@@ -5373,7 +5439,7 @@ public sealed class NativeMainForm : Form
         NativeUi.StyleDialog(d, "Settings", 520, 460);
         var anim = new PanToggle("Animations") { On = PanMotion.Enabled };
         var sound = new PanToggle("Completion sound") { On = PanMotion.Sound };
-        var note = NativeUi.Text("Animations: a subtle lift on hover and press, nothing else moving. Sound: a ding when an image finishes (on by default). Output folder is in the toolbar; models and storage are under Models.", 9.5f, muted: true);
+        var note = NativeUi.Text("Animations: a subtle lift on hover and press, nothing else moving. Sound: a little sizzle when an image finishes (on by default). Output folder is in the toolbar; models and storage are under Models.", 9.5f, muted: true);
         var close = NativeUi.Button("Done", primary: true);
         close.Click += (_, _) => d.Close();
         d.Controls.AddRange(new Control[] { anim, sound, note, close });
@@ -5441,13 +5507,40 @@ public sealed class NativeMainForm : Form
         _resultsLayoutKey = null;
     }
 
-    private void ShowToast(NativeCard card)
+    /// The green Complete! banner.  Images landing in one burst (a
+    /// job's attempts, a batch's frames) share one banner that counts
+    /// them and names the latest, and the sizzle plays once a burst
+    /// rather than once a file; a photo finishing minutes later gets
+    /// its own.  The taskbar still flashes, the NEW badge stays, and
+    /// errors keep their own banner and progress line below.
+    private void ShowComplete(NativeCard card)
     {
-        string size = NativeJson.SizeText(card.Result?["final_file_resolution"]).Replace("x"," × ");
-        _toast.Text = $"{card.TitleText.Split('·')[0].Trim()} finished{(size != "" ? " — " + size : "")}   View";
-        _toast.Visible = true;
-        _toastTimer.Stop(); _toastTimer.Start();
-        PanTaskbar.Flash(this); PanTaskbar.Ding();
+        _completeCount = _complete.Visible ? _completeCount + 1 : 1;
+        _completeCard = card;
+        string size = NativeJson.SizeText(card.Result?["final_file_resolution"]).Replace("x", " × ");
+        string name = card.DisplayTitle != "" ? card.DisplayTitle
+            : card.TitleText.Split('·')[0].Trim();
+        _complete.Detail = (_completeCount > 1
+                ? $"{_completeCount} images finished  ·  latest {name}"
+                : $"{name} finished")
+            + (size != "" ? $"  ·  {size}" : "")
+            + "  ·  saved to your output folder";
+        _complete.Fade = 1.0;
+        _complete.Visible = true;
+        _completeFade.Stop();
+        _completeTimer.Stop(); _completeTimer.Start();
+        PanTaskbar.Flash(this);
+        long now = Environment.TickCount64;
+        if (now - _completeSoundAt > 2500) { _completeSoundAt = now; PanTaskbar.Sizzle(); }
+        _complete.Invalidate();
+        LayoutRight();
+    }
+
+    private void HideComplete()
+    {
+        _completeTimer.Stop(); _completeFade.Stop();
+        _complete.Visible = false;
+        _completeCount = 0;
         LayoutRight();
     }
 
@@ -5498,85 +5591,110 @@ public sealed class NativeMainForm : Form
         Status("Ready to upscale — press Generate.");
     }
 
-    private void ShowResultMenu(NativeCard card, Point at)
+    /// The ··· menu: everything the old inspector and right-click
+    /// menu held that is not already a tile button, in the mockup's
+    /// order.  The logo intermediate / best-effort transparent save
+    /// is there only when that file really exists for this result,
+    /// and Delete sits under its own line.
+    private void ShowTileMenu(NativeCard card, Control anchor)
     {
         _selectedCard = card;
-        var menu = new ContextMenuStrip { BackColor = Theme.Panel, ForeColor = Theme.Text };
-        void Item(string text, Func<Task> work)
-        {
-            var i = new ToolStripMenuItem(text) { ForeColor = Theme.Text, BackColor = Theme.Panel };
-            i.Click += async (_, _) => { try { await work(); } catch (Exception e) { Status(e.Message); } };
-            menu.Items.Add(i);
-        }
         string file = card.FileName;
-        string? rid = NativeJson.Str(card.Result, "result_id") is { Length: > 0 } r ? r : NativeJson.Str(card.Result, "history_id");
-        Item("Upscale", () => UpscaleChoiceAsync(file, rid, card.ImageSize));
-        Item("Make another size", async () => { await UseAsInputAsync(file, rid); if (_input?.OutputFile==file) { await SelectTaskAsync("wallpaper"); Status("Pick a size, then press Generate."); } });
-        Item("Edit this", async () => { await UseAsInputAsync(file, rid); if (_input?.OutputFile==file) await SelectTaskAsync("edit"); });
-        Item(card.Favorite ? "Unfavorite" : "Favorite", () => { ToggleFavorite(card); return Task.CompletedTask; });
-        Item("Open folder", () => OpenOutputAsync(NativeJson.Str(card.Result,"output_dir")));
-        Item("Copy image", async () =>
+        string? rid = NativeJson.Str(card.Result, "result_id") is { Length: > 0 } r
+            ? r : NativeJson.Str(card.Result, "history_id");
+        var items = new List<PanMenuItem>
+        {
+            new("Make another size", async () =>
+            {
+                await UseAsInputAsync(file, rid);
+                if (_input?.OutputFile == file)
+                { await SelectTaskAsync("wallpaper"); Status("Pick a size, then press Generate."); }
+            }),
+            new("Edit this", async () =>
+            {
+                await UseAsInputAsync(file, rid);
+                if (_input?.OutputFile == file) await SelectTaskAsync("edit");
+            }),
+            new(card.Favorite ? "Unfavorite" : "Favorite",
+                () => { ToggleFavorite(card); return Task.CompletedTask; }),
+        };
+        if (card.Actions.FirstOrDefault(a => a.Text == "Set as wallpaper").Work is { } wallpaper)
+            items.Add(new PanMenuItem("Set as wallpaper", wallpaper));
+        items.Add(new PanMenuItem("Copy image", async () =>
         {
             var bytes = await _api.OutputAsync(file);
             var bmp = bytes == null ? null : NativeImages.Decode(bytes);
             if (bmp != null) Clipboard.SetImage(bmp);
             Status(bmp != null ? "Copied." : "Could not copy that image.");
-        });
-        foreach (var (text, work, danger) in card.Actions.Where(a => a.Text is "Before / after" or "Set as wallpaper" or "Save a copy…" or "Use as next input"))
-            Item(text, work);
-        menu.Items.Add(new ToolStripSeparator());
+        }));
+        // Conditional, exactly as recorded when the tile was built:
+        // a logo's opaque intermediate, or a best-effort transparent
+        // companion.  Neither exists for an ordinary result.
+        foreach (var (text, work, _) in card.Actions.Where(a =>
+                     a.Text is not ("Use as next input" or "Upscale" or "Before / after"
+                         or "Set as wallpaper" or "Open output folder" or "Save a copy…" or "Delete")))
+            items.Add(new PanMenuItem(text, work));
+        items.Add(new PanMenuItem("Details",
+            () => { ShowFullSize(card); return Task.CompletedTask; }));
         var del = card.Actions.FirstOrDefault(a => a.Text == "Delete");
-        if (del.Text != null) Item("Delete", del.Work);
-        menu.Show(card, at);
+        if (del.Text != null)
+            items.Add(new PanMenuItem("Delete", del.Work, Danger: true, SeparatorBefore: true));
+        PanTileMenu.Show(this, anchor, items, e => Status(e.Message));
     }
 
-    private void ShowDetail(NativeCard card)
+    /// Clicking the picture (or Spacebar, or Details): the image as
+    /// big as the window allows, its details underneath, and no
+    /// duplicate action buttons -- the tile behind it holds those.
+    private void ShowFullSize(NativeCard card)
     {
         _selectedCard = card;
-        card.IsNew = false; card.Invalidate();
-        _detailPanel.Visible = true; LayoutAll();
-        _detailPanel.Controls.Clear();
-        // Inspector as an overlay in the same E1 shell: it floats
-        // over the results, the panel and grid never reflow for it.
-        _detailPanel.BackColor = Theme.Panel;
-        var close = NativeUi.Button("Close"); close.Font = DF(26, semibold: true);
-        close.Click += (_, _) => { _detailPanel.Visible=false; LayoutAll(); };
-        var title = NativeUi.Text(card.TitleText); title.Font = DF(34, bold: true);
-        var meta = NativeUi.Text(card.MetaText, muted: true); meta.Font = DF(25);
+        using var d = new Form();
+        Theme.Style(d);
+        d.Text = card.DisplayTitle != "" ? card.DisplayTitle : "Result";
+        d.StartPosition = FormStartPosition.CenterParent;
+        d.ShowInTaskbar = false;
+        d.KeyPreview = true;
+        d.KeyDown += (_, e) =>
+        { if (e.KeyCode is Keys.Escape or Keys.Space) { e.Handled = true; d.Close(); } };
+        var work = Screen.FromControl(this).WorkingArea;
+        d.ClientSize = new Size(
+            Math.Clamp(ClientSize.Width * 88 / 100, D(700), work.Width - D(60)),
+            Math.Clamp(ClientSize.Height * 92 / 100, D(560), work.Height - D(60)));
+        var title = new PanLineLabel(card.TitleText) { Fill = Theme.Bg, Font = DF(34, bold: true) };
+        var meta = NativeUi.Text(card.MetaText, muted: true);
+        meta.Font = DF(25);
+        meta.TextAlign = ContentAlignment.TopLeft;
         var pic = new NativeImagePreview { BackColor = E1.PictureWell };
-        _detailPanel.Controls.AddRange(new Control[] { close, title, meta, pic });
-        int m = D(40), y = D(36), w = Math.Max(D(360), _detailPanel.Width - m * 2 - SystemInformation.VerticalScrollBarWidth);
-        close.SetBounds(m, y, D(170), D(64)); y += D(88);
-        y += FitLabel(title, w, m, y) + D(20);
-        int picH = (int)Math.Clamp(w * (card.ImageSize is {W:>0,H:>0} s ? (double)s.H/s.W : 1.2), D(300), D(860));
-        pic.SetBounds(m, y, w, picH); y += picH + D(24);
-        y += FitLabel(meta, w, m, y) + D(28);
-        string file = card.FileName;
-        string? rid = NativeJson.Str(card.Result,"result_id") is {Length:>0} r ? r : NativeJson.Str(card.Result,"history_id");
-        void AddBtn(string text, Func<Task> work, bool primary=false, bool danger=false)
+        var close = NativeUi.Button("Close");
+        close.Font = DF(27, semibold: true);
+        close.Click += (_, _) => d.Close();
+        d.Controls.AddRange(new Control[] { title, pic, meta, close });
+        void Layout()
         {
-            var b = NativeUi.Button(text, primary:primary, danger:danger);
-            b.Font = DF(27, semibold: true);
-            b.SetBounds(m, y, w, D(72)); y += D(88);
-            b.Click += async (_,_) => { try { await work(); } catch(Exception e){ Status(e.Message); } };
-            _detailPanel.Controls.Add(b);
+            int m = D(44), w = Math.Max(D(360), d.ClientSize.Width - m * 2);
+            title.SetBounds(m, D(30), w - D(200), D(50));
+            close.SetBounds(m + w - D(180), D(24), D(180), D(66));
+            int metaH = Ui.MeasureHeight(meta, meta.Text, w);
+            int picY = D(104);
+            int picH = Math.Max(D(200), d.ClientSize.Height - picY - metaH - D(70));
+            pic.SetBounds(m, picY, w, picH);
+            meta.SetBounds(m, picY + picH + D(24), w, metaH);
         }
-        AddBtn("Upscale", () => UpscaleChoiceAsync(file, rid, card.ImageSize), primary:true);
-        AddBtn("Make another size", async () => { await UseAsInputAsync(file, rid); if (_input?.OutputFile==file){ await SelectTaskAsync("wallpaper"); Status("Pick a size, then press Generate."); } });
-        foreach (var (text, work, danger) in card.Actions.Where(a => a.Text is not ("Upscale" or "Delete")))
-            AddBtn(text, work, danger:danger);
-        AddBtn(card.Favorite ? "Unfavorite" : "Favorite", () => { ToggleFavorite(card); ShowDetail(card); return Task.CompletedTask; });
-        var del = card.Actions.FirstOrDefault(a=>a.Text=="Delete");
-        if (del.Text != null) AddBtn("Delete", async () => { await del.Work(); _detailPanel.Visible=false; LayoutAll(); }, danger:true);
-        _detailPanel.AutoScroll = true;
-        _detailPanel.Visible = true;
-        LayoutAll();
-        _ = Task.Run(async () =>
+        d.Resize += (_, _) => Layout();
+        Layout();
+        string file = card.FileName;
+        d.Shown += (_, _) => _ = Task.Run(async () =>
         {
-            var bytes = await _api.ThumbAsync(file) ?? await _api.OutputAsync(file);
+            // The finished file itself, not the thumbnail: this is the
+            // full-size view.  A file that is gone falls back to
+            // whatever thumbnail the backend still has.
+            var bytes = await _api.OutputAsync(file) ?? await _api.ThumbAsync(file);
             var bmp = bytes == null ? null : NativeImages.Decode(bytes);
-            if (bmp != null && !pic.IsDisposed) BeginInvoke(() => { if (!pic.IsDisposed) pic.SetImage(bmp); });
+            if (bmp != null && !d.IsDisposed && d.IsHandleCreated)
+                d.BeginInvoke(() => { if (!pic.IsDisposed) pic.SetImage(bmp); });
+            else bmp?.Dispose();
         });
+        d.ShowDialog(this);
     }
 
     // ---- drop panel ---------------------------------------------------------------
@@ -5615,7 +5733,7 @@ public sealed class NativeMainForm : Form
 
         protected override void OnPaint(PaintEventArgs e)
         {
-            // E1 drop box: tidy dashed violet, image glyph, two lines.
+            // E1 drop box: tidy dashed amber, image glyph, two lines.
             var g = e.Graphics;
             g.SmoothingMode = SmoothingMode.AntiAlias;
             int Px(int v) => Ui.Px(this, v);   // logical = design / 2 here

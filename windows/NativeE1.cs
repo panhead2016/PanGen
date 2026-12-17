@@ -20,14 +20,27 @@ public static class E1
     public const int DesignWidth = 3823;
     public const int DesignHeight = 2128;
 
-    // Mockup colours that are not Theme tokens (render_concepts.py).
-    public static readonly Color Toolbar = Color.FromArgb(28, 30, 43);
-    public static readonly Color Inset = Color.FromArgb(33, 36, 51);
-    public static readonly Color PictureWell = Color.FromArgb(19, 20, 29);
-    public static readonly Color Faint = Color.FromArgb(128, 134, 154);
+    // G1 mockup colours that are not Theme tokens (cast iron + amber).
+    public static readonly Color Toolbar = Color.FromArgb(27, 23, 20);
+    public static readonly Color Inset = Color.FromArgb(34, 29, 25);
+    public static readonly Color PictureWell = Color.FromArgb(18, 16, 14);
+    public static readonly Color Faint = Color.FromArgb(157, 142, 125);
     public static readonly Color Green = Color.FromArgb(74, 200, 140);
-    public static readonly Color GenerateOff = Color.FromArgb(88, 66, 160);
-    public static readonly Color GenerateOffText = Color.FromArgb(226, 218, 250);
+    public static readonly Color GenerateOff = Color.FromArgb(201, 122, 36);
+    public static readonly Color GenerateOffText = Color.FromArgb(32, 19, 7);
+    public static readonly Color Generate = Color.FromArgb(201, 122, 36);      // #C97A24
+    public static readonly Color GenerateHover = Color.FromArgb(217, 137, 46);
+    public static readonly Color GeneratePressed = Color.FromArgb(180, 106, 29);
+    public static readonly Color OnAccent = Color.FromArgb(36, 21, 5);          // #241505
+    public static readonly Color Scroll = Color.FromArgb(92, 77, 61);           // #5C4D3D
+    public static readonly Color MenuBg = Color.FromArgb(43, 37, 31);           // #2B251F
+    public static readonly Color MenuBorder = Color.FromArgb(102, 85, 68);      // #665544
+    public static readonly Color Shadow = Color.FromArgb(13, 11, 9);            // #0D0B09
+    public static readonly Color BannerBg = Color.FromArgb(30, 58, 50);
+    public static readonly Color BannerLine = Color.FromArgb(58, 130, 102);
+    public static readonly Color BannerButton = Color.FromArgb(36, 72, 62);
+    public static readonly Color BannerText = Color.FromArgb(205, 232, 220);
+    public static readonly Color BannerHead = Color.FromArgb(170, 240, 205);
 
     /// Design pixels -> device pixels for this client size.  Height
     /// leads (the panel is a vertical drawing); width only reins it
@@ -72,6 +85,7 @@ public static class E1
 public sealed class E1FieldHost : Panel
 {
     private readonly Control _inner;
+    private readonly PanStepper? _stepper;
     public E1FieldHost(Control inner)
     {
         _inner = inner;
@@ -82,6 +96,12 @@ public sealed class E1FieldHost : Panel
         if (inner is NumericUpDown n) n.BorderStyle = BorderStyle.None;
         inner.BackColor = Theme.Surface;
         Controls.Add(inner);
+        if (inner is NumericUpDown number)
+        {
+            _stepper = new PanStepper(number);
+            Controls.Add(_stepper);
+            _stepper.BringToFront();
+        }
         inner.GotFocus += (_, _) => Invalidate();
         inner.LostFocus += (_, _) => Invalidate();
         Click += (_, _) => _inner.Focus();
@@ -93,6 +113,15 @@ public sealed class E1FieldHost : Panel
         int h = Math.Min(Height - Ui.Px(this, 8), Ui.LineHeight(_inner) + Ui.Px(this, 6));
         _inner.SetBounds(left, Math.Max(0, (Height - h) / 2),
             Math.Max(1, Width - left - right), Math.Max(1, h));
+        // Over the native spinner, chevrons centred at the mockup's
+        // 42 design px from the edge.
+        if (_stepper != null)
+        {
+            int w = Ui.Px(this, 36);
+            _stepper.SetBounds(Width - w - Ui.Px(this, 3), Ui.Px(this, 3),
+                w, Math.Max(1, Height - Ui.Px(this, 6)));
+            _stepper.BringToFront();
+        }
     }
     protected override void OnPaint(PaintEventArgs e)
     {

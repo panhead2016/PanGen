@@ -755,7 +755,7 @@ Check(Logic.ChooseInstallDir("exe", true, "old", true, "new", true) == "exe"
     Check(src.Contains("_generateGroup") && src.Contains("BestQualityApplies")
           && src.Contains("On = Qwen best") && src.Contains("Off = Klein fast")
           && src.Contains("Off = FLUX Fill") && src.Contains("Qwen pack missing")
-          && src.Contains("D(900)") && src.Contains("D(132)") && src.Contains("D(828)")
+          && src.Contains("D(900)") && src.Contains("D(132)") && src.Contains("D(797)")
           && src.Contains("_toolbarButtons") && src.Contains("_outputFolderButton") && !src.Contains("_sidebarButtons") && src.Contains("PanCheckBox _bestQuality"),
           "E1 2.0: mockup measurements, left panel, Best quality card above Generate and honest per task");
     Check(src.Contains("RemoveOldLaunchers") && src.Contains("RemoveOldShortcuts")
@@ -985,6 +985,14 @@ Check(Logic.ChooseInstallDir("exe", true, "old", true, "new", true) == "exe"
     Check(src.Contains("class PanPromptHost") && src.Contains("Put(_promptHost,")
           && src.Contains("_box.BorderStyle = BorderStyle.None;"),
           "the prompt is a real TextBox in a rounded padded host, not a square frame");
+    Check(src.Contains("class PanCompleteBanner") && src.Contains("class PanTileMenu")
+          && src.Contains("ShowTileMenu") && src.Contains("ShowFullSize")
+          && src.Contains("ShowComplete") && src.Contains("PanTaskbar.Sizzle()")
+          && !src.Contains("_detailPanel") && !src.Contains("ContextMenuStrip")
+          && !src.Contains("(139, 92, 246)")
+          && src.Contains("(217, 142, 50)") && src.Contains("\"Show logs\"")
+          && src.Contains("if (!cancelled) { _logsShown = true;"),
+          "2.0 F1b+G1: tile buttons/menu/banner/sizzle, no inspector or right-click, cast iron + amber, Setup logs hidden");
 }
 
 // The native window's WinForms-free logic (NativeLogicTests.cs).

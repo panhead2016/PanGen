@@ -196,7 +196,8 @@ public sealed class SplashForm : Form
     private readonly Label _status;
     private readonly Label _title;
     private readonly Label _sub;
-    private readonly ProgressBar _bar;
+    private readonly NativeProgressBar _bar;
+    private readonly PanMark _mark = new();
     private int S(int logical) => Ui.Px(this, logical);
 
     public SplashForm(string root, FileLog log, PanGenProcesses processes)
@@ -210,8 +211,9 @@ public sealed class SplashForm : Form
         _title = Theme.Label(Logic.AppName, 19f, bold: true);
         _sub = Theme.Label(Logic.Version + "  ·  Everything runs on this PC. Nothing is uploaded.", 9.5f, muted: true);
         _status = Theme.Label("Starting…", 10.5f);
-        _bar = new ProgressBar { Style = ProgressBarStyle.Marquee, MarqueeAnimationSpeed = 30 };
-        Controls.AddRange(new Control[] { _title, _sub, _status, _bar });
+        _bar = new NativeProgressBar();
+        _bar.Set(null, indeterminate: true);
+        Controls.AddRange(new Control[] { _mark, _title, _sub, _status, _bar });
         Resize += (_, _) => LayoutSplash();
         DpiChanged += (_, _) => BeginInvoke(LayoutSplash);
         LayoutSplash();
@@ -231,13 +233,15 @@ public sealed class SplashForm : Form
     {
         if (ClientSize.Width <= 0) return;
         int x = S(28), width = ClientSize.Width - 2 * x, y = S(22);
+        _mark.SetBounds(x, y, S(46), S(46));
+        x += S(62); width -= S(62);
         foreach (var label in new[] { _title, _sub, _status })
         {
             label.Width = width; ((ResponsiveLabel)label).FitHeight();
             label.SetBounds(x, y, width, label.Height);
             y += label.Height + (label == _sub ? S(16) : S(6));
         }
-        _bar.SetBounds(x, Math.Max(y, ClientSize.Height - S(34)), width, S(14));
+        _bar.SetBounds(S(28), Math.Max(y, ClientSize.Height - S(34)), ClientSize.Width - S(56), S(14));
         Ui.Repaint(this);
     }
 

@@ -37,8 +37,9 @@ and are not the stable download.
    steps with progress dots: **1 Where it lives** (an existing install is
    found by itself and your models & history stay; or pick a folder),
    **2 Graphics card** (auto-detected, plain names), **3 Models** (sizes
-   shown, only what you need ticked), then install progress and a big
-   **Launch PanGen** button.
+   shown, only what you need ticked), then clean install progress (the log hides
+   behind **Show logs**, and opens by itself if something fails) and a
+   big **Launch PanGen** button.
 3. **Check the card and models.** Setup detects your card's VRAM
    and ticks the model packs that fit it. Models download separately
    from the program, only the ones you leave ticked, so the first run
@@ -56,7 +57,7 @@ and are not the stable download.
    the window stops both again and frees your VRAM.
 5. **Pick a job in the top toolbar, then press Generate.** Wallpaper,
    Edit, Create and Upscale are plain-text tabs across the top (no tab
-   icons); **Output folder** (violet outline), History, Models,
+   icons); **Output folder** (amber outline), History, Models,
    Settings and Help & limits are on the right. Controls live in a
    fixed left panel, results on the right. Every size and option is
    visible in labelled sections — no More drawers; the panel scrolls
@@ -74,23 +75,25 @@ and are not the stable download.
    - **Create** — type words, pick a size card or chip.
    - **Upscale** — drop in an image and pick the 2x, 4x, 7680 wide or
      Custom width pill, then the RealESRGAN or Remacri pill.
-     Every finished image also has an **Upscale** button in its detail
-     panel and right-click menu, not just ultrawides.
+     Every finished image also has an **Upscale** button right on its
+     tile, not just ultrawides.
 6. **Drop things in.** The drop area says **"Drop an image or a whole
    folder here"** — or drag over the whole window and drop anywhere.
    Ctrl+V pastes a photo too (text still wins inside a text box).
 7. **Find your pictures.** Results are big cards in a grid; a
    progress tile appears the moment you press Generate (batch shows
    queued tiles and a count), and a finished image pops in top-left
-   with a **NEW** badge, a toast, a taskbar flash and an optional ding
+   with a **NEW** badge, a green **Complete!** banner above Results
+   (View, or it fades by itself), a taskbar flash and a little sizzle
    (Settings toggles animations and sound; sound is on by default).
-   Click a preview for the detail panel — Upscale, Open folder,
-   Before/after, Make another size, Delete — or right-click for the
-   same plus Favorite and Copy image. ⭐ Favorites filters the grid
-   (search lives in History); Spacebar opens the selected preview big. Controls
-   sit across the top, the small-tile results grid fills the bottom
-   (newest first, top-left; oldest at the bottom), and PNGs save to
-   the folder behind **Output folder ›** in the Results header. The
+   Every tile carries its own buttons — Upscale, Before/after where
+   there is a before, Open folder, Save a copy, Use as next input,
+   and **···** for Make another size, Edit this, Favorite, Set as
+   wallpaper, Copy image, Details and Delete. There is no inspector
+   and no right-click menu. Click the picture (or press Spacebar) for
+   the full-size view with its details underneath. Favorites filters
+   the grid (search lives in History). PNGs save to the folder behind
+   **Output folder** in the toolbar. The
    latest 60 come back on reopen, newest first; **History** keeps
    every run, also newest first.
 8. **Updates.** PanGen checks GitHub once per launch and pops up only
@@ -259,9 +262,13 @@ Create starts from a prompt and does not use an image. Upscale shows
 only its target and model. Drop, paste, or pick an image or folder.
 Results accumulate newest first, with a before/after slider where it
 applies — drag the divider, double-click or press **+** to zoom (up to
-5x), then drag to pan. **Upscale**, **Open** and **···** stay on every
-card; Use as next input, Set as wallpaper and Save a copy are in the
-inspector and right-click menu.
+5x), then drag to pan. **Upscale**, **Before/after** (only where a
+before exists), **Open folder**, **Save a copy**, **Use as next input**
+and **···** stay on every tile; ··· holds Make another size, Edit this,
+Favorite, Set as wallpaper, Copy image, any logo intermediate or
+best-effort transparent save, Details and Delete. Clicking the picture
+opens it full-size with details underneath. No inspector, no
+right-click menu. The whole program is cast iron and amber.
 
 PNG, JPG, WebP, BMP, GIF and TIFF sources all preview as the actual
 picture — in the image area, batch queue, Paint area, and before/after.

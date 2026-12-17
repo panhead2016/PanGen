@@ -481,20 +481,20 @@ public sealed class NativeCompareDialog : Form
                 Clipped(new RectangleF(scene.X, scene.Y, divider - scene.X, scene.Height),
                     () => g.DrawImage(_before, Contained(_before)));
             }
-            using var pen = new Pen(Color.White, 2);
+            using var pen = new Pen(Theme.Text, 2);
             g.DrawLine(pen, divider, fit.Y, divider, fit.Bottom);
             using var handle = new SolidBrush(Theme.Accent);
             g.FillEllipse(handle, divider - 15, fit.Y + fit.Height / 2 - 15, 30, 30);
             using var font = Theme.Font(11f, bold: true);
             TextRenderer.DrawText(g, "⇔", font,
                 new Rectangle((int)divider - 15, (int)(fit.Y + fit.Height / 2) - 15, 30, 30),
-                Color.White, TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter);
+                Theme.Text, TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter);
             g.ResetClip();
             using var tagFont = Theme.Font(9f, bold: true);
             void Tag(string text, float x)
             {
                 var size = TextRenderer.MeasureText(text, tagFont);
-                using var brush = new SolidBrush(Color.FromArgb(180, 11, 13, 18));
+                using var brush = new SolidBrush(Color.FromArgb(180, 13, 11, 9));
                 g.FillRoundedRectangle(brush, (int)x, (int)fit.Y + 10, size.Width + 16, 24, 8);
                 TextRenderer.DrawText(g, text, tagFont,
                     new Rectangle((int)x, (int)fit.Y + 10, size.Width + 16, 24), Theme.Text,

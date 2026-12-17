@@ -45,7 +45,7 @@ public sealed class PanToggle : Button
         var track = new Rectangle(Width - px - w, (Height - h) / 2, w, h);
         PanPaint.Surface(g, track, h / 2f, _on ? PanPaint.Primary : Theme.Surface, _on ? PanPaint.PrimaryLine : Theme.Line, 1f);
         int d = h - PanPaint.Px(this, 6);
-        using var brush = new SolidBrush(Color.White);
+        using var brush = new SolidBrush(Theme.Text);
         g.FillEllipse(brush, _on ? track.Right - d - PanPaint.Px(this, 3) : track.X + PanPaint.Px(this, 3), track.Y + (h - d) / 2, d, d);
         if (Focused && ShowFocusCues) PanPaint.FocusRing(g, this, PanPaint.Scale(this, 12f), Theme.Accent);
     }
@@ -84,7 +84,7 @@ public sealed class PanCheckBox : Button
             _on ? Theme.Accent : Theme.Line, Math.Max(1f, PanPaint.Scale(this, 1f)));
         if (_on)
         {
-            using var pen = new Pen(Color.White, Math.Max(1.6f, PanPaint.Scale(this, 2f)));
+            using var pen = new Pen(E1.OnAccent, Math.Max(1.6f, PanPaint.Scale(this, 2f)));
             pen.StartCap = pen.EndCap = LineCap.Round; pen.LineJoin = LineJoin.Round;
             g.DrawLines(pen, new[]
             {
@@ -110,8 +110,8 @@ public sealed class PanPlayButton : Button
     private bool _hover, _pressed;
     public bool Active;
     public bool Primary;
-    /// The violet-outlined Output folder button.
-    public bool VioletOutline;
+    /// The amber-outlined Output folder button.
+    public bool AmberOutline;
     public PanPlayButton(string text, string icon)
     {
         Text = text; _icon = icon; Font = Theme.Font(10.5f, bold: true);
@@ -136,13 +136,13 @@ public sealed class PanPlayButton : Button
         if (Primary)
         {
             Color fill = !Enabled ? E1.GenerateOff
-                : _pressed ? PanPaint.PrimaryPressed : _hover ? PanPaint.PrimaryHover : PanPaint.Primary;
+                : _pressed ? E1.GeneratePressed : _hover ? E1.GenerateHover : E1.Generate;
             PanPaint.Surface(g, bounds, radius, fill, null);
             TextRenderer.DrawText(g, Text, Font, bounds,
-                Enabled ? Color.White : E1.GenerateOffText,
+                E1.GenerateOffText,
                 TextFormatFlags.VerticalCenter | TextFormatFlags.HorizontalCenter | TextFormatFlags.NoPrefix | TextFormatFlags.EndEllipsis);
         }
-        else if (VioletOutline)
+        else if (AmberOutline)
         {
             PanPaint.Surface(g, bounds, radius,
                 _pressed ? Theme.Surface : Theme.Surface2, Theme.Accent,
@@ -256,9 +256,28 @@ public static class PanTaskbar
         }
         catch { }
     }
-    public static void Ding()
+    // The chosen completion sizzle, embedded in the exe so Setup, the
+    // ZIP and the installed program all carry the same sound.  One
+    // player, kept alive while it plays; the Settings toggle rules.
+    private static SoundPlayer? _sizzle;
+    public static void Sizzle()
     {
         if (!PanMotion.Sound) return;
-        try { SystemSounds.Asterisk.Play(); } catch { }
+        try
+        {
+            if (_sizzle == null)
+            {
+                using var stream = System.Reflection.Assembly.GetExecutingAssembly()
+                    .GetManifestResourceStream("pangen-complete-sizzle.wav");
+                if (stream == null) return;
+                var memory = new MemoryStream();
+                stream.CopyTo(memory);
+                memory.Position = 0;
+                _sizzle = new SoundPlayer(memory);
+                _sizzle.Load();
+            }
+            _sizzle.Play();
+        }
+        catch { /* a quiet PC is not a failed generation */ }
     }
 }

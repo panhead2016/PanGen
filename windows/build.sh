@@ -66,7 +66,8 @@ files += sorted(project.glob("*.bat")) + sorted(project.glob("*.ps1"))
 files += sorted((project / "tests").glob("*.py"))
 win = project / "windows"
 files += sorted(win.glob("*.cs")) + sorted(win.glob("*.csproj"))
-files += [win / "build.sh", win / "icon.ico", win / "icon.png", win / "make_icon.py"]
+files += [win / "build.sh", win / "icon.ico", win / "icon.png", win / "make_icon.py",
+          win / "pangen-complete-sizzle.wav"]
 files += sorted((win / "tests").glob("*.cs")) + sorted((win / "tests").glob("*.csproj"))
 missing = [f for f in files if not f.exists()]
 if missing:

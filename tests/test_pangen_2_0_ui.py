@@ -10,10 +10,10 @@ class PanGen20(unittest.TestCase):
         app = self.read("windows/NativeApp.cs"); ui = self.read("windows/Native20.cs")
         for s in ["Best quality","Cut out a logo","Drop an image or a whole folder here",
                   "Make your first wallpaper","Drop it anywhere","Favorites",
-                  "UpscaleChoiceAsync","ShowResultMenu","ShowDetail",
-                  "AddProgressTile","ShowToast"]:
+                  "UpscaleChoiceAsync","ShowTileMenu","ShowFullSize",
+                  "AddProgressTile","ShowComplete","PanCompleteBanner"]:
             self.assertIn(s, app)
-        for s in ["PanProgressTile","PanFavorites","VioletOutline"]:
+        for s in ["PanProgressTile","PanFavorites","AmberOutline"]:
             self.assertIn(s, ui)
         self.assertNotIn('"Just the logo"', app)
         # No results search bar (History search stays).
@@ -34,7 +34,7 @@ class PanGen20(unittest.TestCase):
         self.assertNotIn("ComboBox _backgroundMethod", app)
         # E1: mockup measurements, left panel, no drawers, no tab icons.
         e1 = self.read("windows/NativeE1.cs")
-        for name in ["3823", "2128", "D(132)", "D(900)", "D(62)", "D(828)",
+        for name in ["3823", "2128", "D(132)", "D(900)", "D(62)", "D(797)",
                      "_outputFolderButton", "ShowOutputFolderDialog",
                      '"Training prompt"', '"Other sizes"', "_promptCard",
                      "LayoutAdvanced(width)"]:
@@ -62,6 +62,44 @@ class PanGen20(unittest.TestCase):
                   "3 — Models (only what you need)","your models, history, output and settings stay",
                   "Launch ","All models","UpdateModels.Detected"]:
             self.assertIn(s, inst)
+    def test_f1b_g1(self):
+        app = self.read("windows/NativeApp.cs")
+        g1 = self.read("windows/NativeG1.cs")
+        common = self.read("windows/Common.cs")
+        inst = self.read("windows/Installer.cs")
+        # G1 palette, no old accent anywhere in the UI source.
+        for rgb in ["(23, 20, 18)","(30, 26, 23)","(38, 33, 29)",
+                    "(217, 142, 50)","(61, 42, 23)","(240, 181, 107)"]:
+            self.assertIn(rgb, common)
+        for f in (ROOT/"windows").glob("*.cs"):
+            src = f.read_text()
+            self.assertNotIn("(139, 92, 246)", src, f.name)
+            self.assertNotIn("violet", src.lower(), f.name)
+        # Tile buttons, menu, banner; inspector/right-click/toast gone.
+        for name in ['"Before/after"','"Open folder"','"Save a copy"',
+                     '"Use as next input"','"Make another size"','"Edit this"',
+                     '"Set as wallpaper"','"Copy image"','"Details"',
+                     "SeparatorBefore: true","D(797)","0.45",
+                     "saved to your output folder","PanTaskbar.Sizzle()",
+                     'task is not ("auto" or "upscale")','"16 : 9"','"2 : 3"',
+                     '"Editing below"',"UseCustomBar()"]:
+            self.assertIn(name, app)
+        for gone in ["_detailPanel","ContextMenuStrip","MouseButtons.Right",
+                     "ShowToast","ShowDetail"]:
+            self.assertNotIn(gone, app)
+        for name in ["class PanCompleteBanner","class PanTileMenu",
+                     "class PanStepper","class PanLineLabel","Complete!"]:
+            self.assertIn(name, g1)
+        # Sizzle embedded and packaged; Settings toggle still rules.
+        self.assertIn("pangen-complete-sizzle.wav", self.read("windows/LocalGenerator.csproj"))
+        self.assertIn("pangen-complete-sizzle.wav", self.read("windows/build.sh"))
+        self.assertTrue((ROOT/"windows/pangen-complete-sizzle.wav").exists())
+        self.assertIn("if (!PanMotion.Sound) return;", self.read("windows/Native20.cs"))
+        # Installer logs hidden by default, failure opens them.
+        self.assertIn('"Show logs"', inst); self.assertIn('"Hide logs"', inst)
+        self.assertIn("_logBox.Visible = false;", inst)
+        self.assertIn("if (!cancelled) { _logsShown = true;", inst)
+
     def test_docs(self):
         self.assertIn("# PanGen 2.0", self.read("README.md"))
         self.assertIn("## 2.0 —", self.read("CHANGELOG.md"))

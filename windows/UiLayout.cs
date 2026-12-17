@@ -346,21 +346,55 @@ public sealed class PanScrollPanel : BufferedPanel
 {
     public PanScrollPanel() => AutoScroll = true;
 
-    public int ScrollY => -AutoScrollPosition.Y;
+    // The main window's two panels draw their own scrollbar (G1): the
+    // native one was a pale bar down a cast-iron window on real
+    // Windows, whatever dark theme it was asked for.  Custom mode is
+    // one content child, offset by hand, with the mockup's thin
+    // #5C4D3D thumb in the right margin -- draggable, clickable, and
+    // wheeled by the same routing as before.  Dialogs keep the native
+    // AutoScroll their docked children were laid out for.
+    private bool _custom;
+    private int _contentHeight;
+    private int _y;
+    private bool _dragging;
+    private int _dragOffset;
+
+    public void UseCustomBar()
+    {
+        _custom = true;
+        AutoScroll = false;
+    }
+
+    public int ScrollY => _custom ? _y : -AutoScrollPosition.Y;
 
     /// The real content height: what the hand layout declared, or
     /// what docked children add up to in a dialog.
-    public int ContentHeight => Math.Max(AutoScrollMinSize.Height, DisplayRectangle.Height);
+    // Custom mode never touches AutoScrollMinSize: setting it flips
+    // AutoScroll back on and the native pale bar returns (Wine QA).
+    public void SetContentHeight(int h) => _contentHeight = h;
+    public int ContentHeight => _custom
+        ? Math.Max(_contentHeight, ClientSize.Height)
+        : Math.Max(AutoScrollMinSize.Height, DisplayRectangle.Height);
 
-    public void ScrollTo(int y) => AutoScrollPosition = new Point(0,
-        LayoutLogic.ClampScroll(y, ContentHeight, ClientSize.Height));
+    public void ScrollTo(int y)
+    {
+        if (!_custom)
+        {
+            AutoScrollPosition = new Point(0,
+                LayoutLogic.ClampScroll(y, ContentHeight, ClientSize.Height));
+            return;
+        }
+        _y = LayoutLogic.ClampScroll(y, ContentHeight, ClientSize.Height);
+        if (Controls.Count > 0 && Controls[0].Top != -_y) Controls[0].Top = -_y;
+        Invalidate();
+    }
 
     /// Make the scrollbar match the content just laid out, keeping
     /// `y` (clamped to the new range).  Call after any pass that
     /// changed the content height, suspended or not.
     public void SyncScrollbars(int y)
     {
-        if (IsHandleCreated && !IsDisposed) PerformLayout();
+        if (!_custom && IsHandleCreated && !IsDisposed) PerformLayout();
         ScrollTo(y);
     }
 
@@ -370,7 +404,7 @@ public sealed class PanScrollPanel : BufferedPanel
             SystemInformation.MouseWheelScrollLines, Ui.Px(this, 20),
             ContentHeight, ClientSize.Height);
         if (y == ScrollY) return ContentHeight > ClientSize.Height;
-        AutoScrollPosition = new Point(0, y);
+        ScrollTo(y);
         return true;
     }
 
@@ -378,6 +412,79 @@ public sealed class PanScrollPanel : BufferedPanel
     {
         if (Wheel(e.Delta)) { ((HandledMouseEventArgs)e).Handled = true; return; }
         base.OnMouseWheel(e);
+    }
+
+    // Tabbing to a control below the fold scrolls it into view, the
+    // one thing native AutoScroll did for free.  Enter fires for the
+    // panel when focus lands anywhere inside it.
+    protected override void OnEnter(EventArgs e)
+    {
+        base.OnEnter(e);
+        if (!_custom) return;
+        Control? focused = FindForm();
+        while (focused is ContainerControl c && c.ActiveControl != null) focused = c.ActiveControl;
+        if (focused == null || focused == this || !Contains(focused)) return;
+        int top = focused.Top, height = focused.Height;
+        for (var p = focused.Parent; p != null && p != this; p = p.Parent) top += p.Top;
+        top += _y;   // content coordinates, before the offset
+        if (top < _y) ScrollTo(Math.Max(0, top - Ui.Px(this, 8)));
+        else if (top + height > _y + ClientSize.Height)
+            ScrollTo(top + height - ClientSize.Height + Ui.Px(this, 8));
+    }
+
+    private Rectangle Thumb()
+    {
+        int track = ClientSize.Height - Ui.Px(this, 8);
+        int h = Math.Clamp((int)((long)track * ClientSize.Height / Math.Max(1, ContentHeight)),
+            Ui.Px(this, 24), track);
+        int range = Math.Max(1, ContentHeight - ClientSize.Height);
+        int y = Ui.Px(this, 4) + (int)((long)(track - h) * _y / range);
+        return new Rectangle(Width - Ui.Px(this, 7), y, Ui.Px(this, 4), h);
+    }
+
+    private bool BarShown => _custom && ContentHeight > ClientSize.Height + 1;
+
+    protected override void OnMouseDown(MouseEventArgs e)
+    {
+        if (BarShown && e.Button == MouseButtons.Left && e.X >= Width - Ui.Px(this, 14))
+        {
+            var thumb = Thumb();
+            if (e.Y >= thumb.Y && e.Y <= thumb.Bottom)
+            { _dragging = true; _dragOffset = e.Y - thumb.Y; Capture = true; }
+            else ScrollTo(_y + (e.Y < thumb.Y ? -ClientSize.Height : ClientSize.Height) * 9 / 10);
+            return;
+        }
+        base.OnMouseDown(e);
+    }
+
+    protected override void OnMouseMove(MouseEventArgs e)
+    {
+        if (_dragging)
+        {
+            int track = ClientSize.Height - Ui.Px(this, 8);
+            int h = Thumb().Height;
+            int range = Math.Max(1, ContentHeight - ClientSize.Height);
+            int y = e.Y - _dragOffset - Ui.Px(this, 4);
+            ScrollTo(track <= h ? 0 : (int)((long)y * range / (track - h)));
+            return;
+        }
+        base.OnMouseMove(e);
+    }
+
+    protected override void OnMouseUp(MouseEventArgs e)
+    {
+        if (_dragging) { _dragging = false; Capture = false; return; }
+        base.OnMouseUp(e);
+    }
+
+    protected override void OnPaint(PaintEventArgs e)
+    {
+        base.OnPaint(e);
+        if (!BarShown) return;
+        e.Graphics.SmoothingMode = SmoothingMode.AntiAlias;
+        var thumb = Thumb();
+        PanPaint.Surface(e.Graphics, thumb, thumb.Width / 2f,
+            _dragging ? Theme.AccentText : E1.Scroll, null);
     }
 }
 
@@ -483,7 +590,7 @@ public class ResponsiveLabel : Label
 /// Same measured-height rule for checkboxes: licence and pack text wraps
 /// beside the glyph and is always fully readable.  Painted by hand
 /// (NativeApi.cs design system) instead of the system theme's white
-/// box: an inset square that fills violet with a white tick.  The
+/// box: an inset square that fills amber with a dark tick.  The
 /// text is painted into exactly the rectangle FitHeight measured --
 /// the same 26 logical px reserved for the box -- and clicking,
 /// Space and CheckedChanged are still the native CheckBox's.
@@ -516,7 +623,7 @@ public class ResponsiveCheckBox : CheckBox
             Padding.Top + Math.Max(0, (Ui.LineHeight(this) - box) / 2), box, box);
         bool on = CheckState != CheckState.Unchecked;
         PanPaint.Surface(g, square, PanPaint.Scale(this, 5f),
-            !Enabled ? (on ? Color.FromArgb(54, 48, 82) : PanPaint.DisabledFill)
+            !Enabled ? (on ? Color.FromArgb(80, 60, 38) : PanPaint.DisabledFill)
                 : on ? (_state.Hover ? PanPaint.PrimaryHover : PanPaint.Primary)
                 : _state.Hover ? Theme.Surface : Theme.Field,
             !Enabled ? PanPaint.DisabledLine
@@ -526,10 +633,10 @@ public class ResponsiveCheckBox : CheckBox
         if (CheckState == CheckState.Checked)
             PanIcons.Draw(g, "check",
                 new Rectangle(square.X + Px(2), square.Y + Px(2), box - Px(4), box - Px(4)),
-                Enabled ? Color.White : PanPaint.DisabledText, Math.Max(1.4f, PanPaint.Scale(this, 1.9f)));
+                Enabled ? E1.OnAccent : PanPaint.DisabledText, Math.Max(1.4f, PanPaint.Scale(this, 1.9f)));
         else if (CheckState == CheckState.Indeterminate)
         {
-            using var dash = new Pen(Enabled ? Color.White : PanPaint.DisabledText,
+            using var dash = new Pen(Enabled ? E1.OnAccent : PanPaint.DisabledText,
                 Math.Max(1.5f, PanPaint.Scale(this, 2f)))
                 { StartCap = LineCap.Round, EndCap = LineCap.Round };
             g.DrawLine(dash, square.X + Px(5), square.Y + box / 2f,

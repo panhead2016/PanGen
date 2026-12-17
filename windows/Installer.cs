@@ -58,7 +58,9 @@ public sealed class InstallerForm : Form
     private readonly CheckBox _startMenu = Theme.Check("Start Menu shortcuts (including Uninstall)");
     private readonly Label _status = Theme.Label("", 12f, bold: true);
     private readonly Label _detail = Theme.Label("", 9.5f, muted: true);
-    private readonly ProgressBar _bar = new() { Minimum = 0, Maximum = 1000 };
+    private readonly NativeProgressBar _bar = new();
+    private readonly Button _logsButton = Theme.Button("Show logs");
+    private bool _logsShown;
     private readonly TextBox _logBox = new();
     private readonly Button _primary = new PanPlayButton("Install", "skillet") { Primary = true };
     private readonly Button _secondary = Theme.Button("Close");
@@ -232,8 +234,16 @@ public sealed class InstallerForm : Form
         _bar.SetBounds(x, y, width, S(20)); y += S(32);
         _detail.Width = width; ((ResponsiveLabel)_detail).FitHeight();
         _detail.SetBounds(x, y, width, _detail.Height); y += _detail.Height + S(12);
-        _logBox.SetBounds(x, y, width,
-            Math.Max(S(100), _progressPanel.ClientSize.Height - y - S(20)));
+        // Clean progress by default: status, bar and the byte line.
+        // The log itself lives behind Show logs (2026-12-16), and a
+        // failure opens it without being asked.
+        var logsSize = Ui.ButtonSize(_logsButton, width);
+        _logsButton.SetBounds(x, y, logsSize.Width, logsSize.Height);
+        y += logsSize.Height + S(12);
+        _logBox.Visible = _logsShown;
+        if (_logsShown)
+            _logBox.SetBounds(x, y, width,
+                Math.Max(S(100), _progressPanel.ClientSize.Height - y - S(20)));
         _progressGeometry = ProgressGeometry();
         Ui.Repaint(_progressPanel);   // host background only, never the log box
     }
@@ -248,7 +258,7 @@ public sealed class InstallerForm : Form
         return string.Join("|", _progressPanel.ClientSize.Width,
             _progressPanel.ClientSize.Height, DeviceDpi,
             Ui.MeasureHeight(_status, _status.Text, width),
-            Ui.MeasureHeight(_detail, _detail.Text, width));
+            Ui.MeasureHeight(_detail, _detail.Text, width), _logsShown);
     }
 
     private void LayoutProgressIfGeometryChanged()
@@ -380,8 +390,19 @@ public sealed class InstallerForm : Form
     {
         _logBox.Multiline = true; _logBox.ReadOnly = true; _logBox.ScrollBars = ScrollBars.Vertical;
         _logBox.BackColor = Theme.Panel; _logBox.ForeColor = Theme.Muted;
-        _logBox.BorderStyle = BorderStyle.FixedSingle; _logBox.Font = new Font("Consolas", 9f);
-        _progressPanel.Controls.AddRange(new Control[] { _status, _bar, _detail, _logBox });
+        _logBox.BorderStyle = BorderStyle.None; _logBox.Font = new Font("Consolas", 9f);
+        Theme.DarkScrollbars(_logBox);
+        _logBox.Visible = false;
+        _logsButton.Click += (_, _) => SetLogs(!_logsShown);
+        _progressPanel.Controls.AddRange(new Control[] { _status, _bar, _detail, _logsButton, _logBox });
+    }
+
+    private void SetLogs(bool shown)
+    {
+        _logsShown = shown;
+        _logsButton.Text = shown ? "Hide logs" : "Show logs";
+        LayoutProgress();
+        if (shown) { _logBox.SelectionStart = _logBox.TextLength; _logBox.ScrollToCaret(); }
     }
 
     private string Profile => _profile.SelectedIndex switch { 0 => "16gb", 1 => "12gb", _ => "8gb" };
@@ -506,8 +527,8 @@ public sealed class InstallerForm : Form
             _status.Text = status;
             _detail.Text = "";
             _speedSamples.Clear(); // speed/ETA are per phase, from its own first sample
-            _bar.Style = marquee ? ProgressBarStyle.Marquee : ProgressBarStyle.Continuous;
-            if (marquee) _bar.MarqueeAnimationSpeed = 30; else _bar.Value = 0;
+            if (marquee) _bar.Set(null, indeterminate: true);
+            else _bar.Set(0, indeterminate: false);
             LayoutProgressIfGeometryChanged();
         });
     }
@@ -518,8 +539,7 @@ public sealed class InstallerForm : Form
         BeginInvoke(() =>
         {
             if (!_gate.Live(run)) return; // stale: a terminal state already won
-            _bar.Style = ProgressBarStyle.Continuous;
-            _bar.Value = (int)Math.Clamp(1000.0 * done / Math.Max(1, total), 0, 1000);
+            _bar.Set(100.0 * done / Math.Max(1, total), indeterminate: false);
             string speed = SpeedText(done, total);
             string text = $"{Logic.FormatSize(done)} of {Logic.FormatSize(total)}  ·  {100.0 * done / Math.Max(1, total):0.0}%"
                 + (speed == "" ? "" : $"  ·  {speed}") + $"  ·  {detail}";
@@ -637,6 +657,7 @@ public sealed class InstallerForm : Form
         _gate.Begin();
         AcceptButton = null; // Enter must not press anything mid-install
         _cts = new CancellationTokenSource();
+        _logsShown = false; _logsButton.Text = "Show logs";
         _options.Visible = false; _progressPanel.Visible = true;
         _primary.Enabled = false; _primary.Text = "Installing…";
         _secondary.Text = "Cancel"; _secondary.Enabled = true;
@@ -651,7 +672,7 @@ public sealed class InstallerForm : Form
             _state = State.Finished;
             _status.Text = "🍳 " + Logic.DisplayName + " is ready.";
             _detail.Text = $"Done — everything is installed. Press Launch {Logic.AppName} below (or Enter) to open it. First generation loads the model, so give it a few minutes. Closing the app window stops PanGen's backend and ComfyUI and frees the VRAM, so each launch starts them again.";
-            _bar.Style = ProgressBarStyle.Continuous; _bar.Value = 1000;
+            _bar.Set(100, indeterminate: false, done: true);
             _primary.Text = "Launch " + Logic.AppName; _primary.Enabled = true; _primary.Font = Theme.Font(13f, bold: true);
             _secondary.Text = "Close"; _secondary.Enabled = true;
             AcceptButton = _primary;
@@ -666,7 +687,8 @@ public sealed class InstallerForm : Form
             _state = State.Failed;
             _status.Text = cancelled ? "Cancelled — nothing was deleted." : "Setup hit a problem.";
             _detail.Text = cancelled ? "Run Setup again and downloads resume where they stopped." : e.Message;
-            _bar.Style = ProgressBarStyle.Continuous; // stopped, never a marquee again
+            _bar.Freeze(failed: !cancelled); // stopped, never a marquee again
+            if (!cancelled) { _logsShown = true; _logsButton.Text = "Hide logs"; }
             _primary.Text = "Back to options"; _primary.Enabled = true;
             _secondary.Text = "Close"; _secondary.Enabled = true;
             AcceptButton = _primary;
@@ -894,6 +916,8 @@ public sealed class UpdateSetupForm : Form
     private readonly NativeProgressBar _bar = new();
     private readonly Label _detail = Theme.Label("", 9.5f, muted: true);
     private readonly TextBox _logBox = new();
+    private readonly Button _logsButton = Theme.Button("Show logs");
+    private bool _logsShown;
     private readonly RowPanel _buttons = new() { AlignRight = true };
     private readonly Button _primary = Theme.Button("Launch " + Logic.AppName, primary: true);
     private readonly Button _secondary = Theme.Button("Cancel");
@@ -915,9 +939,17 @@ public sealed class UpdateSetupForm : Form
         _logBox.Multiline = true; _logBox.ReadOnly = true;
         _logBox.ScrollBars = ScrollBars.Vertical;
         _logBox.BackColor = Theme.Panel; _logBox.ForeColor = Theme.Muted;
-        _logBox.BorderStyle = BorderStyle.FixedSingle;
+        _logBox.BorderStyle = BorderStyle.None;
         _logBox.Font = new Font("Consolas", 9f);
         Theme.DarkScrollbars(_logBox);
+        _logBox.Visible = false;
+        _logsButton.Click += (_, _) =>
+        {
+            _logsShown = !_logsShown;
+            _logsButton.Text = _logsShown ? "Hide logs" : "Show logs";
+            LayoutUpdate();
+            if (_logsShown) { _logBox.SelectionStart = _logBox.TextLength; _logBox.ScrollToCaret(); }
+        };
         _primary.Visible = false;
         _primary.Click += async (_, _) =>
         {
@@ -931,7 +963,7 @@ public sealed class UpdateSetupForm : Form
         };
         _buttons.Controls.AddRange(new Control[] { _secondary, _primary });
         Controls.AddRange(new Control[]
-            { _mark, _title, _folder, _status, _bar, _detail, _logBox, _buttons });
+            { _mark, _title, _folder, _status, _bar, _detail, _logsButton, _logBox, _buttons });
         Resize += (_, _) => LayoutUpdate();
         DpiChanged += (_, _) => BeginInvoke(LayoutUpdate);
         FormClosing += (_, e) =>
@@ -978,8 +1010,13 @@ public sealed class UpdateSetupForm : Form
             _detail.SetBounds(margin, y, width, _detail.Height);
             y += _detail.Height + S(12);
         }
-        _logBox.SetBounds(margin, y, width,
-            Math.Max(S(70), _buttons.Top - S(14) - y));
+        var logsSize = Ui.ButtonSize(_logsButton, width);
+        _logsButton.SetBounds(margin, y, logsSize.Width, logsSize.Height);
+        y += logsSize.Height + S(12);
+        _logBox.Visible = _logsShown;
+        if (_logsShown)
+            _logBox.SetBounds(margin, y, width,
+                Math.Max(S(70), _buttons.Top - S(14) - y));
         Ui.Repaint(this);
     }
 
@@ -1039,6 +1076,7 @@ public sealed class UpdateSetupForm : Form
                 ? "Nothing was deleted. Retry, or close this and start PanGen as it was."
                 : e.Message;
             _bar.Freeze(failed: !cancelled);   // terminal is terminal (1.4)
+            if (!cancelled) { _logsShown = true; _logsButton.Text = "Hide logs"; }
             _primary.Text = "Retry"; _primary.Visible = true;
             _secondary.Text = "Close"; _secondary.Enabled = true;
             AcceptButton = _primary;

@@ -88,7 +88,7 @@ class CleanModelNameTests(unittest.TestCase):
         # E1 prompt card says Default / Training prompt (the picked
         # mockup); the model name stays clean Qwen v2.
         self.assertNotIn("Qwen v2 · Training prompt", app)
-        self.assertIn('_promptSub.Text = isDefault ? "Training prompt"', app)
+        self.assertIn(': isDefault ? "Training prompt"', app)  # F1b: open says Editing below
         self.assertNotIn("Training prompt",
                          (ROOT / "windows/NativeDialogs.cs").read_text())
 

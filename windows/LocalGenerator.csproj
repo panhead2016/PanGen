@@ -37,6 +37,8 @@
          No models, no tests, no output. -->
     <EmbeddedResource Include="payload.zip" LogicalName="payload.zip" />
     <EmbeddedResource Include="icon.ico" LogicalName="icon.ico" />
+    <!-- The chosen completion sizzle (2.0, F1b+G1). -->
+    <EmbeddedResource Include="pangen-complete-sizzle.wav" LogicalName="pangen-complete-sizzle.wav" />
     <!-- One source of truth for the Patch notes tab and shipped docs. -->
     <EmbeddedResource Include="../CHANGELOG.md" LogicalName="CHANGELOG.md" />
   </ItemGroup>

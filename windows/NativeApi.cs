@@ -322,8 +322,8 @@ public static class NativeImages
     public static void DrawCheckerboard(Graphics g, Rectangle bounds, int cell = 12)
     {
         cell = Math.Max(2, cell);
-        using var a = new SolidBrush(Color.FromArgb(52, 56, 72));
-        using var b = new SolidBrush(Color.FromArgb(35, 38, 51));
+        using var a = new SolidBrush(Color.FromArgb(58, 50, 42));
+        using var b = new SolidBrush(Color.FromArgb(34, 29, 25));
         for (int y = bounds.Top; y < bounds.Bottom; y += cell)
             for (int x = bounds.Left; x < bounds.Right; x += cell)
                 g.FillRectangle(((x - bounds.Left) / cell + (y - bounds.Top) / cell) % 2 == 0 ? a : b,
@@ -403,7 +403,7 @@ public sealed class NativeImagePreview : Control
             using var f = E1.Unit(this) is { } u ? Theme.FontPx((float)(13 * u), bold: true) : Theme.Font(8.5f, bold: true);
             var r = new Rectangle(PanPaint.Px(this, 8), PanPaint.Px(this, 8), PanPaint.Px(this, 58), PanPaint.Px(this, 26));
             PanPaint.Surface(g, r, PanPaint.Scale(this, 5f), PanPaint.Primary, null);
-            TextRenderer.DrawText(g, "NEW", f, r, Color.White,
+            TextRenderer.DrawText(g, "NEW", f, r, E1.OnAccent,
                 TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter | TextFormatFlags.NoPrefix);
         }
         if (Favorite)
@@ -411,7 +411,7 @@ public sealed class NativeImagePreview : Control
             using var f = E1.Unit(this) is { } u ? Theme.FontPx((float)(18 * u), bold: true) : Theme.Font(13f, bold: true);
             TextRenderer.DrawText(g, "★", f,
                 new Rectangle(Width - PanPaint.Px(this, 40), PanPaint.Px(this, 6), PanPaint.Px(this, 34), PanPaint.Px(this, 34)),
-                Color.Gold, TextFormatFlags.HorizontalCenter | TextFormatFlags.NoPrefix);
+                Theme.Accent, TextFormatFlags.HorizontalCenter | TextFormatFlags.NoPrefix);
         }
     }
 
@@ -427,9 +427,9 @@ public sealed class NativeImagePreview : Control
 //
 // Every control panhead2016 touches, painted by hand from Theme's tokens
 // (Common.cs).  WinForms' own flat buttons, white combo arrows and
-// harsh solid-purple chips are what he called "pretty ugly"; this is
+// harsh solid-amber chips are what he called "pretty ugly"; this is
 // the replacement: softly lifted surfaces, a subtle 1px line, rounded
-// corners, violet only where it means something, and line icons drawn
+// corners, amber only where it means something, and line icons drawn
 // in code -- no emoji, no icon font, no pictures to go missing.
 //
 // Rules the painting below keeps, because the layout system
@@ -457,12 +457,12 @@ public static class NativeUi
 {
     public static readonly Color Line = Theme.Line;
     public static readonly Color Field = Theme.Field;
-    /// "Running" blue, muted to sit with the violet instead of shouting.
-    public static readonly Color Accent2 = Color.FromArgb(132, 182, 232);
-    public static readonly Color Good = Color.FromArgb(82, 201, 155);
-    public static readonly Color Bad = Color.FromArgb(243, 133, 133);
+    /// "Running" blue, muted to sit with the amber instead of shouting.
+    public static readonly Color Accent2 = Color.FromArgb(240, 181, 107);
+    public static readonly Color Good = Color.FromArgb(74, 200, 140);
+    public static readonly Color Bad = Color.FromArgb(238, 123, 114);
     /// Quieter than Muted, still 4.7:1 or better on every surface.
-    public static readonly Color Faint = Color.FromArgb(147, 153, 173);
+    public static readonly Color Faint = Color.FromArgb(157, 142, 125);
 
     public static Label Text(string text, float size = 10f, bool bold = false, bool muted = false) =>
         new ResponsiveLabel
@@ -491,7 +491,7 @@ public static class NativeUi
         // spell-check are worth more than rounded corners.  It gets
         // the inset field colour, a comfortable font and Windows' own
         // dark scrollbar instead of the white one.
-        var t = new TextBox
+        var t = new PanTextBox
         {
             BackColor = Field, ForeColor = Theme.Text, Font = Theme.Font(10.5f),
             BorderStyle = BorderStyle.FixedSingle,
@@ -547,10 +547,35 @@ public static class NativeUi
     }
 }
 
+/// A real TextBox whose placeholder is readable.  The native
+/// placeholder is system grey, which made Seed "Random" look disabled
+/// in a cast-iron field (real Windows, 2026-12-16); this paints the
+/// same words over it in the muted token after each WM_PAINT.  Caret,
+/// selection, IME and undo stay the native control's.
+internal sealed class PanTextBox : TextBox
+{
+    protected override void WndProc(ref Message m)
+    {
+        base.WndProc(ref m);
+        if (m.Msg == 0x000F && IsHandleCreated && Text.Length == 0
+            && !string.IsNullOrEmpty(PlaceholderText) && Width > 0 && Height > 0)
+        {
+            using var g = Graphics.FromHwnd(Handle);
+            using (var bg = new SolidBrush(BackColor)) g.FillRectangle(bg, ClientRectangle);
+            TextRenderer.DrawText(g, PlaceholderText, Font,
+                new Rectangle(1, 0, Math.Max(1, Width - 2), Height), Theme.Muted,
+                (Multiline ? TextFormatFlags.WordBreak | TextFormatFlags.Top
+                           : TextFormatFlags.SingleLine | TextFormatFlags.EndEllipsis
+                             | TextFormatFlags.VerticalCenter)
+                    | TextFormatFlags.NoPrefix);
+        }
+    }
+}
+
 /// Shared painting: the state colours derived from Theme, DPI scaling,
 /// rounded surfaces, focus rings and text alignment.  One place, so a
 /// button, a task card and a size choice can never drift into three
-/// slightly different purples.
+/// slightly different ambers.
 internal static class PanPaint
 {
     internal const ControlStyles Painted = ControlStyles.UserPaint
@@ -560,28 +585,28 @@ internal static class PanPaint
     // Text that is present but not the headline: an unpicked chip, a
     // task title before it is chosen.  Brighter than Muted, because
     // "not picked" must not look like "not available".
-    internal static readonly Color SoftText = Color.FromArgb(209, 213, 227);
-    internal static readonly Color HoverLine = Color.FromArgb(71, 77, 99);
-    // The solid violet, primary buttons and the skillet tile only.
+    internal static readonly Color SoftText = Color.FromArgb(225, 215, 200);
+    internal static readonly Color HoverLine = Color.FromArgb(102, 85, 68);
+    // The solid amber, primary buttons and the skillet tile only.
     // Deeper than Theme.Accent so white text on it is 5.4:1, and its
     // hover is a step lighter rather than a different colour.
-    internal static readonly Color Primary = Color.FromArgb(139, 92, 246);
-    internal static readonly Color PrimaryHover = Color.FromArgb(150, 106, 250);
-    internal static readonly Color PrimaryPressed = Color.FromArgb(124, 78, 226);
-    internal static readonly Color PrimaryLine = Color.FromArgb(141, 110, 228);
+    internal static readonly Color Primary = Color.FromArgb(217, 142, 50);
+    internal static readonly Color PrimaryHover = Color.FromArgb(230, 157, 70);
+    internal static readonly Color PrimaryPressed = Color.FromArgb(190, 118, 38);
+    internal static readonly Color PrimaryLine = Color.FromArgb(217, 142, 50);
     // Selected, hovered/pressed: the AccentSoft tint breathing a little.
-    internal static readonly Color AccentHover = Color.FromArgb(56, 47, 87);
-    internal static readonly Color AccentPressed = Color.FromArgb(43, 36, 69);
-    internal static readonly Color AccentLine = Color.FromArgb(139, 92, 246);
+    internal static readonly Color AccentHover = Color.FromArgb(70, 49, 27);
+    internal static readonly Color AccentPressed = Color.FromArgb(50, 35, 20);
+    internal static readonly Color AccentLine = Color.FromArgb(217, 142, 50);
     // Danger is red text on a normal surface, never a red block; the
     // fill only warms up under the pointer.
-    internal static readonly Color DangerLine = Color.FromArgb(99, 66, 76);
-    internal static readonly Color DangerHover = Color.FromArgb(55, 39, 49);
-    internal static readonly Color DangerHoverLine = Color.FromArgb(137, 80, 92);
+    internal static readonly Color DangerLine = Color.FromArgb(110, 68, 58);
+    internal static readonly Color DangerHover = Color.FromArgb(64, 38, 32);
+    internal static readonly Color DangerHoverLine = Color.FromArgb(160, 92, 78);
     // Disabled: flatter and quieter, still plainly readable.
-    internal static readonly Color DisabledFill = Color.FromArgb(28, 30, 41);
-    internal static readonly Color DisabledLine = Color.FromArgb(45, 49, 64);
-    internal static readonly Color DisabledText = Color.FromArgb(152, 157, 175);
+    internal static readonly Color DisabledFill = Color.FromArgb(30, 26, 22);
+    internal static readonly Color DisabledLine = Color.FromArgb(56, 48, 40);
+    internal static readonly Color DisabledText = Color.FromArgb(170, 156, 139);
 
     internal static float Scale(Control c, float logical) => logical * (float)(E1.Unit(c) ?? c.DeviceDpi / 96.0);
     internal static int Px(Control c, int logical) => Ui.Px(c, logical);
@@ -640,11 +665,33 @@ internal static class PanPaint
     }
 
     /// Keyboard focus, impossible to miss and in the same language as
-    /// selection: a violet ring just inside the edge.  Mouse users
+    /// selection: an amber ring just inside the edge.  Mouse users
     /// never see a dotted rectangle; Tab users always know where they
     /// are.
+    // Focus rings are for the keyboard only.  WinForms' ShowFocusCues
+    // said yes after a mouse click on real Windows, which left ghost
+    // outlines round tabs and a stray line in the Best quality card
+    // (2026-12-16).  One message filter remembers how focus last
+    // moved: Tab or an arrow means keyboard, a mouse press means not.
+    internal static bool KeyboardFocus;
+    static PanPaint() => Application.AddMessageFilter(new InputKind());
+    private sealed class InputKind : IMessageFilter
+    {
+        public bool PreFilterMessage(ref Message m)
+        {
+            if (m.Msg == 0x0100)   // WM_KEYDOWN
+            {
+                int key = (int)m.WParam;
+                if (key is 0x09 or 0x25 or 0x26 or 0x27 or 0x28) KeyboardFocus = true;
+            }
+            else if (m.Msg is 0x0201 or 0x0204 or 0x0207) KeyboardFocus = false;
+            return false;
+        }
+    }
+
     internal static void FocusRing(Graphics g, Control c, float radius, Color color)
     {
+        if (!KeyboardFocus) return;
         float inset = Scale(c, 2.5f);
         var r = new RectangleF(inset, inset,
             c.ClientSize.Width - inset * 2, c.ClientSize.Height - inset * 2);
@@ -654,12 +701,12 @@ internal static class PanPaint
     }
 
     /// The picked/unpicked palette chips, task cards and size choices
-    /// share: a violet tint with a violet edge when picked, a plain
+    /// share: an amber tint with an amber edge when picked, a plain
     /// lifted surface when not, one step brighter under the pointer.
     internal static (Color Fill, Color Line) Selectable(bool active, bool enabled, PanInteraction s)
     {
         if (!enabled)
-            return (active ? Color.FromArgb(40, 36, 60) : DisabledFill, DisabledLine);
+            return (active ? Color.FromArgb(52, 39, 24) : DisabledFill, DisabledLine);
         if (active)
             return (s.Pressed ? AccentPressed : s.Hover ? AccentHover : Theme.AccentSoft, AccentLine);
         return (s.Pressed ? Theme.Surface : s.Hover ? Theme.Surface2 : Theme.Surface,
@@ -735,7 +782,7 @@ internal sealed class PanInteraction
 }
 
 /// The ordinary button: a lifted surface, one line, rounded corners.
-/// Primary is the one solid violet on a screen; danger is red text
+/// Primary is the one solid amber on a screen; danger is red text
 /// that only warms up under the pointer.  Still a Button in every way
 /// that matters -- Click, Tab, Space, Enter, AcceptButton, mnemonics
 /// off -- and Ui.ButtonSize measures it exactly as before, because
@@ -754,7 +801,7 @@ public sealed class PanButton : Button
             if (_primary == value) return;
             _primary = value;
             BackColor = DefaultFill;
-            if (!_danger) ForeColor = value ? Color.White : Theme.Text;
+            if (!_danger) ForeColor = value ? E1.OnAccent : Theme.Text;
             Invalidate();
         }
     }
@@ -780,7 +827,7 @@ public sealed class PanButton : Button
         Padding = new Padding(14, 8, 14, 8);
         Margin = new Padding(0, 0, 8, 6);
         BackColor = DefaultFill;
-        ForeColor = danger ? NativeUi.Bad : primary ? Color.White : Theme.Text;
+        ForeColor = danger ? NativeUi.Bad : primary ? E1.OnAccent : Theme.Text;
         PanPaint.Prepare(this);
         SetStyle(PanPaint.Painted, true);
         DoubleBuffered = true;
@@ -801,7 +848,7 @@ public sealed class PanButton : Button
             fill = _primary ? E1.GenerateOff : PanPaint.DisabledFill;
             line = _primary ? E1.GenerateOff : PanPaint.DisabledLine;
             text = _primary ? E1.GenerateOffText
-                : _danger ? Color.FromArgb(192, 148, 154) : PanPaint.DisabledText;
+                : _danger ? Color.FromArgb(205, 150, 138) : PanPaint.DisabledText;
         }
         else if (_primary)
         {
@@ -811,7 +858,7 @@ public sealed class PanButton : Button
         }
         else if (_danger)
         {
-            fill = pressed ? Color.FromArgb(47, 34, 43) : hover ? PanPaint.DangerHover : Theme.Surface;
+            fill = pressed ? Color.FromArgb(56, 34, 29) : hover ? PanPaint.DangerHover : Theme.Surface;
             line = hover || pressed ? PanPaint.DangerHoverLine : PanPaint.DangerLine;
             text = ForeColor;
         }
@@ -849,8 +896,8 @@ public sealed class PanButton : Button
     }
 }
 
-/// A pill toggle.  Picked is a violet tint with a violet edge and
-/// lavender text, not the old solid purple block; unpicked is a plain
+/// A pill toggle.  Picked is an amber tint with an amber edge and
+/// amber text, not the old solid amber block; unpicked is a plain
 /// surface in near-white, so the row reads as choices, not as one
 /// live button among dead ones.
 public sealed class NativeChip : Button
@@ -915,8 +962,8 @@ public sealed class NativeChip : Button
 /// own explanation instead of needing a paragraph under a row of
 /// chips.  The caller sets the bounds (about 64-76 logical px tall,
 /// two to a row); the text block centres itself, the detail wraps and
-/// ellipsises rather than spilling, and the picked card is a violet
-/// tint, a violet edge and a dot -- never a solid purple slab.
+/// ellipsises rather than spilling, and the picked card is an amber
+/// tint, an amber edge and a dot -- never a solid amber slab.
 public sealed class PanTaskButton : Button
 {
     private readonly PanInteraction _state;
@@ -988,7 +1035,7 @@ public sealed class PanTaskButton : Button
     protected override void OnPaint(PaintEventArgs e)
     {
         // E1: a plain-text tab.  No icon, no detail line -- the picked
-        // tab is a violet-tinted pill, the rest are quiet text, and
+        // tab is an amber-tinted pill, the rest are quiet text, and
         // hover is a subtle lift only.
         var g = e.Graphics;
         g.SmoothingMode = SmoothingMode.AntiAlias;
@@ -1093,7 +1140,7 @@ public sealed class PanChoiceButton : Button
         if (detail > 0)
             TextRenderer.DrawText(g, _detail, detailFont,
                 new Rectangle((Width - detailWidth) / 2, y + title + gap, detailWidth, detail),
-                !Enabled ? Color.FromArgb(132, 137, 154)
+                !Enabled ? Color.FromArgb(157, 142, 125)
                     : _active ? Theme.AccentText : Theme.Muted,
                 TextFormatFlags.WordBreak | TextFormatFlags.EndEllipsis | TextFormatFlags.NoPrefix
                     | TextFormatFlags.HorizontalCenter);
@@ -1295,8 +1342,8 @@ public static class PanIcons
     }
 }
 
-/// The PanGen mark: the skillet, white on a violet tile.  One solid
-/// violet square in the header is the brand; everything under it stays
+/// The PanGen mark: the skillet, dark on an amber tile.  One solid
+/// amber square in the header is the brand; everything under it stays
 /// charcoal.  Opaque -- it fills its rectangle with its own BackColor
 /// (set it to Theme.Bg, or leave it and the colour behind it is used)
 /// and centres a square tile in whatever bounds it is given.
@@ -1324,11 +1371,11 @@ public sealed class PanMark : Control
         int inset = (int)Math.Round(side * 0.17f);
         PanIcons.Draw(g, "skillet",
             new Rectangle(tile.X + inset, tile.Y + inset, side - inset * 2, side - inset * 2),
-            Color.White, Math.Max(1.4f, side * 0.046f));
+            E1.OnAccent, Math.Max(1.4f, side * 0.046f));
     }
 }
 
-/// A note that looks like one: a soft violet panel with a violet edge
+/// A note that looks like one: a soft amber panel with an amber edge
 /// and a strip down its left, or the same shape in red when something
 /// is wrong.  It is a Label and behaves like the responsive ones --
 /// its height is Ui.MeasureHeight over its own Padding, and the text
@@ -1338,7 +1385,7 @@ public sealed class PanNote : Label
 {
     private bool _fitting;
     private NativeNoteKind _kind = NativeNoteKind.Info;
-    /// Info is violet, Neutral is plain (the next step, not a
+    /// Info is amber, Neutral is plain (the next step, not a
     /// failure), Error is red only for a real problem.
     public NativeNoteKind Kind
     {
@@ -1349,15 +1396,15 @@ public sealed class PanNote : Label
             _kind = value;
             BackColor = value switch
             {
-                NativeNoteKind.Error => Color.FromArgb(54, 35, 44),
+                NativeNoteKind.Error => Color.FromArgb(62, 34, 30),
                 NativeNoteKind.Neutral => Theme.Surface,
-                _ => Color.FromArgb(38, 34, 60),
+                _ => Color.FromArgb(48, 37, 25),
             };
             ForeColor = value switch
             {
                 NativeNoteKind.Error => Color.FromArgb(252, 208, 208),
                 NativeNoteKind.Neutral => Theme.Text,
-                _ => Color.FromArgb(218, 208, 255),
+                _ => Color.FromArgb(245, 220, 190),
             };
             Invalidate();
         }
@@ -1373,8 +1420,8 @@ public sealed class PanNote : Label
         UseMnemonic = false;
         AutoSize = false;
         Font = Theme.Font(9.5f);
-        BackColor = Color.FromArgb(38, 34, 60);
-        ForeColor = Color.FromArgb(218, 208, 255);
+        BackColor = Color.FromArgb(48, 37, 25);
+        ForeColor = Color.FromArgb(245, 220, 190);
         TextAlign = ContentAlignment.TopLeft;
         Padding = new Padding(14, 10, 14, 10);
         SetStyle(PanPaint.Painted, true);
@@ -1409,8 +1456,8 @@ public sealed class PanNote : Label
         PanPaint.FillBackdrop(g, this);
         float radius = PanPaint.Scale(this, 12f);
         PanPaint.Surface(g, ClientRectangle, radius, BackColor,
-            _kind == NativeNoteKind.Error ? Color.FromArgb(114, 69, 79)
-                : _kind == NativeNoteKind.Neutral ? Theme.Line : Color.FromArgb(70, 62, 104),
+            _kind == NativeNoteKind.Error ? Color.FromArgb(140, 80, 68)
+                : _kind == NativeNoteKind.Neutral ? Theme.Line : Color.FromArgb(110, 80, 45),
             Math.Max(1f, PanPaint.Scale(this, 1f)));
         // The left strip, clipped to the rounded panel and only when
         // the caller's padding really leaves room for it.
@@ -1436,7 +1483,7 @@ public sealed class PanNote : Label
 }
 
 /// A combo box with no white left in it.  Owner-drawn rows give the
-/// closed field and the dropdown the field colour, the violet tint
+/// closed field and the dropdown the field colour, the amber tint
 /// for the highlighted row and readable disabled text; the arrow and
 /// border, which WinForms otherwise leaves to the system theme, are
 /// painted over the native control after each WM_PAINT.  Everything
@@ -1452,12 +1499,26 @@ internal sealed class PanComboBox : ComboBox
         DropDownStyle = ComboBoxStyle.DropDownList;
         FlatStyle = FlatStyle.Flat;
         DrawMode = DrawMode.OwnerDrawFixed;
-        BackColor = Theme.Field;
+        BackColor = Theme.Surface;
         ForeColor = Theme.Text;
         Font = Theme.Font(10f);
         Cursor = Cursors.Hand;
         MaxDropDownItems = 12;
         Theme.DarkScrollbars(this);
+    }
+
+    // No native frame at all: the system border showed as pale edges
+    // round a dark field on real Windows, whatever FlatStyle said.
+    // PaintChrome below draws the whole closed box.
+    protected override CreateParams CreateParams
+    {
+        get
+        {
+            var cp = base.CreateParams;
+            cp.Style &= ~0x00800000;    // WS_BORDER
+            cp.ExStyle &= ~0x00000200;  // WS_EX_CLIENTEDGE
+            return cp;
+        }
     }
 
     // Row height from the real font on the real monitor, never the
@@ -1493,7 +1554,7 @@ internal sealed class PanComboBox : ComboBox
         var g = e.Graphics;
         bool closed = (e.State & DrawItemState.ComboBoxEdit) != 0;
         bool picked = !closed && (e.State & DrawItemState.Selected) != 0;
-        using (var fill = new SolidBrush(closed ? Theme.Field : picked ? Theme.AccentSoft : Theme.Panel))
+        using (var fill = new SolidBrush(closed ? Theme.Surface : picked ? Theme.AccentSoft : E1.MenuBg))
             g.FillRectangle(fill, e.Bounds);
         if (e.Index < 0 || e.Index >= Items.Count) return;
         int inset = PanPaint.Px(this, 10);
@@ -1517,43 +1578,41 @@ internal sealed class PanComboBox : ComboBox
     {
         using var g = Graphics.FromHwnd(Handle);
         g.SmoothingMode = SmoothingMode.AntiAlias;
-        // The whole closed box, not just the arrow: the native
-        // control draws its own light field border inside ours
-        // (rendered under Wine, and the system theme does the same
-        // kind of thing on Windows), so leaving the field to it
-        // would leave a white rectangle in a dark window.
-        int button = Math.Min(Width, SystemInformation.VerticalScrollBarWidth);
-        int x = Width - button;
-        using (var field = new SolidBrush(Theme.Field))
-            g.FillRectangle(field, ClientRectangle);
+        // The whole closed box, not just the arrow, and the colour
+        // behind it first so the rounded corners are real.  The
+        // chevron sits at the mockup's inset (centre 42 design px in
+        // from the edge), never flush with it: the native scrollbar
+        // width put it half outside the field on real Windows.
+        PanPaint.FillBackdrop(g, this);
+        PanPaint.Surface(g, ClientRectangle, PanPaint.Scale(this, 6f), Theme.Surface,
+            !Enabled ? PanPaint.DisabledLine
+            : Focused || DroppedDown ? Theme.Accent
+            : _hover ? PanPaint.HoverLine : Theme.Line,
+            Math.Max(1f, PanPaint.Scale(this, 1f)));
         int inset = PanPaint.Px(this, 12);
+        int chevron = Width - PanPaint.Px(this, 21);
         TextRenderer.DrawText(g,
             SelectedIndex >= 0 ? GetItemText(Items[SelectedIndex]) ?? "" : Text, Font,
-            new Rectangle(inset, 0, Math.Max(1, x - inset - PanPaint.Px(this, 4)), Height),
+            new Rectangle(inset, 0, Math.Max(1, chevron - PanPaint.Px(this, 10) - inset), Height),
             Enabled ? Theme.Text : PanPaint.DisabledText,
             TextFormatFlags.SingleLine | TextFormatFlags.EndEllipsis | TextFormatFlags.NoPrefix
                 | TextFormatFlags.VerticalCenter);
-
-        float lineWidth = Math.Max(1f, PanPaint.Scale(this, 1f));
-        float cx = x + button / 2f, cy = Height / 2f;
+        float cy = Height / 2f;
         float w = PanPaint.Scale(this, 5.5f), h = PanPaint.Scale(this, 3f);
-        using (var chevron = new Pen(Enabled ? Theme.Muted : PanPaint.DisabledText,
-                   Math.Max(1.2f, PanPaint.Scale(this, 1.6f)))
-               { StartCap = LineCap.Round, EndCap = LineCap.Round, LineJoin = LineJoin.Round })
-            g.DrawLines(chevron, new[]
-            {
-                new PointF(cx - w, cy - h), new PointF(cx, cy + h), new PointF(cx + w, cy - h),
-            });
-        PanPaint.Surface(g, ClientRectangle, PanPaint.Scale(this, 6f), Color.Transparent,
-            !Enabled ? PanPaint.DisabledLine
-            : Focused || DroppedDown ? Theme.Accent
-            : _hover ? PanPaint.HoverLine : Theme.Line, lineWidth);
+        using var pen = new Pen(Enabled ? Theme.Muted : PanPaint.DisabledText,
+                   Math.Max(1.2f, PanPaint.Scale(this, 2f)))
+               { StartCap = LineCap.Round, EndCap = LineCap.Round, LineJoin = LineJoin.Round };
+        g.DrawLines(pen, new[]
+        {
+            new PointF(chevron - w, cy - h), new PointF(chevron, cy + h),
+            new PointF(chevron + w, cy - h),
+        });
     }
 }
 
 /// Real percent when the backend has one; a moving stripe (no number)
 /// when the job has no sampler steps to count.  One slim solid bar --
-/// violet while it works, green when it is done.  The old violet-to-
+/// amber while it works, green when it is done.  The old amber-to-
 /// sky gradient said nothing the number beside it did not.
 public sealed class NativeProgressBar : Control
 {
@@ -1690,6 +1749,7 @@ public sealed class NativeCard : Panel
     /// last of them is trimmed or deleted.
     public bool Restored { get; set; }
     public string TitleText = "";
+    public string DisplayTitle = "";
     public string MetaText = "";
     public string FileName = "";
     public string Kind = "";
@@ -1727,13 +1787,13 @@ public sealed class NativeCard : Panel
             using var f = E1.Unit(this) is { } u ? Theme.FontPx((float)(13 * u), bold: true) : Theme.Font(8.5f, bold: true);
             var r = new Rectangle(PanPaint.Px(this,18), PanPaint.Px(this,18)-lift, PanPaint.Px(this,58), PanPaint.Px(this,26));
             PanPaint.Surface(g, r, PanPaint.Scale(this, 5f), PanPaint.Primary, null);
-            TextRenderer.DrawText(g, "NEW", f, r, Color.White, TextFormatFlags.HorizontalCenter|TextFormatFlags.VerticalCenter|TextFormatFlags.NoPrefix);
+            TextRenderer.DrawText(g, "NEW", f, r, E1.OnAccent, TextFormatFlags.HorizontalCenter|TextFormatFlags.VerticalCenter|TextFormatFlags.NoPrefix);
         }
         if (Favorite)
         {
             using var f = Theme.Font(13f, bold: true);
             TextRenderer.DrawText(g, "★", f, new Rectangle(Width-PanPaint.Px(this,34), PanPaint.Px(this,4)-lift, PanPaint.Px(this,30), PanPaint.Px(this,28)),
-                Color.Gold, TextFormatFlags.HorizontalCenter|TextFormatFlags.NoPrefix);
+                Theme.Accent, TextFormatFlags.HorizontalCenter|TextFormatFlags.NoPrefix);
         }
     }
 }
@@ -1741,19 +1801,28 @@ public sealed class NativeCard : Panel
 /// The prompt's rounded home.  The TextBox inside stays a real
 /// TextBox (caret, selection, IME, undo) with no border of its own;
 /// this host paints the inset field, the rounded edge and a quiet
-/// violet edge while it has focus, and gives the text real padding
+/// amber edge while it has focus, and gives the text real padding
 /// instead of the native box's text hard against a square frame --
 /// the one square control left in a rounded window, and the one
 /// panhead2016 looks at most.
 public sealed class PanPromptHost : Panel
 {
     private readonly TextBox _box;
+    private bool _dragging;
+    private int _dragOffset;
+
+    [System.Runtime.InteropServices.DllImport("user32.dll")]
+    private static extern IntPtr SendMessage(IntPtr h, int msg, IntPtr w, IntPtr l);
 
     public PanPromptHost(TextBox box)
     {
         _box = box;
         _box.BorderStyle = BorderStyle.None;
         _box.BackColor = NativeUi.Field;
+        // No native scrollbar: it was a black bar in a cast-iron field
+        // on real Windows.  The host draws the same thin thumb as the
+        // panels, and the box still scrolls itself by caret and wheel.
+        _box.ScrollBars = ScrollBars.None;
         DoubleBuffered = true;
         BackColor = Theme.Bg;
         SetStyle(ControlStyles.ResizeRedraw | ControlStyles.AllPaintingInWmPaint
@@ -1761,13 +1830,76 @@ public sealed class PanPromptHost : Panel
         Controls.Add(_box);
         _box.GotFocus += (_, _) => Invalidate();
         _box.LostFocus += (_, _) => Invalidate();
+        _box.TextChanged += (_, _) => Invalidate();
+        _box.KeyUp += (_, _) => Invalidate();
+        _box.MouseUp += (_, _) => Invalidate();
+        _box.MouseWheel += (_, _) => { if (IsHandleCreated) BeginInvoke(Invalidate); };
         Click += (_, _) => _box.Focus();
+    }
+
+    private int LineCount => _box.IsHandleCreated
+        ? (int)SendMessage(_box.Handle, 0x00BA, IntPtr.Zero, IntPtr.Zero)   // EM_GETLINECOUNT
+        : 1;
+    private int FirstLine => _box.IsHandleCreated
+        ? (int)SendMessage(_box.Handle, 0x00CE, IntPtr.Zero, IntPtr.Zero)   // EM_GETFIRSTVISIBLELINE
+        : 0;
+    private int VisibleLines => Math.Max(1, _box.Height / Math.Max(1, Ui.LineHeight(_box)));
+    private bool BarShown => LineCount > VisibleLines;
+
+    private Rectangle Thumb()
+    {
+        int track = Height - Ui.Px(this, 12);
+        int lines = Math.Max(1, LineCount);
+        int h = Math.Clamp(track * VisibleLines / lines, Ui.Px(this, 20), track);
+        int range = Math.Max(1, lines - VisibleLines);
+        int y = Ui.Px(this, 6) + (track - h) * Math.Clamp(FirstLine, 0, range) / range;
+        return new Rectangle(Width - Ui.Px(this, 8), y, Ui.Px(this, 4), h);
+    }
+
+    protected override void OnMouseDown(MouseEventArgs e)
+    {
+        if (BarShown && e.Button == MouseButtons.Left && e.X >= Width - Ui.Px(this, 14))
+        {
+            var thumb = Thumb();
+            if (e.Y >= thumb.Y && e.Y <= thumb.Bottom)
+            { _dragging = true; _dragOffset = e.Y - thumb.Y; Capture = true; }
+            else LineScroll((e.Y < thumb.Y ? -1 : 1) * VisibleLines);
+            return;
+        }
+        base.OnMouseDown(e);
+    }
+
+    protected override void OnMouseMove(MouseEventArgs e)
+    {
+        if (_dragging)
+        {
+            int track = Height - Ui.Px(this, 12), h = Thumb().Height;
+            int range = Math.Max(1, LineCount - VisibleLines);
+            int want = track <= h ? 0
+                : (e.Y - _dragOffset - Ui.Px(this, 6)) * range / (track - h);
+            LineScroll(Math.Clamp(want, 0, range) - FirstLine);
+            return;
+        }
+        base.OnMouseMove(e);
+    }
+
+    protected override void OnMouseUp(MouseEventArgs e)
+    {
+        if (_dragging) { _dragging = false; Capture = false; return; }
+        base.OnMouseUp(e);
+    }
+
+    private void LineScroll(int lines)
+    {
+        if (lines != 0 && _box.IsHandleCreated)
+            SendMessage(_box.Handle, 0x00B6, IntPtr.Zero, (IntPtr)lines);   // EM_LINESCROLL
+        Invalidate();
     }
 
     protected override void OnResize(EventArgs e)
     {
         base.OnResize(e);
-        int left = Ui.Px(this, 13), right = Ui.Px(this, 7), top = Ui.Px(this, 10);
+        int left = Ui.Px(this, 13), right = Ui.Px(this, 12), top = Ui.Px(this, 10);
         _box.SetBounds(left, top, Math.Max(1, Width - left - right),
             Math.Max(1, Height - top * 2));
     }
@@ -1781,5 +1913,11 @@ public sealed class PanPromptHost : Panel
             NativeUi.Field,
             _box.Focused ? PanPaint.AccentLine : Theme.Line,
             Math.Max(1f, PanPaint.Scale(this, _box.Focused ? 1.5f : 1f)));
+        if (BarShown)
+        {
+            var thumb = Thumb();
+            PanPaint.Surface(g, thumb, thumb.Width / 2f,
+                _dragging ? Theme.AccentText : E1.Scroll, null);
+        }
     }
 }
