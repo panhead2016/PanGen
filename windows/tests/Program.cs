@@ -606,6 +606,33 @@ Check(LayoutLogic.Stack(new List<(int, int, bool)> { (int.MaxValue, 6, true), (3
     Check(LayoutLogic.HeaderButtons(700, 20, 24, 300, 420) == (true, 20, 660)
           && LayoutLogic.HeaderButtons(420, 20, 24, 300, 500) == (true, 20, 380),
           "narrow header: buttons below the title block at full width, never over it");
+    // Boxes on screen (real Windows, 2026-12-17): the field grid,
+    // the tile menu and combo dropdowns, at every DPI-ish width and
+    // at every screen edge, negative-coordinate monitors included.
+    foreach (int width in new[] { 201, 420, 782, 783, 804, 1601 })
+        foreach (int gap in new[] { 0, 10, 20, 41 })
+        {
+            var (l, r) = LayoutLogic.TwoColumns(width, gap);
+            Check(l.X == 0 && l.W > 0 && r.X >= l.X + l.W && r.W > 0
+                  && r.X + r.W <= width,
+                  $"two columns inside {width}px (gap {gap}): no combo past the panel");
+        }
+    foreach (var (aRight, aBottom) in new[] { (3823, 2128), (3823, 120), (100, 2128),
+                                             (100, 100), (9999, 9999), (-500, -500) })
+    {
+        var (x, y) = LayoutLogic.PopupPlace(aRight, aBottom, 420, 560, 0, 0, 3823, 2128, 8);
+        Check(x >= 0 && y >= 0 && x + 420 <= 3823 && y + 560 <= 2128,
+              $"tile menu clamped on screen from anchor {aRight},{aBottom}");
+    }
+    Check(LayoutLogic.PopupPlace(3800, 2000, 420, 560, 0, 0, 3823, 2128, 8) == (3380, 1440)
+          && LayoutLogic.PopupPlace(3800, 300, 420, 560, 0, 0, 3823, 2128, 8) == (3380, 308)
+          && LayoutLogic.PopupPlace(-100, 1000, 420, 560, -1920, 0, 0, 1080, 8) == (-520, 440),
+          "menu opens up from the button, flips below near the top, negative monitors work");
+    Check(LayoutLogic.DropDownWidth(3000, 382, 452, 0, 3823) == 3000
+          && LayoutLogic.DropDownWidth(9000, 382, 452, 0, 3823) == 3371
+          && LayoutLogic.DropDownWidth(900, 382, 3600, 0, 3823) == 223
+          && LayoutLogic.DropDownWidth(100, 382, 452, 0, 3823) == 382,
+          "dropdown shows its longest item only while it fits right of the box");
 }
 
 // Setup terminal state (panhead2016, 2026-12-14): Phase/Bytes queue their UI
