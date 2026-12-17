@@ -81,16 +81,19 @@ public sealed class NativeHistoryDialog : Form
     private readonly ComboBox _routeFilter = NativeUi.Combo();
     private readonly Func<string?>? _mutationBlock;
     private readonly Func<JsonObject, Task>? _showInFolder;
+    private readonly Action<string?>? _recordRemoved;   // null id = list cleared
     private int _shown = 100;
     private int _seq;
 
     public NativeHistoryDialog(NativeApi api, Func<Form, JsonObject, string?> tweak,
         Func<string, string?, Task> useAsInput, Func<string, Task> setWallpaper,
         Func<Form, string, string?, bool, Task<bool>> deleteResult,
-        Func<string?>? mutationBlock = null, Func<JsonObject, Task>? showInFolder = null)
+        Func<string?>? mutationBlock = null, Func<JsonObject, Task>? showInFolder = null,
+        Action<string?>? recordRemoved = null)
     {
         _api = api; _tweak = tweak; _useAsInput = useAsInput; _setWallpaper = setWallpaper;
         _deleteResult = deleteResult; _mutationBlock = mutationBlock; _showInFolder = showInFolder;
+        _recordRemoved = recordRemoved;
         NativeUi.StyleDialog(this, "History", 1020, 700);
         Ui.LogicalHeight(_thumb, 240);
 
@@ -105,7 +108,7 @@ public sealed class NativeHistoryDialog : Form
         _routeFilter.Width = 190;
         _routeFilter.Items.AddRange(new object[]
         {
-            "All results", "Wallpaper", "Edited", "Just the logo", "Created",
+            "All results", "Wallpaper", "Edited", "Cut out a logo", "Created",
             "Painted edit", "Transparent PNG", "Upscaled",
         });
         _routeFilter.SelectedIndex = 0;
@@ -209,6 +212,7 @@ public sealed class NativeHistoryDialog : Form
             await Guard(async () =>
             {
                 await _api.DeleteAsync("/history/" + Uri.EscapeDataString(id));
+                _recordRemoved?.Invoke(id);
                 await LoadAsync();
             });
         };
@@ -221,7 +225,12 @@ public sealed class NativeHistoryDialog : Form
         {
             if (MessageBox.Show(this, "Clear the history list? Output PNGs are NOT deleted.",
                     Logic.AppName, MessageBoxButtons.YesNo, MessageBoxIcon.Question) != DialogResult.Yes) return;
-            await Guard(async () => { await _api.DeleteAsync("/history"); await LoadAsync(); });
+            await Guard(async () =>
+            {
+                await _api.DeleteAsync("/history");
+                _recordRemoved?.Invoke(null);
+                await LoadAsync();
+            });
         };
         bottom.Controls.AddRange(new Control[]
             { tweakButton, input, showFile, wallpaper, delete, remove, more, refresh, clear, _status });
@@ -515,7 +524,7 @@ public sealed class NativePresetsDialog : Form
             NativeJson.Str(s, "action") == "logo"
                 ? string.Join(" · ", new[]
                   {
-                      "Just the logo",
+                      "Cut out a logo",
                       NativeJson.Bool(s, "trim_logo") == false
                           ? "margins kept" : "empty margins trimmed",
                       NativeJson.Str(s, "resolution"),

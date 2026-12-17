@@ -64,15 +64,15 @@ public static class Upscale161Tests
         string dialogs = File.ReadAllText(Path.Combine(root, "windows", "NativeDialogs.cs"));
         Check(app.Contains("/upscale-identify") && app.Contains("seq != _inputSeq")
               && app.Contains("ParentResultId") && app.Contains("/original")
-              && app.Contains("Upscale to 7680x2160")
+              && app.Contains("7680 × 2160 (exact ultrawide)")
               && panels.Contains("Clear wallpaper upscale data")
               && panels.Contains("/result-data/storage")
               && app.Contains("NativeRerun.StoredInput(rerun)")
               && app.Contains("no other image was kept in its place")
               && app.Contains("/png\"")
               && !app.Contains("rerun.NeedsImage && _input == null)\n        {\n            try")
-              && dialogs.Contains("stable 1.6.1 / AMD 1.7-beta.1") && dialogs.Contains("Reset queue")
-              && Logic.Version == "1.7-beta.1",
+              && dialogs.Contains("pre-1.6.1") && dialogs.Contains("Reset queue")
+              && Logic.Version == "2.0-beta.1",
               "1.6.1 identify guard, Rerun parent/original, card, Models, Help, version");
     }
 }

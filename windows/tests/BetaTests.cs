@@ -2,7 +2,7 @@ using System;
 using System.Linq;
 using LocalGenerator;
 
-// 1.7-beta.1: six profiles, detection fixtures, beta versions,
+// 2.0-beta.1: six profiles, detection fixtures, beta versions,
 // vendor routing and Nvidia regression.  No AMD hardware is claimed:
 // these are the pure rules the beta must obey before one runs it.
 static class BetaTests
@@ -117,18 +117,18 @@ static class BetaTests
               "beta: 1.5 < 1.6-beta.1 < beta.2 < full 1.6, hash and text preserve beta");
         Check(new[] { "1.6-beta", "1.6-rc.1", "1.6-alpha.1", "1.6-beta.x", "1.6-beta.1.2" }
                   .All(s => !PanVersion.TryParse(s, out _))
-              && V("1.7-beta.1") > V("1.6.1") && V("1.7-beta.1") > V("1.6")
-              && V("1.7-beta.1") < V("1.7")
-              && !UpdateRules.ShouldPrompt(V("1.6.1"), V("1.7-beta.1"), null)
-              && !UpdateRules.ShouldPrompt(V("1.7"), V("1.7-beta.1"), null)
-              && !UpdateRules.ShouldPrompt(V("1.8"), V("1.7-beta.1"), null)
-              && UpdateRules.BetaStableRefusal(V("1.6.1"), V("1.7-beta.1")) == null
-              && UpdateRules.BetaStableRefusal(V("1.7"), V("1.7-beta.1"))!
+              && V("2.0-beta.1") > V("1.7-beta.1") && V("2.0-beta.1") > V("1.6.1")
+              && V("2.0-beta.1") < V("2.0")
+              && !UpdateRules.ShouldPrompt(V("1.6.1"), V("2.0-beta.1"), null)
+              && !UpdateRules.ShouldPrompt(V("2.0"), V("2.0-beta.1"), null)
+              && !UpdateRules.ShouldPrompt(V("2.1"), V("2.0-beta.1"), null)
+              && UpdateRules.BetaStableRefusal(V("1.6.1"), V("2.0-beta.1")) == null
+              && UpdateRules.BetaStableRefusal(V("2.0"), V("2.0-beta.1"))!
                     .Contains("will not install stable over this")
-              && UpdateRules.BetaStableRefusal(V("1.8"), V("1.7-beta.1")) != null
-              && UpdateRules.ShouldPrompt(V("1.8"), V("1.7"), null),
-              "beta: 1.7-beta.1 > stable 1.6.1, < 1.7; stable never prompts a beta");
-        Check(Logic.Version == "1.7-beta.1" && Logic.SetupFileName == "PanGen-Setup-1.7-beta.1.exe"
+              && UpdateRules.BetaStableRefusal(V("2.1"), V("2.0-beta.1")) != null
+              && UpdateRules.ShouldPrompt(V("2.1"), V("2.0"), null),
+              "beta: 2.0-beta.1 > 1.7-beta.1 and stable 1.6.1, < 2.0; stable never prompts a beta");
+        Check(Logic.Version == "2.0-beta.1" && Logic.SetupFileName == "PanGen-Setup-2.0-beta.1.exe"
               && ids.All(id => Logic.ProfileNote(id).StartsWith(Logic.ProfileDisplayName(id)))
               && Logic.ProfileNote("amd-16gb").Contains("untested on real AMD hardware"),
               "beta: version and honest profile notes");

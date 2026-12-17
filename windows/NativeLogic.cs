@@ -34,17 +34,20 @@ public sealed class NativeSettings
     public int? UpscaleWidth { get; set; }
     public string UpscaleModel { get; set; } = "realesrgan";
     public string BackgroundMethod { get; set; } = "ai";
-    /// Just the logo: crop the empty transparent margins off the
+    /// Cut out a logo: crop the empty transparent margins off the
     /// finished PNG.  On by default, and an old settings file with
     /// no trim_logo key therefore loads exactly that way.
     public bool TrimLogo { get; set; } = true;
-    /// Edit / Just the logo models (1.6), each its own pick and
+    /// Edit / Cut out a logo / Create models, each its own pick and
     /// never the wallpaper Model.  Null is a real value: nobody
     /// picked explicitly, so the backend's dynamic default decides
     /// (and a pack downloaded later can change it).  A string is an
     /// explicit pick, respected even when its files are missing.
+    /// The three picks are never shared: choosing Qwen for Create
+    /// says nothing about Edit or Cut out a logo, or the reverse.
     public string? EditModel { get; set; }
     public string? LogoModel { get; set; }
+    public string? CreateModel { get; set; }
 
     public NativeSettings Clone() => new()
     {
@@ -55,7 +58,7 @@ public sealed class NativeSettings
         MaskFeather = MaskFeather, UpscaleScale = UpscaleScale,
         UpscaleWidth = UpscaleWidth, UpscaleModel = UpscaleModel,
         BackgroundMethod = BackgroundMethod, TrimLogo = TrimLogo,
-        EditModel = EditModel, LogoModel = LogoModel,
+        EditModel = EditModel, LogoModel = LogoModel, CreateModel = CreateModel,
     };
 
     // The one settings shape saved prompts, history tweak and the saved
@@ -82,6 +85,7 @@ public sealed class NativeSettings
         ["trim_logo"] = TrimLogo,
         ["edit_model"] = EditModel,
         ["logo_model"] = LogoModel,
+        ["create_model"] = CreateModel,
     };
 
     /// Overlay a settings object from the backend onto a copy of this one.
@@ -115,21 +119,24 @@ public sealed class NativeSettings
         if (NativeJson.Str(s, "background_method") is { } bm) r.BackgroundMethod = bm;
         if (NativeJson.Bool(s, "trim_logo") is { } trim) r.TrimLogo = trim;
         // Present null means dynamic again; absent keeps the current
-        // value here -- callers that know a file predates 1.6 say so
-        // through NativeEditModel.Legacy, never by guessing in With.
+        // value here -- callers that know a file predates these
+        // picks say so through NativeEditModel.Legacy, never by
+        // guessing in With.
         if (s.ContainsKey("edit_model"))
             r.EditModel = NativeEditModel.Valid(NativeJson.Str(s, "edit_model"));
         if (s.ContainsKey("logo_model"))
             r.LogoModel = NativeEditModel.Valid(NativeJson.Str(s, "logo_model"));
+        if (s.ContainsKey("create_model"))
+            r.CreateModel = NativeEditModel.Valid(NativeJson.Str(s, "create_model"));
         return r;
     }
 }
 
-/// The backend-owned edit/logo catalog, read, never mirrored: keys,
-/// labels, notes, installed state and dynamic defaults all come from
-/// /health + /ui-info rows.  This class only answers "which row does
-/// this pick mean" and the legacy rules for files written before
-/// 1.6.
+/// The backend-owned edit/logo/create catalog, read, never
+/// mirrored: keys, labels, notes, installed state and dynamic
+/// defaults all come from /health + /ui-info rows.  This class only
+/// answers "which row does this pick mean" and the legacy rules for
+/// files written before these picks existed.
 public static class NativeEditModel
 {
     public const string Qwen = "qwen_edit";
@@ -150,7 +157,12 @@ public static class NativeEditModel
     public static string DefaultKey(IEnumerable<JsonObject> rows, string kind)
     {
         var list = rows.ToList();
-        var field = kind == "logo" ? "default_logo" : "default_edit";
+        var field = kind switch
+        {
+            "logo" => "default_logo",
+            "create" => "default_create",
+            _ => "default_edit",
+        };
         return NativeJson.Str(list.FirstOrDefault(
                    r => NativeJson.Bool(r, field) == true), "key")
                ?? (Row(list, Klein) != null ? Klein
@@ -193,16 +205,20 @@ public static class NativeEditModel
                "Checking the profile and installed models…");
 
     /// Only the pick this work can actually run, made concrete.
-    /// Edit pins Edit, Just the logo pins Logo, and Auto pins Edit
-    /// only when the refreshed route landed there (or no route is
-    /// known yet, when Edit is still a possible landing).  Wallpaper,
-    /// Create and the tools leave dynamic edit/logo nulls dynamic, so
-    /// an unrelated preset or queue cannot freeze a default.  When
-    /// the backend route named the model, that exact key wins over
-    /// any rows the window loaded earlier: displayed = executed.
+    /// Edit pins Edit, Cut out a logo pins Logo, Create pins Create,
+    /// and Auto pins whichever of Edit/Create the refreshed route
+    /// landed on (or Edit when no route is known yet, when Edit is
+    /// still a possible landing; Create is pinned only once the
+    /// work is known to be Create).  Wallpaper and the tools leave
+    /// dynamic picks dynamic, so an unrelated preset or queue cannot
+    /// freeze a default.  When the backend route named the model,
+    /// that exact key wins over any rows the window loaded earlier:
+    /// displayed = executed.  The route names Edit/Logo in
+    /// edit_model_key and Create in create_model_key, hence the two
+    /// routed keys; each is read only for its own kind of work.
     public static NativeSettings Concrete(NativeSettings settings,
         IEnumerable<JsonObject> rows, string? routeKind = null,
-        string? routeEditKey = null)
+        string? routeEditKey = null, string? routeCreateKey = null)
     {
         var list = rows.ToList();
         var r = settings.Clone();
@@ -210,11 +226,21 @@ public static class NativeEditModel
         {
             "logo" => "logo",
             "edit" => "edit",
+            "create" => "create",
             "auto" => string.IsNullOrWhiteSpace(routeKind)
-                      || routeKind == "edit" ? "edit" : null,
+                      || routeKind == "edit" ? "edit"
+                      : routeKind == "create" ? "create" : null,
             _ => null,
         };
         if (relevant == null) return r;
+        if (relevant == "create")
+        {
+            string? routedCreate = routeKind == "create"
+                ? Valid(routeCreateKey) : null;
+            r.CreateModel = routedCreate
+                ?? Effective(settings.CreateModel, list, "create");
+            return r;
+        }
         string? routed = routeKind == relevant ? Valid(routeEditKey) : null;
         if (relevant == "logo")
             r.LogoModel = routed ?? Effective(settings.LogoModel, list, "logo");
@@ -223,12 +249,13 @@ public static class NativeEditModel
         return r;
     }
 
-    /// A saved prompt or queue written before 1.6 ran Klein for
-    /// Edit and Just the logo, exactly -- an absent field there is
-    /// history, not a dynamic default waiting to become Qwen.  (Old
-    /// UI state is the opposite: absent stays dynamic, so launch
-    /// restore never calls this.)  Auto gets Klein for its edit
-    /// landing; Create/Extend/tools never had an edit model to pin.
+    /// A saved prompt or queue written before these picks existed
+    /// ran Klein for Edit, Cut out a logo and Create, exactly -- an
+    /// absent field there is history, not a dynamic default waiting
+    /// to become Qwen.  (Old UI state is the opposite: absent stays
+    /// dynamic, so launch restore never calls this.)  Auto gets
+    /// Klein for both its edit and its create landing; Extend and
+    /// the tools never had one of these models to pin.
     public static NativeSettings Legacy(JsonObject? raw, NativeSettings applied)
     {
         var r = applied.Clone();
@@ -237,6 +264,8 @@ public static class NativeEditModel
             r.LogoModel = Klein;
         if (!raw.ContainsKey("edit_model") && r.Action is "edit" or "auto")
             r.EditModel = Klein;
+        if (!raw.ContainsKey("create_model") && r.Action is "create" or "auto")
+            r.CreateModel = Klein;
         return r;
     }
 }
@@ -332,7 +361,10 @@ public static class NativeJson
         if (v.TryGetValue<double>(out var d)) return (long)d;
         return null;
     }
-    public static int? Int(JsonObject? o, string k) => Long(o, k) is { } l ? (int)l : null;
+    // Range-checked, never wrapped: a corrupt 4294967296+3754 must
+    // not come back as 3754 and pass a size or rectangle check.
+    public static int? Int(JsonObject? o, string k) =>
+        Long(o, k) is { } l && l is >= int.MinValue and <= int.MaxValue ? (int)l : null;
     public static double? Double(JsonObject? o, string k)
     {
         if (o == null || o[k] is not JsonValue v) return null;
@@ -354,7 +386,9 @@ public static class NativeJson
     public static (int W, int H)? Size(JsonNode? n)
     {
         if (n is JsonArray a && a.Count == 2
-            && ValueLong(a[0]) is { } w && ValueLong(a[1]) is { } h)
+            && ValueLong(a[0]) is { } w && ValueLong(a[1]) is { } h
+            && w is >= int.MinValue and <= int.MaxValue
+            && h is >= int.MinValue and <= int.MaxValue)
             return ((int)w, (int)h);
         return null;
     }
@@ -439,12 +473,12 @@ public static class NativeCatalog
 ///  - Create accepts the shapes, the fixed frames or Auto (= Square);
 ///    Original is refused, and an input image is ignored outright.
 ///  - Edit, Paint an area and Remove background are always the
-///    original size, Just the logo starts from that frame (trimming
+///    original size, Cut out a logo starts from that frame (trimming
 ///    the empty transparent margins is what may make the final PNG
 ///    smaller), and Upscale keeps the image's own shape -- the
 ///    backend only notes a picked frame as ignored -- so neither task
 ///    gets a size picker; OutputFor supplies the honest value.  Auto
-///    never routes to Just the logo: it is a mode a user picks
+///    never routes to Cut out a logo: it is a mode panhead2016's dad picks
 ///    on purpose, not a guess from prompt wording.
 ///  - Auto keeps the whole old catalog in Advanced, Original and the
 ///    shapes included, because which of them applies depends on
@@ -475,7 +509,7 @@ public static class NativeTasks
     /// The four tasks on the main screen, in screen order.  Auto is not
     /// one of them; it is tucked in Advanced.
     public static readonly string[] PrimaryTasks = { "wallpaper", "edit", "create", "upscale" };
-    /// Edit modes in screen order: a 2x2 grid, with Just the logo
+    /// Edit modes in screen order: a 2x2 grid, with Cut out a logo
     /// beside Whole image on the top row where a dad dropping a
     /// pinball screenshot finds it without hunting, and the two
     /// older tools under them.
@@ -541,19 +575,19 @@ public static class NativeTasks
 
     public static string TaskLabel(string task) => Task(task) switch
     {
-        "wallpaper" => "Make wallpaper",
-        "edit" => "Edit image",
-        "create" => "Create image",
+        "wallpaper" => "Wallpaper",
+        "edit" => "Edit",
+        "create" => "Create",
         "upscale" => "Upscale",
         _ => "Auto",
     };
 
     public static string EditModeLabel(string? editMode) => Key(editMode) switch
     {
-        "logo" => "Just the logo",
+        "logo" => "Cut out a logo",
         "mask_edit" => "Paint an area",
         "background" => "Remove background",
-        _ => "Whole image",
+        _ => "Change something",
     };
 
     /// Prefill the background prompt into an empty box only.  Anything
@@ -574,7 +608,7 @@ public static class NativeTasks
     };
 
     /// Whether Generate must refuse a blank prompt box for a route
-    /// the backend already decided.  Just the logo is deliberately
+    /// the backend already decided.  Cut out a logo is deliberately
     /// not here: its box is extra instructions, and leaving it blank
     /// is the whole one-press point.  Extend's blank box is the
     /// background-only run, and the deterministic tools have no
@@ -784,7 +818,7 @@ public static class NativeModelGuidance
     /// wallpaper or Klein model is not their problem.
     public static NativeMissingModel? For(string? routeKind, string? effectiveAction,
         bool engaged, bool? kleinInstalled, JsonArray? wallpaperModels,
-        List<JsonObject>? editModels = null, string? editModelKey = null)
+        List<JsonObject>? editModels = null, string? pickedModelKey = null)
     {
         if (!engaged) return null;
         string kind = !string.IsNullOrWhiteSpace(routeKind)
@@ -824,25 +858,23 @@ public static class NativeModelGuidance
                         ? "Klein and Qwen cannot do a painted mask in this app."
                         : "Klein cannot do a painted mask in this app."));
             }
-            case "create":
-                // Create is Klein alone, whatever Edit defaults to.
-                return kleinInstalled == false
-                    ? new NativeMissingModel(KleinToggle,
-                        $"\"{KleinToggle}\" is not installed, so Create cannot run. "
-                        + "Download it in Models, or run " + Logic.SetupFileName + " again and turn it on.")
-                    : null;
-            case "edit" or "logo":
+            case "create" or "edit" or "logo":
             {
                 // The backend route is authoritative here: it already
                 // refused a missing explicit model by name, and a
-                // Qwen edit must never be nagged about missing Klein.
+                // Qwen run must never be nagged about missing Klein.
                 // With rows in hand, only the picked row can speak;
                 // without them (nothing answered yet) the old Klein
                 // sentence is all that is known.
-                string what = kind == "logo" ? "Just the logo" : "Edit";
+                string what = kind switch
+                {
+                    "logo" => "Cut out a logo",
+                    "create" => "Create",
+                    _ => "Edit",
+                };
                 if (editModels != null)
                 {
-                    var row = NativeEditModel.Row(editModels, editModelKey);
+                    var row = NativeEditModel.Row(editModels, pickedModelKey);
                     if (row == null
                         || NativeJson.Bool(row, "installed") != false)
                         return null;
@@ -1244,7 +1276,7 @@ public sealed class NativeUiInfo
 
 public static class NativePayload
 {
-    /// The tool knobs a route or job body carries.  Just the logo is
+    /// The tool knobs a route or job body carries.  Cut out a logo is
     /// the one shape that differs, and on purpose: it sends
     /// trim_logo and no background_method at all, because which
     /// background removal runs after stage 1 is the backend's call,
@@ -1288,6 +1320,7 @@ public static class NativePayload
             ["resolution"] = s.Resolution,
             ["edit_model"] = s.EditModel,
             ["logo_model"] = s.LogoModel,
+            ["create_model"] = s.CreateModel,
         };
         Merge(body, ToolParams(s));
         body["input_size"] = inputSize is { } d ? new JsonArray(d.W, d.H) : null;
@@ -1297,7 +1330,7 @@ public static class NativePayload
 
     /// The shared half of a /unified body.  steps is omitted entirely when
     /// blank (auto), never sent as null -- the workers test presence.
-    /// A Just the logo job also settles the knobs that do not apply to
+    /// A Cut out a logo job also settles the knobs that do not apply to
     /// it before anything is sent: the best-effort transparent
     /// companion (the final PNG already is the transparent one), the
     /// 7680 Extend resize and also-make frames are off in the body and
@@ -1321,6 +1354,7 @@ public static class NativePayload
             ["model"] = string.IsNullOrEmpty(sent.Model) ? null : sent.Model,
             ["edit_model"] = sent.EditModel,
             ["logo_model"] = sent.LogoModel,
+            ["create_model"] = sent.CreateModel,
             ["attempts"] = sent.Attempts,
             ["seed"] = sent.Seed,
             ["guidance"] = sent.Guidance,
@@ -1400,6 +1434,14 @@ public static class NativePayload
 
 public static class NativeText
 {
+    /// One prompt, whitespace collapsed and capped for a heading or
+    /// a card line -- never the full multi-line prompt in a label.
+    public static string ShortPrompt(string prompt)
+    {
+        string clean = string.Join(" ", prompt.Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries));
+        return clean.Length <= 96 ? clean : clean[..93].TrimEnd() + "…";
+    }
+
     public static string Duration(double? seconds)
     {
         if (seconds == null) return "—";
@@ -1442,7 +1484,7 @@ public static class NativeText
         bool indeterminate = NativeJson.Bool(q, "indeterminate") == true;
         string phase = NativeJson.Str(q, "phase") ?? "";
         // The phases a sampler can still be on its way in.  Anything
-        // else -- Just the logo's background removal, a BiRefNet run
+        // else -- Cut out a logo's background removal, a BiRefNet run
         // -- has no sampler steps coming, however many the finished
         // stage had.
         bool sampling = phase is "" or "starting" or "planned" or "generating";
@@ -1463,7 +1505,7 @@ public static class NativeText
                 ? "Phase " + phase
                 : $"Candidate {NativeJson.Int(q, "candidate")} of {NativeJson.Int(q, "candidates")}",
         };
-        // A stage with no sampler steps to count (Just the logo's
+        // A stage with no sampler steps to count (Cut out a logo's
         // background removal, say) still belongs to one candidate
         // of several, and the phase alone never said which.
         if (indeterminate && NativeJson.Int(q, "candidates") is { } many and > 1)
@@ -1504,7 +1546,7 @@ public static class NativeText
         JsonObject? Model(string? key) => models?.OfType<JsonObject>()
             .FirstOrDefault(m => NativeJson.Str(m, "key") == key);
         var chosen = Model(s.Model);
-        // Whole image and Just the logo read the backend's own
+        // Whole image and Cut out a logo read the backend's own
         // edit_plan whole -- model, budget, native estimate, grid
         // and fixed steps -- so this window mirrors no geometry at
         // all.  A route with no plan can only be an older backend,
@@ -1535,6 +1577,61 @@ public static class NativeText
             }
             return (false, oldNative,
                 old.ToString("0.#", CultureInfo.InvariantCulture) + " MP, 16px grid", 4);
+        }
+        // Create likewise reads the route's own create_plan whole
+        // when the backend sent one -- native and final sizes and
+        // the fixed steps are that plan's, whichever model it names.
+        // No plan can only be an older backend, whose Create was
+        // Klein at the mirrored create-plan sizes; a Qwen pick with
+        // no plan must not borrow those Klein numbers.
+        (bool Qwen, string? Text, int? Steps) CreatePlan()
+        {
+            var plan = NativeJson.Obj(route, "create_plan");
+            string? modelKey = NativeJson.Str(plan, "model_key")
+                ?? NativeJson.Str(route, "create_model_key") ?? s.CreateModel;
+            bool qwen = modelKey == NativeEditModel.Qwen;
+            int? steps = NativeJson.Int(plan, "steps") ?? (qwen ? null : 4);
+            if (plan != null)
+            {
+                var native = plan["native"] ?? plan["native_estimate"]
+                    ?? plan["generation"];
+                var final = plan["final"] ?? plan["final_estimate"]
+                    ?? plan["final_size"] ?? plan["output_size"];
+                string stepText = steps is { } n ? $" · {n} steps" : "";
+                if (NativeJson.Size(native) != null)
+                    return (qwen,
+                        $"Native generation {NativeJson.SizeText(native)}"
+                        + (NativeJson.Size(final) != null
+                            ? $" · final file {NativeJson.SizeText(final)}"
+                              + (NativeJson.Str(plan, "kind") == "fixed"
+                                  ? " (Lanczos sizing, not an AI upscale)" : "")
+                            : "")
+                        + stepText, steps);
+                if (NativeJson.Double(plan, "megapixels") is { } mp)
+                {
+                    string mpText = mp.ToString(qwen ? "0.##" : "0.#",
+                        CultureInfo.InvariantCulture);
+                    string size = (qwen && NativeJson.Int(plan, "resolution") is { } budget
+                            ? budget + " budget, " : "")
+                        + mpText + " MP, " + (NativeJson.Int(plan, "grid") ?? 16)
+                        + "px grid";
+                    return (qwen,
+                        (qwen ? "Qwen native" : "Native")
+                        + $" about {mpText} MP ({size})" + stepText, steps);
+                }
+                return (qwen, null, steps);
+            }
+            if (qwen)
+                return (true,
+                    "Qwen Create — its native size comes from the backend plan.",
+                    steps);
+            var mirrored = NativeJson.Obj(
+                NativeJson.Obj(info.CreatePlans, NativeJson.Str(route, "output") ?? ""), res);
+            return (false, mirrored == null ? null
+                : $"Native generation {NativeJson.SizeText(mirrored["native"])} · final file {NativeJson.SizeText(mirrored["final"])}"
+                  + (NativeJson.Str(mirrored, "kind") == "fixed"
+                      ? " (Lanczos sizing, not an AI upscale)" : "")
+                  + " · 4 steps", steps);
         }
 
         switch (kind)
@@ -1567,11 +1664,7 @@ public static class NativeText
             }
             case "create":
             {
-                var plan = NativeJson.Obj(NativeJson.Obj(info.CreatePlans, NativeJson.Str(route, "output") ?? ""), res);
-                if (plan != null)
-                    bits.Add($"Native generation {NativeJson.SizeText(plan["native"])} · final file {NativeJson.SizeText(plan["final"])}"
-                        + (NativeJson.Str(plan, "kind") == "fixed" ? " (Lanczos sizing, not an AI upscale)" : "")
-                        + " · 4 steps");
+                if (CreatePlan().Text is { } text) bits.Add(text);
                 break;
             }
             case "mask_edit":
@@ -1666,7 +1759,13 @@ public static class NativeText
                 + (qwen ? "Qwen" : "Klein") + $" is fixed at {steps}.");
         }
         if (kind == "create" && s.Steps != null)
-            bits.Add("Steps override ignored: Klein is fixed at 4.");
+        {
+            var (qwen, _, steps) = CreatePlan();
+            bits.Add(steps is { } n
+                ? "Steps override ignored: "
+                  + (qwen ? "Qwen" : "Klein") + $" is fixed at {n}."
+                : "Steps override ignored: Qwen Create steps are fixed by its plan.");
+        }
         if (kind is "upscale" or "background" && s.Steps != null)
             bits.Add("Steps do not apply to this tool.");
         if (kind is "mask_edit" or "upscale" && s.Transparent)
@@ -1702,7 +1801,14 @@ public static class NativeText
                 : NativeJson.Str(x, "wallpaper_state") == "stored"
                     ? "full-resolution upscale data stored"
                 : NativeJson.Str(x, "wallpaper_state") == "missing"
-                    ? "upscale data could not be stored" : null,
+                    ? "upscale data could not be stored"
+                // Only a card restored from History can carry these
+                // two: the data was cleared (or went missing) since
+                // the wallpaper was made, or it predates 1.6.1.
+                : NativeJson.Str(x, "wallpaper_state") == "cleared"
+                    ? "full-resolution upscale data cleared or missing — plain upscale only"
+                : NativeJson.Str(x, "wallpaper_state") == "plain"
+                    ? "plain upscale only (no full-resolution wallpaper data)" : null,
         };
         return string.Join("  ·  ", bits.Where(b => !string.IsNullOrWhiteSpace(b)));
     }
@@ -1833,7 +1939,7 @@ public static class NativeDelete
 
     /// Every output name one delete really removed: the card's own
     /// file, plus whatever companions the backend reports -- a
-    /// best-effort transparent version, a Just the logo Klein
+    /// best-effort transparent version, a Cut out a logo Klein
     /// intermediate, or a plain list of deleted files.  Read
     /// generically, because the window's job is only to stop
     /// pointing at missing PNGs, whichever name the backend gave
@@ -2026,16 +2132,18 @@ public static class NativeRerun
         var saved = NativeJson.Obj(entry, "settings");
         var s = new NativeSettings().With(saved);
         s.Action = action;
-        // model_key is the wallpaper model and only that: an edit or
-        // logo entry carrying one anyway must not rerun it.
-        if (action is not ("edit" or "logo")
+        // model_key is the wallpaper model and only that: an edit,
+        // logo or create entry carrying one anyway must not rerun it
+        // as the wallpaper pick.
+        if (action is not ("edit" or "logo" or "create")
             && NativeJson.Str(entry, "model_key") is { Length: > 0 } modelKey)
             s.Model = modelKey;
-        // The exact model that ran, top level first.  An entry from
-        // before 1.6 recorded neither field because Klein was the
-        // only edit model there was -- so Klein, exactly, never the
-        // dynamic default of today.  Missing or wrong-profile Qwen
-        // stays picked and the backend refuses it plainly.
+        // The exact model that ran, top level first, then the
+        // settings copy history recorded.  An entry from before
+        // these picks recorded neither because Klein was the only
+        // model there was -- so Klein, exactly, never the dynamic
+        // default of today.  Missing or wrong-profile Qwen stays
+        // picked and the backend refuses it plainly.
         if (action == "edit")
             s.EditModel = NativeEditModel.Valid(NativeJson.Str(entry, "edit_model_key"))
                 ?? s.EditModel ?? NativeEditModel.Klein;
@@ -2044,6 +2152,11 @@ public static class NativeRerun
                 ?? NativeEditModel.Valid(NativeJson.Str(entry, "stage1_model_key"))
                 ?? NativeEditModel.Valid(NativeJson.Str(entry, "edit_model_key"))
                 ?? s.LogoModel ?? NativeEditModel.Klein;
+        if (action == "create")
+            s.CreateModel = NativeEditModel.Valid(NativeJson.Str(entry, "create_model_key"))
+                ?? s.CreateModel
+                ?? NativeEditModel.Valid(NativeJson.Str(entry, "model_key"))
+                ?? NativeEditModel.Klein;
         // Present at the top level means what ran, a tool's null
         // included; only an entry with no seed key at all keeps the
         // settings copy.
@@ -2138,7 +2251,7 @@ public static class NativeRerun
         // prompt actually sent carries the theme, style and
         // background, so that is the one Create can rerun.  Everything
         // else keeps the user's prompt, never the backend's dressed-up
-        // copy -- Just the logo above all, where the box holds only his
+        // copy -- Cut out a logo above all, where the box holds only his
         // extra instructions and blank is a real answer.
         string prompt = route == "logo" && !justLogo
                 && NativeJson.Str(entry, "prompt_sent") is { } sent
@@ -2181,13 +2294,13 @@ public static class NativeRerun
         var s = rerun.Settings;
         string task = rerun.Route switch
         {
-            "extend" => "Make wallpaper",
-            "logo" => "Just the logo",
+            "extend" => "Wallpaper",
+            "logo" => "Cut out a logo",
             "mask_edit" => "Paint an area",
             "background" => "Remove background",
             "upscale" => "Upscale",
-            "create" => "Create image",
-            _ => "Edit image",
+            "create" => "Create",
+            _ => "Edit",
         };
         string size = rerun.Route switch
         {
@@ -2407,14 +2520,14 @@ public static class NativeJobResume
 /// or seed.  The route filter is the backend route, never a guess --
 /// with one entry-level exception, because "logo" has meant two
 /// jobs: the pre-unified Logo screen (a Create, wide/tall shapes and
-/// all) and Just the logo.  IsJustLogo tells them apart from what
+/// all) and Cut out a logo.  IsJustLogo tells them apart from what
 /// the entry itself recorded, so an old created logo stays under
 /// Created and reruns as Create, and a new one never does.
 public static class NativeHistoryFilter
 {
     private static string Key(string? value) => (value ?? "").Trim().ToLowerInvariant();
 
-    /// A Just the logo entry, as the backend records one: route
+    /// A Cut out a logo entry, as the backend records one: route
     /// "logo" with the logo action and trim choice in its settings,
     /// the "logo" output token, and its stage-1 intermediate.  Any one
     /// of those marks it; a legacy Logo entry has none of them (its
@@ -2441,9 +2554,9 @@ public static class NativeHistoryFilter
         var other => other == "" ? "Result" : other,
     };
 
-    /// The label one entry is shown under, Just the logo included.
+    /// The label one entry is shown under, Cut out a logo included.
     public static string EntryLabel(JsonObject entry) =>
-        IsJustLogo(entry) ? "Just the logo" : RouteLabel(NativeJson.Str(entry, "route"));
+        IsJustLogo(entry) ? "Cut out a logo" : RouteLabel(NativeJson.Str(entry, "route"));
 
     /// What stands in for a blank prompt, by job: a logo run with no
     /// extra instructions was not "background only", and neither was
@@ -2516,6 +2629,202 @@ public static class NativeResultCard
     public static int CardsToTrim(int count) => Math.Max(0, count - MaxCards);
 }
 
+/// What launch puts back in the main results pane (1.6.2):
+/// normalized cards in pane order (oldest first, newest last, the
+/// order a session appends in), how many records History holds in
+/// all, and how many missing files were met on the way to filling
+/// the pane.  Missing files older than the pane are History's to
+/// label, not a launch alarm, so they are not counted here.
+public sealed record NativeRestorePlan(List<JsonObject> Cards, int Total, int MissingSkipped)
+{
+    public string Note
+    {
+        get
+        {
+            if (Cards.Count == 0) return "";
+            string images = Cards.Count == 1 ? "1 finished image" : Cards.Count + " finished images";
+            string note = Cards.Count >= Total
+                ? images + " restored from History."
+                : "Latest " + images + " restored — History has all "
+                  + Total.ToString("N0", CultureInfo.CurrentCulture) + " records.";
+            if (MissingSkipped > 0)
+                note += MissingSkipped == 1
+                    ? " 1 missing file was skipped; its record stays in History."
+                    : $" {MissingSkipped} missing files were skipped; their records stay in History.";
+            return note;
+        }
+    }
+}
+
+/// History back into the main results pane, as pure logic.
+/// panhead2016, 2026-12-16: "is it possible to keep history whenever
+/// the client is opened and closed? The main results pane is blank."
+/// History.json already survived; only the pane started empty.
+///
+/// The cap is the pane's own session cap (NativeResultCard.MaxCards),
+/// so a reopened window holds exactly as many live cards as the
+/// closed one ever did and 5,000 records can never mean 5,000
+/// controls.  Entries arrive newest first (record_history); the
+/// newest existing ones win, then the list is turned round into the
+/// chronological order a session appends in.  A missing file is
+/// skipped, never a fake card with a blank picture and buttons that
+/// cannot work, and failures are not in History at all, so none can
+/// be resurrected here.  Batch results need no special case: the
+/// workers record every finished file the same way.
+public static class NativeHistoryRestore
+{
+    public const int RestoreCap = NativeResultCard.MaxCards;
+
+    /// Every name one result is known by: its result/history ids
+    /// and its output file name.  The file name alone, not
+    /// folder+name, because that is how the rest of the app already
+    /// addresses a result -- output names are made unused across
+    /// all of History, and /thumb, /output, the job poll's seen set
+    /// and the queue's result files are all name-only.  A hand-copied
+    /// same-named file in another folder therefore keeps its History
+    /// record but never a second card whose preview would be the
+    /// other file's.
+    public static string[] IdentityKeys(JsonObject? x)
+    {
+        var keys = new List<string>();
+        foreach (string field in new[] { "result_id", "history_id", "id" })
+            if (NativeJson.Str(x, field) is { } id && id.Trim() != "")
+                keys.Add("id:" + id.Trim().ToLowerInvariant());
+        if (NativeJson.Str(x, "file") is { } file && file.Trim() != "")
+            keys.Add("file:" + file.Trim().ToLowerInvariant());
+        return keys.Distinct().ToArray();
+    }
+
+    public static bool SameResult(IEnumerable<string> a, IEnumerable<string> b) =>
+        a.Intersect(b).Any();
+
+    /// The card kind one history entry is shown as, from what the
+    /// entry itself recorded: Cut out a logo told apart from the
+    /// legacy Logo screen exactly as the History filter does it,
+    /// the pre-unified screens as Create, and a route this window
+    /// does not know as a plain Result rather than a guessed edit.
+    public static string CardKind(JsonObject entry)
+    {
+        if (NativeHistoryFilter.IsJustLogo(entry)) return "logo";
+        string route = (NativeJson.Str(entry, "route") ?? "").Trim().ToLowerInvariant();
+        return route switch
+        {
+            "extend" or "edit" or "mask_edit" or "background" or "upscale" or "create" => route,
+            "general" or "logo" => "create",
+            _ => "result",
+        };
+    }
+
+    // The backend's strict output name (_safe_output_name), checked
+    // again here: exists=true already implies it, but a card must
+    // never be built around a path whatever a record says.
+    private static bool SafeOutputName(string? name) =>
+        name is { Length: > 4 } && name[0] != '.'
+        && name.EndsWith(".png", StringComparison.Ordinal)
+        && name.All(c => c is >= 'A' and <= 'Z' or >= 'a' and <= 'z'
+            or >= '0' and <= '9' or '.' or '_' or '-');
+
+    public static NativeRestorePlan Select(IEnumerable<JsonObject> entries,
+        int cap = RestoreCap)
+    {
+        var all = entries.ToList();
+        var seen = new HashSet<string>();
+        var picked = new List<JsonObject>();
+        int missing = 0;
+        foreach (var entry in all)
+        {
+            if (picked.Count >= Math.Max(0, cap)) break;
+            if (!SafeOutputName(NativeJson.Str(entry, "file"))) continue;
+            var keys = IdentityKeys(entry);
+            // Seen before the exists check, newest record first: a
+            // duplicate whose newest file is gone must not let an
+            // older same-named record in, because the name-addressed
+            // routes would still resolve it to the missing folder.
+            if (keys.Any(seen.Contains)) continue;
+            foreach (string key in keys) seen.Add(key);
+            if (NativeJson.Bool(entry, "exists") != true) { missing++; continue; }
+            picked.Add(Normalize(entry));
+        }
+        // Pane order is newest first, top-left: the backend records
+        // newest first (finish order), and that order stands.
+        return new NativeRestorePlan(picked, all.Count, missing);
+    }
+
+    /// One history entry in the exact shape a session result card
+    /// is built from, so the window reuses its one card builder:
+    /// kind decided above, the record id as history_id (Delete then
+    /// acts in that record's own folder), and the wallpaper state
+    /// re-judged against what is on disk now -- a state cleared
+    /// since the wallpaper was made must not come back claiming
+    /// full-resolution data.  Everything else (file, output_dir,
+    /// sizes, model, seed, companions, ids, timestamp, prompt)
+    /// rides through verbatim.
+    private static JsonObject Normalize(JsonObject entry)
+    {
+        var card = (JsonObject)entry.DeepClone();
+        string kind = CardKind(entry);
+        card["kind"] = kind;
+        if (NativeJson.Str(entry, "id") is { Length: > 0 } id) card["history_id"] = id;
+        card["wallpaper_state"] = kind != "extend" ? null
+            : NativeJson.Str(entry, "generation_id") is { Length: > 0 }
+                ? NativeJson.Bool(entry, "wallpaper_state_available") == true
+                    ? "stored" : "cleared"
+            : NativeJson.Str(entry, "wallpaper_state") == "missing" ? "missing" : "plain";
+        return card;
+    }
+
+    /// The line a session card gets from its run heading instead:
+    /// when it was made and what was asked for, capped.  A record
+    /// with no readable timestamp simply has no date, never a
+    /// guessed one.
+    public static string MetaLine(JsonObject card)
+    {
+        string? when = null;
+        try
+        {
+            if (DateTimeOffset.TryParse(NativeJson.Str(card, "timestamp"),
+                    CultureInfo.InvariantCulture, DateTimeStyles.None, out var parsed))
+                when = parsed.ToLocalTime().ToString("g", CultureInfo.CurrentCulture);
+        }
+        catch { /* an edge-of-calendar record has no local date, not a crash */ }
+        string prompt = NativeText.ShortPrompt(NativeHistoryFilter.PromptText(card));
+        return when == null ? prompt : when + "  ·  " + prompt;
+    }
+
+    /// The stored original a restored card may compare against, if
+    /// any: a 1.6.1 wallpaper whose data is still on disk.  Other
+    /// tools copied no original and an upscale's generation belongs
+    /// to its parent's frame, not this file's, so neither gets a
+    /// Before / after button guessed for it.
+    public static string? StoredOriginalId(JsonObject card) =>
+        NativeJson.Str(card, "kind") == "extend"
+        && NativeJson.Bool(card, "wallpaper_state_available") == true
+        && NativeUpscale.IsResultId(NativeJson.Str(card, "generation_id"))
+        && NativeUpscale.IsResultId(NativeJson.Str(card, "result_id"))
+            ? NativeJson.Str(card, "result_id") : null;
+
+    /// The exact rectangle from a /result-data/<id>/original answer,
+    /// only when it belongs to a frame this file's own size and sits
+    /// inside it.  Anything else (an older backend, a parent frame,
+    /// a damaged record) is no placement at all, so the window can
+    /// refuse plainly instead of comparing at a stretched guess.
+    public static (int X, int Y, int W, int H)? VerifiedPlacement(
+        JsonObject? original, (int W, int H)? final)
+    {
+        if (final is not { } frame
+            || NativeJson.Size(original?["generation_final_size"]) != frame)
+            return null;
+        var p = NativeJson.Obj(original, "source_placement");
+        if (NativeJson.Int(p, "x") is not { } x || NativeJson.Int(p, "y") is not { } y
+            || NativeJson.Int(p, "width") is not { } w
+            || NativeJson.Int(p, "height") is not { } h
+            || x < 0 || y < 0 || w <= 0 || h <= 0
+            || (long)x + w > frame.W || (long)y + h > frame.H)
+            return null;
+        return (x, y, w, h);
+    }
+}
+
 /// Compare zoom in plain terms.  Zoom 1 is Fit, not 100%: a
 /// 7680-wide file fitted into a window is nowhere near native.
 /// Native zoom is where one file pixel is one screen pixel, and
@@ -2569,6 +2878,17 @@ public sealed class NativeUiState
     public bool Maximized { get; set; }
     /// False only in a 1.0 ui-state file, which predates the field.
     public bool TrainingPromptDefaultMigrated { get; set; }
+    public bool? Animations { get; set; }
+    public bool? CompletionSound { get; set; }
+    // A pre-removal file may carry a "BestQuality" bool.  It is
+    // deliberately not a property here, so loading ignores it and
+    // the next save drops it: that toggle only ever set the very
+    // Model dropdown / per-task picks Settings already records
+    // (model, edit_model, logo_model, create_model, null dynamic
+    // defaults included), so those saved picks -- the models that
+    // were really effective at close, even when the dropdown had
+    // been changed after the toggle -- are the migration.  Nothing
+    // is forced from the old bool, so no effective model changes.
 }
 
 public static class NativeUiStateStore

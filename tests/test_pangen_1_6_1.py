@@ -448,13 +448,14 @@ class WorkerAndGoldenTests(unittest.TestCase):
         self.assertEqual(state["frame_image"].size, (2496,704))
 
     def test_version_docs_no_personal_names(self):
-        self.assertEqual(w.VERSION, "1.7-beta.1")
+        self.assertEqual(w.VERSION, "2.0-beta.1")
         for rel in ("CHANGELOG.md","README.md","windows/NativeDialogs.cs"):
             text = (ROOT/rel).read_text()
             for name in ("Dal"+"ton", "Gro"+"ves"):
                 self.assertNotIn(name, text, rel)
         self.assertIn("1.6.1", (ROOT/"CHANGELOG.md").read_text())
-        self.assertIn("1.7-beta", (ROOT/"CHANGELOG.md").read_text())
+        self.assertIn("2.0", (ROOT/"CHANGELOG.md").read_text())
+        self.assertIn("2.0-beta", (ROOT/"CHANGELOG.md").read_text())
 
 
 class ReviewFixTests(unittest.TestCase):

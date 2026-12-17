@@ -29,7 +29,8 @@ static class NativeLogicTests
         && a.UpscaleScale == b.UpscaleScale && a.UpscaleWidth == b.UpscaleWidth
         && a.UpscaleModel == b.UpscaleModel && a.BackgroundMethod == b.BackgroundMethod
         && a.TrimLogo == b.TrimLogo
-        && a.EditModel == b.EditModel && a.LogoModel == b.LogoModel;
+        && a.EditModel == b.EditModel && a.LogoModel == b.LogoModel
+        && a.CreateModel == b.CreateModel;
 
     public static void Run(Action<bool, string> Check)
     {
@@ -45,7 +46,7 @@ static class NativeLogicTests
               "native settings defaults (blank seed/steps, RealESRGAN, AI cutout, logo margins trimmed)");
         Check(Keys(fresh.ToJson()) == "action,output,resolution,model,attempts,seed,steps,"
               + "guidance,transparent,ultrawide_7680,auto_fallback,alsomake,mask_feather,"
-              + "upscale_scale,upscale_width,upscale_model,background_method,trim_logo,edit_model,logo_model",
+              + "upscale_scale,upscale_width,upscale_model,background_method,trim_logo,edit_model,logo_model,create_model",
               "settings JSON keys are exactly Python SETTINGS_KEYS, trim_logo included");
 
         var full = new NativeSettings
@@ -56,6 +57,7 @@ static class NativeLogicTests
             AlsoMake = new List<string> { "iphone", "3840" }, MaskFeather = 6,
             UpscaleScale = "custom", UpscaleWidth = 7680, UpscaleModel = "remacri",
             BackgroundMethod = "solid", TrimLogo = false,
+            EditModel = "qwen_edit", LogoModel = "klein_edit", CreateModel = "qwen_edit",
         };
         Check(Same(new NativeSettings().With(Wire(full.ToJson())), full),
               "settings round-trip through JSON, every field (64-bit seed included)");
@@ -99,7 +101,7 @@ static class NativeLogicTests
             Attempts = 2, Seed = 100, AlsoMake = new List<string> { "mac" },
         };
         var route = Wire(NativePayload.RouteBody(settings, "quiet lake", true, false, true, null));
-        Check(Keys(route) == "has_image,action,output,prompt,has_mask,batch,resolution,edit_model,logo_model,mask_feather,"
+        Check(Keys(route) == "has_image,action,output,prompt,has_mask,batch,resolution,edit_model,logo_model,create_model,mask_feather,"
               + "upscale_scale,upscale_width,upscale_model,background_method,input_size"
               && NativeJson.Bool(route, "has_image") == true && NativeJson.Bool(route, "batch") == true
               && NativeJson.Str(route, "action") == "extend" && route["input_size"] == null,
@@ -208,7 +210,7 @@ static class NativeLogicTests
               && NativePayload.BatchJobOutput("upscale", "upscale-4-realesrgan") == "auto",
               "batch job output value per route");
 
-        // ---- Just the logo payloads -------------------------------------
+        // ---- Cut out a logo payloads -------------------------------------
         // One press: a blank prompt, trim_logo, and no
         // background_method anywhere -- which background removal runs
         // after Klein is the backend's call, not a hidden picker.
@@ -830,11 +832,11 @@ static class NativeLogicTests
         Check(NativeTasks.PrimaryTasks.SequenceEqual(new[] { "wallpaper", "edit", "create", "upscale" })
               && NativeTasks.EditModes.SequenceEqual(new[] { "whole", "logo", "mask_edit", "background" })
               && NativeTasks.PrimaryTasks.Select(NativeTasks.TaskLabel).SequenceEqual(
-                     new[] { "Make wallpaper", "Edit image", "Create image", "Upscale" })
+                     new[] { "Wallpaper", "Edit", "Create", "Upscale" })
               && NativeTasks.TaskLabel("auto") == "Auto" && NativeTasks.TaskLabel("mystery") == "Auto"
               && NativeTasks.EditModes.Select(NativeTasks.EditModeLabel).SequenceEqual(
-                     new[] { "Whole image", "Just the logo", "Paint an area", "Remove background" }),
-              "four main tasks in screen order, Auto in Advanced, Just the logo second in Edit, plain labels");
+                     new[] { "Change something", "Cut out a logo", "Paint an area", "Remove background" }),
+              "four main tasks in screen order, Auto in Advanced, Cut out a logo second in Edit, plain labels");
 
         // The wallpaper prompt: exact text, empty box only.
         Check(NativeTasks.BackgroundPrompt
@@ -872,7 +874,7 @@ static class NativeLogicTests
               && !NativeTasks.RequiresPrompt("logo") && !NativeTasks.RequiresPrompt("extend")
               && !NativeTasks.RequiresPrompt("upscale") && !NativeTasks.RequiresPrompt("background")
               && !NativeTasks.RequiresPrompt(null),
-              "a blank box runs Just the logo and background-only Extend; edit/create/mask still ask");
+              "a blank box runs Cut out a logo and background-only Extend; edit/create/mask still ask");
         Check(NativeTasks.PromptKey("wallpaper") == "wallpaper"
               && NativeTasks.PromptKey("edit", "whole") == "edit"
               && NativeTasks.PromptKey("edit", "logo") == "edit:logo"
@@ -1141,11 +1143,11 @@ static class NativeLogicTests
               && NativeModelGuidance.For("edit", "edit", true, null, models12Gb) == null,
               "Edit and Create name Klein only when it is known missing");
         Check(NativeModelGuidance.For("logo", "logo", true, false, models12Gb)!.Text
-                  .Contains("so Just the logo cannot run yet")
+                  .Contains("so Cut out a logo cannot run yet")
               && NativeModelGuidance.For(null, "logo", true, false, models12Gb) != null
               && NativeModelGuidance.For("logo", "logo", true, true, models12Gb) == null
               && NativeModelGuidance.For("logo", "logo", true, null, models12Gb) == null,
-              "Just the logo names missing Klein in its own sentence, refused route included");
+              "Cut out a logo names missing Klein in its own sentence, refused route included");
         var unknownModels = Wire(new JsonArray { Model("q3_k_s", "FLUX.1 Fill Q3_K_S", null) });
         Check(NativeModelGuidance.For("extend", "extend", true, true, unknownModels) == null
               && NativeModelGuidance.For("mask_edit", "mask_edit", true, true, unknownModels) == null
@@ -1341,7 +1343,7 @@ static class NativeLogicTests
               && qwenRerun.Settings.Steps == null && qwenRerun.Prompt == NativeTasks.BackgroundPrompt
               && qwenRerun.SourceName == "ella.jpg" && qwenRerun.NeedsImage && !qwenRerun.NeedsMask
               && NativeRerun.Summary(qwenRerun, "Qwen 2.1 Outpaint LoRA v2")
-                    == "Make wallpaper · Ultrawide · Qwen 2.1 Outpaint LoRA v2 · seed 2060537807",
+                    == "Wallpaper · Ultrawide · Qwen 2.1 Outpaint LoRA v2 · seed 2060537807",
               "Qwen ultrawide: this file's own seed, 1 candidate, no also-make, exact old prefill becomes the current one, seed in the banner line");
         var qwenJob = Wire(NativePayload.JobBody(qwenRerun.Settings, qwenRerun.Prompt, qwenRerun.Route, false,
             qwenRerun.Settings.Output, "aW1hZ2U=", null, qwenRerun.SourceName, (1200, 1600)));
@@ -1420,7 +1422,7 @@ static class NativeLogicTests
               && cutout.NeedsImage,
               "Remove background: original size, the method that ran");
 
-        // Just the logo, recorded as the backend records it: the
+        // Cut out a logo, recorded as the backend records it: the
         // logo action and trim tick in settings, the "logo" output
         // token, an intermediate, and a blank box that was the run.
         var logoRerun = Rerun(new JsonObject
@@ -1443,10 +1445,10 @@ static class NativeLogicTests
               && logoRerun.Settings.Resolution == "safe" && logoRerun.Settings.Steps == null
               && logoRerun.NeedsImage && !logoRerun.NeedsMask
               && logoRerun.SourceName == "table.png",
-              "Just the logo rerun: Edit mode, blank instructions kept blank, untick, this file's seed, Safe");
+              "Cut out a logo rerun: Edit mode, blank instructions kept blank, untick, this file's seed, Safe");
         Check(logoRerun.Settings.Attempts == 1
               && NativeRerun.Summary(logoRerun, "FLUX.2 Klein + background removal")
-                    == "Just the logo · transparent PNG, margins kept · FLUX.2 Klein + background removal · seed 4242"
+                    == "Cut out a logo · transparent PNG, margins kept · FLUX.2 Klein + background removal · seed 4242"
               && NativeRerun.PromptLine(logoRerun) == "No extra instructions."
               && NativeRerun.BannerText("Photo added (table.png) — press Generate.",
                     logoRerun, NativeRerun.Summary(logoRerun, "FLUX.2 Klein + background removal"))
@@ -1612,7 +1614,7 @@ static class NativeLogicTests
         Check(NativeRerun.BannerText("Photo added (ella.jpg) — press Generate.",
                     fullRow, fullSummary)
                 == "Photo added (ella.jpg) — press Generate.\r\n"
-                   + "Make wallpaper · Ultrawide · Qwen 2.1 Outpaint LoRA v2 · seed 2060537807. "
+                   + "Wallpaper · Ultrawide · Qwen 2.1 Outpaint LoRA v2 · seed 2060537807. "
                    + "Prompt: the same dock and lake continuing, soft daylight"
               && NativeRerun.PromptLine(upscaled) == "No prompt needed.",
               "photo added names the Generate button, the seed and the prompt in the box");
@@ -1690,6 +1692,36 @@ static class NativeLogicTests
               && NativeUiStateStore.Deserialize("nope") == null
               && NativeUiStateStore.Deserialize("{\"Version\":99}") == null,
               "UI state remembers the logo mode, its tick, per-mode prompts and window, never the seed; corrupt is fresh");
+
+        // Quality-toggle removal: an old file's bool is ignored and
+        // dropped on the next save, and the recorded picks win even
+        // when they disagree with it -- the dropdown was what really
+        // ran at close (it could be changed after the toggle), and a
+        // null dynamic default stays dynamic.  No effective model
+        // changes in either direction.
+        var toggleOff = NativeUiStateStore.Deserialize(
+            "{\"Version\":1,\"BestQuality\":false,\"Settings\":{\"action\":\"edit\","
+            + "\"model\":\"qwen_outpaint\",\"edit_model\":\"qwen_edit\","
+            + "\"logo_model\":\"klein_edit\",\"create_model\":null}}")!;
+        var toggleOn = NativeUiStateStore.Deserialize(
+            "{\"Version\":1,\"BestQuality\":true,\"Settings\":{\"action\":\"extend\","
+            + "\"model\":\"q6_k\",\"edit_model\":\"klein_edit\","
+            + "\"logo_model\":\"qwen_edit\",\"create_model\":\"klein_edit\"}}")!;
+        var toggleOnly = NativeUiStateStore.Deserialize(
+            "{\"Version\":1,\"BestQuality\":false,\"Settings\":{\"action\":\"edit\","
+            + "\"model\":null,\"edit_model\":null,\"logo_model\":null,\"create_model\":null}}")!;
+        Check(NativeJson.Str(toggleOff.Settings, "model") == "qwen_outpaint"
+              && NativeJson.Str(toggleOff.Settings, "edit_model") == "qwen_edit"
+              && NativeJson.Str(toggleOff.Settings, "logo_model") == "klein_edit"
+              && NativeJson.Str(toggleOff.Settings, "create_model") == null
+              && NativeJson.Str(toggleOn.Settings, "model") == "q6_k"
+              && NativeJson.Str(toggleOn.Settings, "edit_model") == "klein_edit"
+              && NativeJson.Str(toggleOn.Settings, "logo_model") == "qwen_edit"
+              && NativeJson.Str(toggleOn.Settings, "create_model") == "klein_edit"
+              && NativeJson.Str(toggleOnly.Settings, "edit_model") == null
+              && !NativeUiStateStore.Serialize(toggleOff).Contains("BestQuality")
+              && !NativeUiStateStore.Serialize(toggleOn).Contains("BestQuality"),
+              "old quality bool ignored and dropped; saved dropdown picks and dynamic defaults are the migration");
 
         var variantRows = variants.OfType<JsonObject>().ToList();
         string? migratedPick = NativeModels.InitialPreferred(variantRows,
@@ -1811,7 +1843,7 @@ static class NativeLogicTests
             ["settings"] = new JsonObject { ["action"] = "logo", ["trim_logo"] = true },
         });
         Check(NativeHistoryFilter.IsJustLogo(newLogo) && !NativeHistoryFilter.IsJustLogo(legacy)
-              && NativeHistoryFilter.EntryLabel(newLogo) == "Just the logo"
+              && NativeHistoryFilter.EntryLabel(newLogo) == "Cut out a logo"
               && NativeHistoryFilter.EntryLabel(legacy) == "Created"
               && NativeHistoryFilter.Matches(newLogo, "", "logo")
               && !NativeHistoryFilter.Matches(newLogo, "", "create")

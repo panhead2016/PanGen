@@ -136,9 +136,9 @@ static class InstallDetectionTests
             """)!;
         Check(release.VersionText == "1.5.1"
               && release.SetupAsset is { Name: "PanGen-Setup-1.5.1.exe" }
-              && Logic.SetupFileName == "PanGen-Setup-1.7-beta.1.exe"
+              && Logic.SetupFileName == "PanGen-Setup-2.0-beta.1.exe"
               && release.Version > V("1.5"),
-              "1.5 updater: exact historical asset found; current Setup name is 1.7-beta.1");
+              "1.5 updater: exact historical asset found; current Setup name is 2.0-beta.1");
 
         // Beta update mode: only proven beta folders, registered
         // version scoped to that exact folder.
@@ -149,7 +149,7 @@ static class InstallDetectionTests
               && InstallDetection.UpdateRefused("16gb", custom,
                     new RegisteredInstall(custom, "1.6.1", false))
               && InstallDetection.UpdateRefused("amd-16gb", custom,
-                    new RegisteredInstall(custom, "1.7-beta.2", false))
+                    new RegisteredInstall(custom, "2.0-beta.2", false))
               && !InstallDetection.UpdateRefused("16gb", custom, null,
                     "ComfyUI_windows_portable_nvidia", "nvidia"),
               "beta update: AMD and marked Nvidia beta allowed; stable/unproven/newer refused");

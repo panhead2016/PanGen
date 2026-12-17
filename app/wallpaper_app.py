@@ -5,7 +5,7 @@ The invisible local backend for the native Windows app.  It answers only
 that program on 127.0.0.1 (JSON and image files, never a webpage, and it
 never opens anything itself) and sends workflows to a local ComfyUI
 instance.  Qwen-Image 2.1 (Nvidia/AMD 16 GB, and an optional Nvidia 12 GB pack) or FLUX.2 Klein
-handles reference edits and Just the logo; Klein alone does text-to-image
+handles reference edits and Cut out a logo; Klein alone does text-to-image
 creation, and Qwen 2.1 Outpaint or FLUX.1 Fill handles specialised extension,
 where the whole source photo is fitted without cropping and composited
 back over its exact final-frame rectangle afterwards.  FLUX.1 Fill also
@@ -61,9 +61,9 @@ COMFY_URL = os.environ.get("COMFYUI_URL", "http://127.0.0.1:8188").rstrip("/")
 HOST = "127.0.0.1"
 PORT = int(os.environ.get("WALLPAPER_APP_PORT", "8765"))
 # The one backend version.  The native program carries the same release
-# as Windows metadata 1.7.0.0 (Informational 1.7-beta.1); BACKEND_BUILD below still distinguishes
+# as Windows metadata 2.0.0.0 (Informational 2.0-beta.1); BACKEND_BUILD below still distinguishes
 # stale code within a version, because a version string alone cannot.
-VERSION = "1.7-beta.1"
+VERSION = "2.0-beta.1"
 SETUP_FILE = f"PanGen-Setup-{VERSION}.exe"
 
 # This file's hash, taken once at import.  The launcher hashes the
@@ -349,7 +349,7 @@ WALLPAPER_MODEL_DEFS = {
         "file": "flux1-fill-dev-Q8_0.gguf", "installer_toggle": "FLUX.1 Fill Q8_0",
         "engine": "flux", "qwen_variant": None, "size_table": "flux",
         "auto_steps": 28, "prompt_route": "flux", "filename_token": None,
-        "label": "FLUX.1 Fill Q8_0 \u2014 Best quality, may crawl",
+        "label": "FLUX.1 Fill Q8_0 \u2014 highest quality, may crawl",
         "note": "12.7 GB. Highest quality quant, but on 16GB it can spill/offload and be extremely slow (still on pass 1 of 16 after 300s in a real test).",
     },
     "q3_k_s": {
@@ -372,7 +372,7 @@ WALLPAPER_MODEL_DEFS = {
         "auto_steps": 25, "prompt_route": "current",
         "filename_token": "qwen-current",
         "label": "Qwen v2 \u00b7 Original \u2014 staged whole-scene (v7)",
-        "note": "Manual fallback: the exact v7/1.0 Current route. Whole-scene v2 extension at about 1.75 MP a stage (Safe about 1 MP), staged automatically inside the LoRA training range, with PanGen's edge-completion instruction. Extreme frames can still invent objects or stretch a subject, and the generated area is lower resolution than the final file. Qwen Research License: non-commercial use only.",
+        "note": "Manual fallback: the exact v7/1.0 Current route. Whole-scene v2 extension at about 1.75 MP a stage (Safe about 1 MP), staged automatically inside the LoRA training range (a measured plain background inside that range extends in one stage instead), with PanGen's edge-completion instruction. Extreme frames can still invent objects or stretch a subject, and the generated area is lower resolution than the final file. Qwen Research License: non-commercial use only.",
     },
     "qwen_v2_training_prompt": {
         "file": "qwen_image_2.1_int8_convrot.safetensors", "installer_toggle": "Qwen 2.1 Outpaint",
@@ -380,7 +380,7 @@ WALLPAPER_MODEL_DEFS = {
         "auto_steps": 25, "prompt_route": "training",
         "filename_token": "qwen-training-prompt",
         "label": "Qwen v2 \u2014 staged whole-scene",
-        "note": "The 16 GB default after real-GPU hard tests. Exactly the Qwen v2 · Original LoRA, stages, geometry, seeds, steps and workflow; only the prompt changes to ausboss's training format. A blank or untouched default prompt sends the trigger alone; your own words are sent verbatim after 'Scene:' (a description of the whole picture fits the training captions best), with no PanGen edge-completion instruction. Extreme frames can still need another seed. Qwen Research License: non-commercial use only.",
+        "note": "The 16 GB default after real-GPU hard tests. The Qwen v2 · Original LoRA, geometry, seeds, steps and workflow; the prompt changes to ausboss's training format. A blank or untouched default prompt sends the trigger alone, plus one plain-background Scene sentence when the photo measures plain beside a large extension (which also extends in one stage when inside the training kept range); your own words are sent verbatim after 'Scene:' (a description of the whole picture fits the training captions best), with no PanGen edge-completion instruction. Extreme frames can still need another seed. Qwen Research License: non-commercial use only.",
     },
     "qwen_v1_zoom_out": {
         "file": "qwen_image_2.1_int8_convrot.safetensors", "installer_toggle": "Qwen 2.1 Outpaint",
@@ -557,7 +557,7 @@ BACKGROUND_MODEL_FOLDER = "background_removal"  # under ComfyUI models/
 BACKGROUND_MODEL_URL = ("https://github.com/danielgatis/rembg/releases/"
                         "download/v0.0.0/" + BACKGROUND_MODEL_FILE)
 TOOL_ACTIONS = ("mask_edit", "upscale", "background", "logo")
-# "Just the logo" (1.3): Klein isolates the logo on one of the key
+# "Cut out a logo" (1.3): Klein isolates the logo on one of the key
 # colours the cleanup below already supports, then that background is
 # removed in the same job.  Trimming keeps this much fully transparent
 # padding around the visible logo, clamped to the canvas.
@@ -926,6 +926,54 @@ def create_size_plan(output="auto", profile=None, resolution="standard"):
     raise ValueError(f"Unknown create output size: {output!r}")
 
 
+def create_model_plan(output, model_key, profile=None,
+                      resolution="standard"):
+    """Native/final sizes and steps for one Create run.  Pure.
+
+    Klein keeps its disclosed native table and 4 distilled steps.
+    Qwen is the base Qwen-Image 2.1 text-to-image model at the
+    official template recipe -- 25 steps, CFG 1, euler/simple, no
+    ausboss LoRA, no reference image, no prompt enhancer (the
+    enhancer is a separate optional model and off by default in
+    the template; the prompt goes in verbatim).  Its native size
+    is the output's aspect at the same pixel budget Qwen Edit
+    uses on this profile (16GB Standard 1536, about 2.36 MP;
+    Safe and 12GB Standard 992, about 0.98 MP; 12GB Safe 768),
+    on the 32px grid.  A fixed frame is then Lanczos-sized to the
+    exact final file, disclosed exactly as Klein's resize is.
+    """
+    profile = profile or ACTIVE_PROFILE
+    mode = _edit_resolution_mode(resolution)
+    base = create_size_plan(output, profile, mode)
+    if model_key == "klein_edit":
+        return {"model_key": model_key, "output": base["output"],
+                "kind": base["kind"], "profile": profile, "mode": mode,
+                "steps": 4, "grid": 16, "native": list(base["native"]),
+                "safe_native": list(base["safe_native"]),
+                "final": list(base["final"]),
+                "megapixels": round(base["native"][0] * base["native"][1]
+                                    / 1_000_000, 3)}
+    if model_key != "qwen_edit":
+        raise ValueError(f"Unknown create model: {model_key!r}. "
+                         "Pick Qwen or Klein (fast).")
+    if profile not in QWEN_EDIT_BUDGETS:
+        raise ValueError(
+            "Qwen Create is not offered on the 8GB profile: its text "
+            "encoder alone is 9.35 GB. Pick Klein (fast), or use a "
+            "12GB or 16GB install. Nothing was generated.")
+    budget = QWEN_EDIT_BUDGETS[profile][mode]
+    _, native = _qwen_edit_native(base["final"], budget)
+    _, safe_native = _qwen_edit_native(
+        base["final"], QWEN_EDIT_BUDGETS[profile]["safe"])
+    final = base["final"] if base["kind"] == "fixed" else native
+    return {"model_key": model_key, "output": base["output"],
+            "kind": base["kind"], "profile": profile, "mode": mode,
+            "steps": 25, "grid": 32, "native": list(native),
+            "safe_native": list(safe_native), "final": list(final),
+            "budget_resolution": budget,
+            "megapixels": round(native[0] * native[1] / 1_000_000, 3)}
+
+
 def require_klein(cfg=None):
     """Name the exact installer toggle when Klein is missing/partial.
 
@@ -958,7 +1006,7 @@ def require_klein(cfg=None):
     return True
 
 # ---------------------------------------------------------------------------
-# Edit / Just the logo models (1.6).  The backend owns this catalog
+# Edit / Cut out a logo models (1.6).  The backend owns this catalog
 # whole -- keys, labels, installed state, packs, licences, sizes and
 # steps -- so the window never mirrors the geometry or guesses which
 # model a dynamic default means.  Qwen is the base Qwen-Image 2.1
@@ -1171,7 +1219,7 @@ def _edit_model_note(model_key, profile, installed=None):
              "Not installed yet: optional 17.29 GB pack in Models. "
              if installed is False else "Optional 17.29 GB pack. ")
     return ("Smarter instructions and text, slower. " + state +
-            "Edit and Just the logo only, about 1 MP; 32 GB RAM "
+            "Edit, Cut out a logo and Create only, about 1 MP; 32 GB RAM "
             "tested, 16 GB untested, and not yet run in PanGen on a "
             "real 3060. The whole frame is regenerated.")
 
@@ -1227,20 +1275,98 @@ def edit_models(profile=None, cfg=None):
             info.update(installed=None, any_present=None, missing_files=[],
                         partial_files=[], file_states=[])
         info["note"] = _edit_model_note(key, profile, info["installed"])
+        info["create_note"] = _create_model_note(
+            key, profile, info["installed"])
         options.append(info)
     for kind in ("edit", "logo"):
         default = default_edit_model_key(kind, profile, cfg, options)
         for info in options:
             info["default_" + kind] = info["key"] == default
+    default = default_create_model_key(profile, cfg, options)
+    for info in options:
+        info["default_create"] = info["key"] == default
     return options
+
+
+def _create_model_note(model_key, profile, installed=None):
+    if model_key == "klein_edit":
+        return ("Fast 4-step create. Weaker with text and fiddly "
+                "detail than Qwen.")
+    if profile == "16gb":
+        state = ("The Qwen pack already installed for wallpapers — "
+                 "no new download. " if installed is True else
+                 "Not installed yet: it uses the Qwen 2.1 Outpaint "
+                 "pack in Models. " if installed is False else
+                 "Uses the same Qwen 2.1 Outpaint pack as wallpapers. ")
+        return ("Smarter prompt following and text, slower (25 steps). "
+                + state + "Your prompt goes in exactly as typed.")
+    state = ("The optional pack is installed. " if installed is True else
+             "Not installed yet: optional 17.29 GB pack in Models. "
+             if installed is False else "Optional 17.29 GB pack. ")
+    return ("Smarter prompt following and text, slower (25 steps). "
+            + state + "About 1 MP on this profile; 32 GB RAM tested, "
+            "16 GB untested, not yet run in PanGen on a real 3060. "
+            "Your prompt goes in exactly as typed.")
+
+
+def default_create_model_key(profile=None, cfg=None, models=None):
+    """Create default for a pick nobody made explicitly.
+
+    16GB: Qwen when the trio is really installed, else Klein.
+    12GB: Klein stays the default (fast, proven); Qwen Create is
+    an explicit pick once the optional pack is in, at the reduced
+    about-1 MP budget.  8GB: Klein, the only row there is.
+    """
+    profile = profile or ACTIVE_PROFILE
+    if models is None:
+        models = edit_models(profile, cfg)
+    qwen = next((m for m in models if m["key"] == "qwen_edit"), None)
+    if profile == "16gb" and qwen is not None \
+            and qwen["installed"] is True:
+        return "qwen_edit"
+    return "klein_edit"
+
+
+def resolve_create_model(requested=None, profile=None, cfg=None):
+    """One create model row, or a plain refusal -- never a swap."""
+    profile = profile or ACTIVE_PROFILE
+    options = edit_models(profile, cfg)
+    by_key = {o["key"]: o for o in options}
+    key = str(requested or "").strip().lower() or \
+        default_create_model_key(profile, cfg, options)
+    if key not in EDIT_MODEL_KEYS:
+        raise ValueError(f"Unknown create model: {requested!r}. "
+                         "Pick Qwen or Klein (fast).")
+    if key not in by_key:
+        raise ValueError(
+            "Qwen Create is not offered on the 8GB profile: its text "
+            "encoder alone is 9.35 GB. Pick Klein (fast), or use a "
+            "12GB or 16GB install. Nothing was generated.")
+    option = by_key[key]
+    if key == "klein_edit":
+        require_klein(cfg)
+        return option
+    if option["installed"] is False:
+        problems = []
+        if option.get("missing_files"):
+            problems.append("missing: " + ", ".join(option["missing_files"]))
+        if option.get("partial_files"):
+            problems.append("partial: " + ", ".join(option["partial_files"]))
+        detail = (" (" + "; ".join(problems) + ")") if problems else ""
+        raise ValueError(
+            f'"Qwen" is not installed{detail}. Download or resume '
+            f'"{option["pack_label"]}" in Models, or run '
+            f"PanGen-Setup-{VERSION}.exe again and turn it on there. "
+            "PanGen will not quietly use Klein instead.")
+    return option
 
 
 def default_edit_model_key(kind="edit", profile=None, cfg=None, models=None):
     """The dynamic default for a pick nobody made explicitly.
 
-    16GB: Qwen for Whole image and Just the logo when the trio is
+    16GB: Qwen for Whole image and Cut out a logo when the trio is
     really installed, else Klein.  12GB: Klein stays the Whole-image
-    default (fast, proven), but Just the logo defaults to Qwen once
+    default (fast, proven), but Cut out a logo defaults to Qwen once
     the optional pack is installed -- lettering is exactly what it
     was downloaded for.  8GB: Klein, the only row there is.  Only a
     proven True counts as installed here; unknown never promotes
@@ -1312,7 +1438,9 @@ def _edit_models_payload(profile=None, cfg=None):
             "default_edit_model": default_edit_model_key(
                 "edit", profile, cfg, models),
             "default_logo_model": default_edit_model_key(
-                "logo", profile, cfg, models)}
+                "logo", profile, cfg, models),
+            "default_create_model": default_create_model_key(
+                profile, cfg, models)}
 
 
 _EXTENSION_PATTERNS = (
@@ -1362,7 +1490,7 @@ def preset_from_prompt(prompt=""):
 
 
 def _trim_logo_option(value=None):
-    """Just the logo trims by default; only a real bool says otherwise."""
+    """Cut out a logo trims by default; only a real bool says otherwise."""
     if value is None:
         return True
     if not isinstance(value, bool):
@@ -1444,11 +1572,36 @@ def decide_route(has_image, action="auto", output="auto", prompt="",
                 "note": note + ignored}
 
     def create(resolved, ignored=False):
+        requested = _payload_edit_model(options, "create_model")
+        try:
+            model = resolve_create_model(requested, profile, cfg)
+            plan = create_model_plan(resolved, model["key"], profile,
+                                     options.get("resolution"))
+        except ValueError as exc:
+            raise RouteRefusal(
+                str(exc), route="create",
+                edit_model_key=(str(requested).strip().lower()
+                                if requested else None)) from None
+        native, final = plan["native"], plan["final"]
+        sizing = (f"native {native[0]}x{native[1]}, final file "
+                  f"{final[0]}x{final[1]} exact"
+                  + (" (Lanczos-sized from the native generation)"
+                     if native != final else ""))
+        if model["key"] == "qwen_edit":
+            note = (f"Create with Qwen text-to-image — "
+                    f"{OUTPUT_LABELS[resolved]}, {sizing}, "
+                    f"{plan['steps']} steps, slower and smarter with "
+                    "text. Your prompt goes in exactly as typed.")
+        else:
+            note = (f"Create with FLUX.2 Klein text-to-image — "
+                    f"{OUTPUT_LABELS[resolved]}, {sizing}, 4 steps, fast.")
         return {"route": "create", "output": resolved, "preset": None,
                 "image_ignored": ignored,
-                "note": ("Create with FLUX.2 Klein text-to-image — " +
-                         OUTPUT_LABELS[resolved] + "." +
-                         (" The input image will be ignored." if ignored else ""))}
+                "create_model_key": model["key"],
+                "create_model_label": model["label"],
+                "create_plan": plan,
+                "note": note + (" The input image will be ignored."
+                                if ignored else "")}
 
     def extend(preset):
         if _profile_id(ACTIVE_PROFILE) == "amd-8gb":
@@ -1463,7 +1616,7 @@ def decide_route(has_image, action="auto", output="auto", prompt="",
     if action in TOOL_ACTIONS:
         labels = {"mask_edit": "Paint area", "upscale": "Upscale",
                   "background": "Remove background",
-                  "logo": "Just the logo"}
+                  "logo": "Cut out a logo"}
         if not has_image:
             raise ValueError(f"Add an image first — {labels[action]} "
                              "needs one.")
@@ -1583,7 +1736,7 @@ def decide_route(has_image, action="auto", output="auto", prompt="",
                     "edit_model_key": model["key"],
                     "edit_model_label": model["label"],
                     "logo_model_key": model["key"], "edit_plan": plan,
-                    "note": ("Just the logo, one press, two stages — "
+                    "note": ("Cut out a logo, one press, two stages — "
                              + (f"1 of 2 Qwen isolates the main logo "
                                 f"({plan['steps']} steps, slower, better "
                                 "with lettering) " if qwen else
@@ -1827,6 +1980,50 @@ def build_qwen_edit_workflow(image_name, prompt, seed, resolution,
         "8": {"class_type": "VAEDecode", "inputs": {
             "samples": ["7", 0], "vae": ["4", 0]}},
         "9": {"class_type": "SplitImageWithAlpha", "inputs": {"image": ["8", 0]}},
+        "10": {"class_type": "SaveImage", "inputs": {
+            "images": ["9", 0], "filename_prefix": prefix}},
+    }
+
+
+def build_qwen_create_workflow(prompt, seed, size, steps=25,
+                               prefix="qwen_create"):
+    """Official core ComfyUI Qwen-Image 2.1 base text-to-image graph.
+
+    Same trio as Qwen Edit/wallpapers, no ausboss LoRA, no
+    reference image, no prompt enhancer: TextEncodeQwenImage21
+    encodes the prompt exactly as typed (empty negative; at CFG 1
+    there is no negative pass), and the canvas is an
+    EmptyLatentImage at the disclosed native size -- the template's
+    custom-size route, since the encode node's own latent is
+    square without a reference.  25 steps, CFG 1, euler/simple,
+    denoise 1, per the official base template.  SplitImageWithAlpha
+    matches Qwen Edit: the saved PNG is the RGB picture.
+    """
+    width, height = int(size[0]), int(size[1])
+    return {
+        "1": {"class_type": "UNETLoader", "inputs": {
+            "unet_name": QWEN_FILES["unet"], "weight_dtype": "default"}},
+        "2": {"class_type": "QwenImage21Cache", "inputs": {
+            "model": ["1", 0], "device": "auto", "dtype": "default"}},
+        "3": {"class_type": "CLIPLoader", "inputs": {
+            "clip_name": QWEN_FILES["clip"], "type": "qwen_image",
+            "device": "default"}},
+        "4": {"class_type": "VAELoader", "inputs": {
+            "vae_name": QWEN_FILES["vae"]}},
+        "5": {"class_type": "TextEncodeQwenImage21", "inputs": {
+            "clip": ["3", 0], "prompt": prompt, "negative_prompt": "",
+            "resolution": 1024}},
+        "6": {"class_type": "EmptyLatentImage", "inputs": {
+            "width": width, "height": height, "batch_size": 1}},
+        "7": {"class_type": "KSampler", "inputs": {
+            "model": ["2", 0], "seed": int(seed), "steps": int(steps),
+            "cfg": 1.0, "sampler_name": "euler", "scheduler": "simple",
+            "positive": ["5", 0], "negative": ["5", 1],
+            "latent_image": ["6", 0], "denoise": 1.0}},
+        "8": {"class_type": "VAEDecode", "inputs": {
+            "samples": ["7", 0], "vae": ["4", 0]}},
+        "9": {"class_type": "SplitImageWithAlpha", "inputs": {
+            "image": ["8", 0]}},
         "10": {"class_type": "SaveImage", "inputs": {
             "images": ["9", 0], "filename_prefix": prefix}},
     }
@@ -2387,7 +2584,7 @@ def choose_logo_key_colour(image):
 
 
 def logo_extraction_prompt(key_kind, extra=""):
-    """The built-in Klein prompt for Just the logo, plus the user's own
+    """The built-in Klein prompt for Cut out a logo, plus the user's own
     optional instructions verbatim when they typed any."""
     label, hex_colour, _colour = LOGO_KEY_COLOURS[key_kind]
     prompt = (
@@ -2414,7 +2611,7 @@ def logo_extraction_prompt(key_kind, extra=""):
 
 
 def qwen_logo_extraction_prompt(key_kind, extra=""):
-    """Qwen's Just the logo prompt: fidelity first, same place, same size.
+    """Qwen's Cut out a logo prompt: fidelity first, same place, same size.
 
     Unlike Klein's centre-and-margin wording, Qwen is told to keep the
     logo exactly where and how big it already is -- the least change
@@ -4676,9 +4873,574 @@ def _qwen_composite_stage(frame, known_image, known_placement, source,
     return frame, seams
 
 
-def generate_qwen_one(source, preset_key, mode_key, prompt, seed, steps,
-                      ultrawide_7680, progress, model=None, cancel_event=None,
-                      stages=None, state_out=None):
+# Plain-background repetition check (2026-12-16).  A real square
+# studio photo bottom-anchored on iPhone came back with the one soft
+# light band in the photo repeated into several soft horizontal
+# stripes and fake pane shadows above the head.  The plan was not an
+# arithmetic bug: two stages keeping about 68% each, well inside
+# ausboss's v2 training range (45-93% kept, median about 74%), and
+# the bands sat far beyond every seam correction.  Stage 1 invented
+# the first panes and stage 2, handed that picture as known content,
+# continued them at the same spacing -- model behaviour compounding
+# across stages, on a trigger-only prompt with no scene description.
+#
+# There is no honest deterministic repair for that in pixels: the
+# standing method is generative outpaint only, never a blur, colour
+# or gradient fill.  So a finished v2 frame is measured, and only a
+# narrow, triple-gated failure earns another generative attempt:
+#
+#   1. the photo beside that side is near-plain (most cells carry no
+#      strong edge, low fine texture, and its own colour profile has
+#      no repeated bands), so windows, siding, doorways, hallways
+#      and carpet in the photo switch the check off for that side;
+#   2. the generated side is soft by the same measures, so sharp
+#      architecture the model drew is never second-guessed; and
+#   3. its median colour profile still reverses into at least two
+#      prominent bands of the same kind.  A median across the side
+#      means a band must span about half the frame to register at
+#      all: a continued subject, a shadow or a lamp does not, and a
+#      clean gradient -- however steep or S-shaped -- has no
+#      interior peak to count.
+#
+# One soft band is deliberately not enough, and a flagged frame is
+# never rejected outright: at most two extra whole-candidate
+# attempts run (whole, not per stage, because the first stage's
+# panes are composited known content by the time the last stage
+# finishes), and the least-banded attempt is kept.  The first
+# attempt is the old path exactly -- same geometry, seeds, prompt
+# and composite -- so a frame that does not trip the check is
+# byte-for-byte what it always was.
+REPETITION_QC_MAX_RETRIES = 2
+REPETITION_QC_PROMINENCE = 10.0     # median-profile units, per band
+# 1.6.3: the 1.6.3 rule (two bands of one kind) missed a real retest
+# whose profile was pink plateau at the frame edge, one deep
+# lavender trough (prominence 60) and one pink peak (35): two pink
+# bands, but only one qualifying band of either kind, so it scored
+# higher than the flagged original and still did not flag.  Bands
+# are now also counted across kinds when both swings are strong,
+# an edge-truncated plateau counts beside a matching interior
+# band, and a perpendicular pane shadow corroborates one strong
+# band.  Thresholds sit between that measured failure (60/35,
+# edge swing 60, pane shadow about 50 in the far half) and the
+# controls that must not flag: one soft band (peak 41, gradient
+# trough 24, sloping edges), the photo strip itself (trough 14,
+# edge swings under 20) and clean sky (about 0).
+REPETITION_QC_STRONG_PROMINENCE = 30.0   # one band a pane shadow may back
+REPETITION_QC_OSCILLATION = 40.0         # both swings, cross-kind alone
+REPETITION_QC_EDGE_SWING = 28.0          # edge plateau to opposite band
+REPETITION_QC_EDGE_PLATEAU_RANGE = 3.0   # flat, not a sloping gradient
+REPETITION_QC_PANE_PROMINENCE = 30.0     # perpendicular shadow, both halves
+REPETITION_QC_PLAIN_CELLS = 0.55    # cells with no strong edge
+REPETITION_QC_SOURCE_TEXTURE = 3.0
+REPETITION_QC_GENERATED_TEXTURE = 3.0
+REPETITION_QC_MIN_DEPTH_PX = 180
+REPETITION_QC_MIN_DEPTH_FRACTION = 0.28   # of the photo's own dimension
+REPETITION_QC_SEED_STEP = 104729    # clear of candidate (+1) and stage (+1009) seeds
+# Words for a trigger-only training prompt when the background beside
+# every large extension has been measured plain.  ausboss's training
+# captions carried a ``Scene:`` description of the whole (target)
+# picture on 75% of pairs, so this describes the finished frame --
+# the part PanGen can state truthfully without a captioner -- rather
+# than captioning the source, which could name a light band as an
+# object worth repeating.  Positive words only: naming windows or
+# stripes to forbid them can prime them at CFG 1, where there is no
+# negative pass.  Never added to the user's own words.
+# 1.6.4: this goes on the FIRST attempt when the measurement says
+# plain, not only on a retry after banding.  Two detector-only
+# releases (1.6.2, 1.6.3) still kept a banded frame on the real
+# retest -- the last one scored 5.6, under every threshold -- so
+# the method changes instead of the thresholds: describe the plain
+# target up front, and (below) do not stage a plain frame that is
+# already inside the training kept-fraction range, because stage 2
+# treats stage 1's invented band as real content to repeat.
+REPETITION_QC_SCENE = (
+    "Scene: the subject against a plain, empty, unbroken background "
+    "that fills the whole picture, with soft light and colour "
+    "changing only gradually from edge to edge.")
+# One-stage plain exception bounds (1.6.4): kept fraction inside
+# ausboss v2's 45-93% training range, and no side more than this
+# multiple of the known dimension.  A square photo bottom-anchored
+# on iPhone is 45.9% kept with a 1.18x top -- just past the
+# author's "about the picture's own size" per-run guidance, which
+# is a soft limit, and staging it compounds the band.  Structured
+# scenes keep both staging rules exactly; this exception is only
+# for a background measured plain on every large side.
+PLAIN_ONE_STAGE_MIN_KEPT = 0.45
+PLAIN_ONE_STAGE_MAX_SIDE = 1.25
+PLAIN_PROFILE_RANGE_MAX = 36.0
+PLAIN_CROSS_BANDS_MAX = 6
+PLAIN_SPAN_STEP_MAX = 6.0
+
+
+def _qc_oriented(region, side):
+    """A side with depth as height and the frame's span as width."""
+    if side in ("left", "right"):
+        return region.transpose(Image.ROTATE_90)
+    if side == "bottom":
+        return region.transpose(Image.FLIP_TOP_BOTTOM)
+    return region
+
+
+def _qc_plain_cell_fraction(region):
+    """Share of a 12x8 grid carrying no strong edge.
+
+    Cells, not a whole-region average: hair or a subject silhouette
+    makes a few cells busy while a plain backdrop stays plain, where
+    window frames, siding or door frames put a strong edge through
+    nearly every cell.  Measured at one fixed size so the edge
+    threshold means the same thing on an iPhone top and an
+    ultrawide side.
+    """
+    small = region.convert("RGB").resize((192, 128), Image.BOX)
+    pixels = _rgb_pixels(small)
+    plain = 0
+    for cell_y in range(8):
+        for cell_x in range(12):
+            strong = total = 0
+            for y in range(cell_y * 16, (cell_y + 1) * 16):
+                for x in range(cell_x * 16, (cell_x + 1) * 16):
+                    for dx, dy in ((1, 0), (0, 1)):
+                        if x + dx < 192 and y + dy < 128:
+                            here = pixels[y * 192 + x]
+                            there = pixels[(y + dy) * 192 + x + dx]
+                            total += 1
+                            strong += max(abs(here[c] - there[c])
+                                          for c in range(3)) >= 18
+            plain += total and strong / total < 0.01
+    return plain / 96.0
+
+
+def _qc_extrema(values, separation):
+    """Alternating peaks and troughs, each the extreme of its window."""
+    points = []
+    for i, value in enumerate(values):
+        window = values[max(0, i - separation):i + separation + 1]
+        if value == max(window):
+            kind = "peak"
+        elif value == min(window):
+            kind = "trough"
+        else:
+            continue
+        if points and points[-1][1] == kind:
+            if (kind == "peak" and value > values[points[-1][0]]
+                    or kind == "trough" and value < values[points[-1][0]]):
+                points[-1] = (i, kind)
+            continue
+        points.append((i, kind))
+    if points and points[0][0] > 0:
+        points.insert(0, (0, "trough" if points[0][1] == "peak" else "peak"))
+    if points and points[-1][0] < len(values) - 1:
+        points.append((len(values) - 1,
+                       "trough" if points[-1][1] == "peak" else "peak"))
+    return points
+
+
+def _qc_smoothed(raw):
+    count = len(raw)
+    radius = max(2, round(count / 48))
+    prefix = [0.0]
+    for value in raw:
+        prefix.append(prefix[-1] + value)
+    return [(prefix[min(count, i + radius + 1)]
+             - prefix[max(0, i - radius)])
+            / (min(count, i + radius + 1) - max(0, i - radius))
+            for i in range(count)]
+
+
+def _qc_profile_bands(values, far_at_start=True):
+    """Interior bands of both kinds, plus edge-truncated plateaus.
+
+    Prominence is the smaller swing to the neighbouring opposite
+    extrema, so a band riding a steep gradient is not inflated.
+    An edge band needs a genuinely flat plateau at the frame edge
+    (a sloping gradient endpoint is not a band) swinging hard to
+    the first opposite interior extremum.
+    """
+    count = len(values)
+    points = _qc_extrema(values, max(4, round(count * 0.07)))
+    bands = []
+    for j, (i, kind) in enumerate(points):
+        if not 0 < j < len(points) - 1:
+            continue
+        left, right = values[points[j - 1][0]], values[points[j + 1][0]]
+        prominence = (min(values[i] - left, values[i] - right)
+                      if kind == "peak"
+                      else min(left - values[i], right - values[i]))
+        if prominence > 0:
+            bands.append({"kind": kind,
+                          "at_fraction": round(i / max(1, count - 1), 3),
+                          "prominence": round(prominence, 1)})
+    edge_bands = []
+    interior = [(i, kind) for j, (i, kind) in enumerate(points)
+                if 0 < j < len(points) - 1]
+    window = max(3, round(count * 0.12))
+    # Only the far edge: a plateau at the seam is the photo's own
+    # background continuing, not a truncated band.
+    for at_start in (far_at_start,):
+        edge = values[:window] if at_start else values[-window:]
+        if max(edge) - min(edge) > REPETITION_QC_EDGE_PLATEAU_RANGE:
+            continue
+        endpoint = values[0] if at_start else values[-1]
+        # The first interior extremum the profile swings to.
+        # The first real swing, skipping negligible wiggles on the
+        # plateau itself (prominence under the score floor).
+        real = [(i, kind) for i, kind in interior
+                if any(b["at_fraction"] == round(i / max(1, count - 1), 3)
+                       and b["prominence"] >= 6.0 for b in bands)]
+        if not real:
+            continue
+        target = real[0] if at_start else real[-1]
+        if abs(values[target[0]] - endpoint) < REPETITION_QC_EDGE_SWING:
+            continue
+        swing = abs(values[target[0]] - endpoint)
+        kind = "peak" if endpoint > values[target[0]] else "trough"
+        edge_bands.append({"kind": kind,
+                           "at_fraction": 0.0 if at_start else 1.0,
+                           "prominence": round(swing, 1), "edge": True})
+    return bands, edge_bands
+
+
+def _qc_pane_prominence(small, pixels):
+    # Returns {channel: prominence}; a pane shadow only ever
+    # corroborates a band in its own channel, so a luminance
+    # vignette cannot testify about a colour band.
+    """Strongest perpendicular (pane-shadow) swing, both depth halves.
+
+    The median colour of each column, read in the far and near
+    halves of the side separately and taking the weaker: a fake
+    pane shadow runs the whole depth, while a subject continuing
+    from the seam occupies only the near half and must not testify.
+    """
+    half = max(1, small.height // 2)
+    weakest = None
+    for rows in (range(0, half), range(half, small.height)):
+        rows = list(rows)
+        if not rows:
+            continue
+        profile = [tuple(_median([pixels[y * small.width + x][c]
+                                   for y in rows]) for c in range(3))
+                   for x in range(small.width)]
+        channels = {"luminance": [sum(p) / 3.0 for p in profile],
+                    "red-blue": [p[0] - p[2] for p in profile],
+                    "red-green": [p[0] - p[1] for p in profile],
+                    "green-blue": [p[1] - p[2] for p in profile]}
+        best = {}
+        for name, raw in channels.items():
+            bands, _ = _qc_profile_bands(_qc_smoothed(raw))
+            best[name] = max([b["prominence"] for b in bands],
+                             default=0.0)
+        weakest = (best if weakest is None else
+                   {name: min(weakest[name], best[name])
+                    for name in best})
+    return {name: round(value, 1)
+            for name, value in (weakest or {}).items()}
+
+
+def _qc_bands(region, far_at_start=True, corroborate=True):
+    """The strongest repeated-band reading of one oriented side.
+
+    The profile is the median colour of each row across the side,
+    smoothed hard, read as luminance and as the three colour
+    differences: the real failure was mostly a red-minus-blue
+    oscillation (pink bands in lavender) that luminance alone
+    understated.  ``repeated`` is any of: two bands of one kind at
+    full prominence (the 1.6.3 rule); two strong swings of either
+    kind, which is what a pink-lavender-pink profile actually is;
+    an edge-truncated plateau beside a matching interior band; or
+    one strong band corroborated by a perpendicular pane shadow.
+    One soft band alone, however strong, is still not repetition.
+    """
+    small = region.convert("RGB").resize(
+        (min(region.width, 160), min(region.height, 384)), Image.BOX)
+    pixels = _rgb_pixels(small)
+    profile = [tuple(_median([pixels[y * small.width + x][c]
+                               for x in range(small.width)])
+                      for c in range(3))
+               for y in range(small.height)]
+    channels = {
+        "luminance": [sum(p) / 3.0 for p in profile],
+        "red-blue": [p[0] - p[2] for p in profile],
+        "red-green": [p[0] - p[1] for p in profile],
+        "green-blue": [p[1] - p[2] for p in profile],
+    }
+    pane_by_channel = (_qc_pane_prominence(small, pixels)
+                       if corroborate else {})
+    best = None
+    for name, raw in channels.items():
+        bands, edge_bands = _qc_profile_bands(
+            _qc_smoothed(raw), far_at_start=far_at_start)
+        pane = pane_by_channel.get(name, 0.0)
+        qualifying = [b for b in bands
+                      if b["prominence"] >= REPETITION_QC_PROMINENCE]
+        strong = [b for b in bands
+                  if b["prominence"] >= REPETITION_QC_STRONG_PROMINENCE]
+        oscillation = [b for b in bands
+                       if b["prominence"] >= REPETITION_QC_OSCILLATION]
+        same_kind = any(
+            sum(1 for b in qualifying if b["kind"] == kind) >= 2
+            for kind in ("peak", "trough"))
+        edge_match = any(
+            b["kind"] == edge["kind"]
+            and b["prominence"] >= REPETITION_QC_STRONG_PROMINENCE
+            for edge in edge_bands for b in bands)
+        pane_match = bool(strong) and pane >= REPETITION_QC_PANE_PROMINENCE
+        repeated = bool(same_kind or len(oscillation) >= 2 or edge_match
+                        or pane_match)
+        reason = ("same-kind bands" if same_kind else
+                  "strong oscillation" if len(oscillation) >= 2 else
+                  "edge band repeated" if edge_match else
+                  "band with pane shadow" if pane_match else None)
+        strongest = max(bands, key=lambda b: b["prominence"], default=None)
+        reading = {
+            "channel": name,
+            "kind": strongest["kind"] if strongest else "peak",
+            "bands": bands, "edge_bands": edge_bands,
+            "pane_prominence": pane,
+            "qualifying": len(qualifying),
+            "repeated": repeated, "reason": reason,
+            # Continuous, for choosing the least-banded attempt:
+            # every interior swing counts, whichever kind, so a
+            # pink-lavender-pink frame cannot outscore the frame
+            # it repeats and still be kept as "least banded".
+            "score": round(sum(max(0.0, b["prominence"] - 6.0)
+                               for b in bands), 1),
+        }
+        rank = (reading["repeated"], reading["score"])
+        if best is None or rank > best[0]:
+            best = (rank, reading)
+    return best[1]
+
+def _qwen_repetition_assessment(frame, source, placement):
+    """Measure every generated side of a finished v2 frame.
+
+    Returns a JSON-ready reading, flagged or not, so the sidecar
+    says what was checked and why a retry did or did not run.  The
+    photo strip is the original at the placement's size, never the
+    composited frame: the feather beside the seam is part redraw
+    and must not testify about the photo.
+    """
+    frame = flatten_on_white(frame)[0]
+    photo = flatten_on_white(source)[0].resize(
+        (placement.width, placement.height), Image.LANCZOS)
+    p = placement
+    sides = {}
+    for side in ("top", "bottom", "left", "right"):
+        if side == "top":
+            region, depth, dimension = (frame.crop((p.x, 0, p.right, p.y)),
+                                        p.y, p.height)
+            strip = photo.crop((0, 0, p.width,
+                                max(1, round(p.height * 0.20))))
+        elif side == "bottom":
+            region = frame.crop((p.x, p.bottom, p.right, frame.height))
+            depth, dimension = frame.height - p.bottom, p.height
+            strip = photo.crop((0, p.height - max(1, round(p.height * 0.20)),
+                                p.width, p.height))
+        elif side == "left":
+            region, depth, dimension = (frame.crop((0, p.y, p.x, p.bottom)),
+                                        p.x, p.width)
+            strip = photo.crop((0, 0, max(1, round(p.width * 0.20)), p.height))
+        else:
+            region = frame.crop((p.right, p.y, frame.width, p.bottom))
+            depth, dimension = frame.width - p.right, p.width
+            strip = photo.crop((p.width - max(1, round(p.width * 0.20)), 0,
+                                p.width, p.height))
+        if depth <= 0:
+            continue
+        eligible = (depth >= REPETITION_QC_MIN_DEPTH_PX
+                    and depth >= REPETITION_QC_MIN_DEPTH_FRACTION * dimension
+                    and (region.width if side in ("top", "bottom")
+                         else region.height) >= 200)
+        reading = {"depth_px": int(depth), "eligible": bool(eligible),
+                   "flagged": False, "score": 0.0}
+        if eligible:
+            oriented = _qc_oriented(region, side)
+            photo_side = _qc_oriented(strip, side)
+            # _qc_oriented puts the far edge first except on the
+            # left, where rotation lands it last.  The photo strip
+            # is measured without pane corroboration: the subject's
+            # own head is a perpendicular shadow there, and it must
+            # never switch the check off.
+            far_at_start = side != "left"
+            photo_bands = _qc_bands(photo_side,
+                                    far_at_start=far_at_start,
+                                    corroborate=False)
+            bands = _qc_bands(oriented, far_at_start=far_at_start)
+            reading.update({
+                "photo_plain_cells": round(
+                    _qc_plain_cell_fraction(photo_side), 3),
+                "photo_texture": round(_texture_energy(photo_side), 2),
+                "photo_repeated_bands": photo_bands["repeated"],
+                "generated_plain_cells": round(
+                    _qc_plain_cell_fraction(oriented), 3),
+                "generated_texture": round(_texture_energy(oriented), 2),
+                "bands": bands, "score": bands["score"],
+            })
+            reading["photo_plain"] = (
+                reading["photo_plain_cells"] >= REPETITION_QC_PLAIN_CELLS
+                and reading["photo_texture"] <= REPETITION_QC_SOURCE_TEXTURE
+                and not reading["photo_repeated_bands"])
+            reading["generated_soft"] = (
+                reading["generated_plain_cells"] >= REPETITION_QC_PLAIN_CELLS
+                and reading["generated_texture"]
+                <= REPETITION_QC_GENERATED_TEXTURE)
+            reading["flagged"] = bool(reading["photo_plain"]
+                                      and reading["generated_soft"]
+                                      and bands["repeated"])
+            if not (reading["photo_plain"] and reading["generated_soft"]):
+                # A busy photo's bands are the scene's business, and a
+                # sharp generated side was never second-guessed; neither
+                # may steer which attempt is kept when another side
+                # flags (review, 2026-12-16: crisp windows on one side
+                # outscored the soft bands on the other).
+                reading["score"] = 0.0
+        sides[side] = reading
+    return {"flagged": any(s["flagged"] for s in sides.values()),
+            "score": round(sum(s["score"] for s in sides.values()), 1),
+            "sides": sides}
+
+
+def _qc_profile_ranges(oriented):
+    """Colour swing along the strip's depth and across its span.
+
+    Median profiles per channel (plus luminance): how far the
+    strip's colour travels from one end to the other.  A plain
+    wall with one soft band travels a little; sunset strata, a
+    horizon in a side strip, or curtain folds travel far -- and
+    those are scenes the plain sentence would misdescribe, even
+    though their cells read plain and their bands never repeat
+    inside the strip (review probes, 2026-12-16).
+    """
+    small = oriented.resize((min(oriented.width, 160),
+                             min(oriented.height, 384)), Image.BOX)
+    px = _rgb_pixels(small)
+    w, h = small.width, small.height
+    def swing(profiles):
+        worst = 0.0
+        for c in range(4):
+            vals = [q[c] for q in profiles]
+            worst = max(worst, max(vals) - min(vals))
+        return round(worst, 1)
+    def quad(pixels):
+        r = _median([q[0] for q in pixels])
+        g = _median([q[1] for q in pixels])
+        b = _median([q[2] for q in pixels])
+        return (r, g, b, (r + g + b) / 3.0, r - b, r - g, g - b)
+    depth = [quad(px[y * w:(y + 1) * w]) for y in range(h)]
+    span = [quad([px[y * w + x] for y in range(h)]) for x in range(w)]
+    # A horizon is a step across the span, not a swing: a plain
+    # wall shading from lavender to cream swings just as far,
+    # gradually.  Only the sharpest smoothed jump counts.
+    step = 0.0
+    for c in range(7):
+        vals = _qc_smoothed([q[c] for q in span])
+        step = max(step, max((abs(b - a) for a, b in zip(vals, vals[1:])),
+                             default=0.0))
+    return swing(depth), swing(span), round(step, 2)
+
+
+def _qwen_plain_background(source, preset_key, mode_key, variant):
+    """Is every large extension beside a measured-plain background?
+
+    The same strip measurement the repetition check uses on a
+    finished frame, run on the source before generating: each side
+    deep enough to matter must sit beside a near-plain strip of the
+    photo (plain cells, low texture, no repeated bands of its own).
+    All large sides, not any: the Scene sentence describes the
+    whole picture, so one plain side beside a doorway must not
+    claim the frame is plain.  Returns a JSON-ready reading; a
+    measurement failure reads as not plain, never as an error --
+    the old path is always available.
+    """
+    reading = {"plain": False, "sides": {}}
+    try:
+        plan = qwen_outpaint_plan(source.size, preset_key, mode_key,
+                                  variant=variant)
+        p, (frame_w, frame_h) = plan["placement"], plan["frame_size"]
+        photo = flatten_on_white(source)[0].resize(
+            (p.width, p.height), Image.LANCZOS)
+        strips = {
+            "top": (p.y, p.height, photo.crop(
+                (0, 0, p.width, max(1, round(p.height * 0.20))))),
+            "bottom": (frame_h - p.bottom, p.height, photo.crop(
+                (0, p.height - max(1, round(p.height * 0.20)),
+                 p.width, p.height))),
+            "left": (p.x, p.width, photo.crop(
+                (0, 0, max(1, round(p.width * 0.20)), p.height))),
+            "right": (frame_w - p.right, p.width, photo.crop(
+                (p.width - max(1, round(p.width * 0.20)), 0,
+                 p.width, p.height))),
+        }
+        large = {}
+        for side, (depth, dimension, strip) in strips.items():
+            if depth <= 0:
+                continue
+            span = p.width if side in ("top", "bottom") else p.height
+            if not (depth >= REPETITION_QC_MIN_DEPTH_PX
+                    and depth >= REPETITION_QC_MIN_DEPTH_FRACTION * dimension
+                    and span >= 200):
+                continue
+            oriented = _qc_oriented(strip, side)
+            bands = _qc_bands(oriented, far_at_start=side != "left",
+                              corroborate=False)
+            plain_cells = _qc_plain_cell_fraction(oriented)
+            texture = _texture_energy(oriented)
+            # Stronger guards than the detector gate, because this
+            # reading now steers the first attempt (Scene sentence,
+            # one stage) and a flattened extension leaves the
+            # detector nothing to flag: colour swing along the
+            # strip (strata, folds seen edge-on), colour swing
+            # across a side strip (a horizon the extension must
+            # continue), and repeated bands across the strip
+            # (curtain folds).  A subject's head in a top strip
+            # stays plain -- few cross bands, small depth swing.
+            depth_range, span_range, span_step = _qc_profile_ranges(oriented)
+            cross = _qc_bands(oriented.transpose(Image.ROTATE_90),
+                              corroborate=False)
+            cross_bands = sum(1 for b in cross["bands"]
+                              if b["prominence"] >= 10)
+            large[side] = {
+                "depth_px": int(depth),
+                "side_ratio": round(depth / dimension, 3),
+                "photo_plain_cells": round(plain_cells, 3),
+                "photo_texture": round(texture, 2),
+                "photo_repeated_bands": bands["repeated"],
+                "photo_depth_range": depth_range,
+                "photo_span_range": span_range,
+                "photo_span_step": span_step,
+                "photo_cross_bands": cross_bands,
+                "plain": bool(
+                    plain_cells >= REPETITION_QC_PLAIN_CELLS
+                    and texture <= REPETITION_QC_SOURCE_TEXTURE
+                    and not bands["repeated"]
+                    and depth_range <= PLAIN_PROFILE_RANGE_MAX
+                    and (side in ("top", "bottom")
+                         or span_step <= PLAIN_SPAN_STEP_MAX)
+                    and cross_bands < PLAIN_CROSS_BANDS_MAX),
+            }
+        reading.update({
+            "kept_fraction": round(plan["kept_fraction"], 6),
+            "planned_stages": plan["stage_count"],
+            "sides": large,
+            "plain": bool(large) and all(
+                s["plain"] for s in large.values()),
+        })
+        # The one-stage exception, decided here so the sidecar can
+        # say why a frame inside the kept range was not staged.
+        reading["one_stage_exception"] = bool(
+            reading["plain"]
+            and plan["stage_count"] > 1
+            and plan["kept_fraction"] >= PLAIN_ONE_STAGE_MIN_KEPT
+            and all(s["side_ratio"] <= PLAIN_ONE_STAGE_MAX_SIDE
+                    for s in large.values()))
+    except Exception as exc:
+        reading["error"] = f"{type(exc).__name__}: {exc}"
+    return reading
+
+
+def _generate_qwen_once(source, preset_key, mode_key, prompt, seed, steps,
+                        ultrawide_7680, progress, model=None,
+                        cancel_event=None, stages=None, state_out=None,
+                        announce_plan=True):
     if mode_key not in QWEN_SIZES[preset_key]:
         mode_key = "safe"
     source = flatten_on_white(source)[0]   # the worker already does; never alpha-drop
@@ -4711,12 +5473,13 @@ def generate_qwen_one(source, preset_key, mode_key, prompt, seed, steps,
         planned = (f"{covers}, too extreme for one Qwen pass, so it is being "
                    f"extended in {count} stages inside the model's training "
                    f"range. That takes longer, about {count}x a single pass.")
-    progress(
-        f"{route_label}: {planned}",
-        {"passes_total": count, "pass_current": 0,
-         "stage_current": 0, "stage_total": count, "step": 0,
-         "steps": steps, "phase": "planned", "step_progress": False,
-         "model_key": model_key, "qwen_variant": variant})
+    if announce_plan:
+        progress(
+            f"{route_label}: {planned}",
+            {"passes_total": count, "pass_current": 0,
+             "stage_current": 0, "stage_total": count, "step": 0,
+             "steps": steps, "phase": "planned", "step_progress": False,
+             "model_key": model_key, "qwen_variant": variant})
     known_image = source
     captured = {}
     stage_info = []
@@ -4900,6 +5663,142 @@ def generate_qwen_one(source, preset_key, mode_key, prompt, seed, steps,
                             "canvas_mode": plan["canvas_mode"]}})
     return frame, info
 
+def generate_qwen_one(source, preset_key, mode_key, prompt, seed, steps,
+                      ultrawide_7680, progress, model=None, cancel_event=None,
+                      stages=None, state_out=None):
+    """One Qwen candidate, with the plain-background repetition check.
+
+    The explicit v1 test route is left exactly as it was: a test
+    whose results were quietly re-rolled would prove nothing.  On
+    the v2 routes, a background measured plain beside every large
+    extension gets the plain Scene sentence from the first attempt
+    (training route, trigger-only prompt), and a plain frame
+    already inside the training kept-fraction range is generated
+    in one stage instead of compounding an invented band across
+    stages (1.6.4; see _qwen_plain_background).  Everything else
+    is the old path, and only a flagged frame (see
+    _qwen_repetition_assessment) earns up to two extra
+    whole-candidate attempts at deterministic derived seeds,
+    keeping the least-banded -- a backstop, not the fix.  A user
+    seed is the base seed
+    it already was -- candidates and stages derived from it before
+    this check existed -- so the same seed still reruns the same
+    attempts and keeps the same frame; the actual attempt and stage
+    seeds are in the sidecar.  Each candidate of a batch or a
+    multi-attempt job is checked on its own, a cancel between or
+    during attempts stops the job as a cancel always has, and the
+    captured full-resolution state is the kept attempt's, never a
+    discarded one's.
+    """
+    variant = _qwen_variant(model)
+    if variant == "v1":
+        return _generate_qwen_once(
+            source, preset_key, mode_key, prompt, seed, steps,
+            ultrawide_7680, progress, model=model,
+            cancel_event=cancel_event, stages=stages, state_out=state_out)
+    # Measured before generating, on the source alone.  Only the
+    # training route with no user words gets the Scene sentence;
+    # the Original route already describes plain continuation at
+    # length and a custom Scene is the user's.  An explicit stage
+    # override (tests) is never second-guessed.
+    plain = _qwen_plain_background(source, preset_key, mode_key, variant)
+    scene_first = bool(plain["plain"] and variant == "training"
+                       and prompt == QWEN_TRIGGER)
+    if plain.get("one_stage_exception") and stages is None:
+        stages = 1
+    plain["scene_first_attempt"] = scene_first
+    attempts, best = [], None
+    attempt_seed = seed
+    attempt_prompt = (prompt + " " + REPETITION_QC_SCENE
+                      if scene_first else prompt)
+    for attempt in range(REPETITION_QC_MAX_RETRIES + 1):
+        captured = {} if state_out is not None else None
+        frame, info = _generate_qwen_once(
+            source, preset_key, mode_key, attempt_prompt, attempt_seed,
+            steps, ultrawide_7680, progress, model=model,
+            cancel_event=cancel_event, stages=stages, state_out=captured,
+            announce_plan=attempt == 0)
+        try:
+            assessment = _qwen_repetition_assessment(
+                frame, source, Placement(**info["source_placement"]))
+        except GenerationCancelled:
+            raise
+        except Exception as exc:
+            # The check is bookkeeping on a finished generation: a
+            # measurement failure keeps the frame unchecked and says
+            # so, never fails the job the GPU already paid for.
+            assessment = {"flagged": False, "score": 0.0, "sides": {},
+                          "error": f"{type(exc).__name__}: {exc}"}
+        attempts.append({
+            "attempt": attempt + 1, "seed": attempt_seed,
+            "plain_background_scene_added": attempt_prompt != prompt,
+            "flagged": assessment["flagged"], "score": assessment["score"],
+            "sides": assessment["sides"],
+            **({"check_error": assessment["error"]}
+               if assessment.get("error") else {})})
+        rank = (assessment["flagged"], assessment["score"])
+        if best is None or rank < best[0]:
+            best = (rank, attempt, frame, info, captured)
+        if not assessment["flagged"] or attempt == REPETITION_QC_MAX_RETRIES:
+            break
+        _check_cancelled(cancel_event)
+        retry = attempt + 1
+        attempt_seed = _seed_offset(seed, retry * REPETITION_QC_SEED_STEP)
+        # The measured-plain scene words only where the whole frame
+        # measured plain (one busy large side must not be flattened
+        # by a whole-picture sentence) and no words of the user's
+        # are in the prompt: the Original route already says
+        # plain continuation at length, and a custom Scene is theirs.
+        attempt_prompt = (prompt + " " + REPETITION_QC_SCENE
+                          if plain["plain"] and variant == "training"
+                          and prompt == QWEN_TRIGGER else prompt)
+        count = len(info.get("qwen_stages") or ()) or info.get("passes") or 1
+        progress(
+            "Qwen repeated soft bands in the generated plain background, "
+            f"so PanGen is trying again with a different seed"
+            + (" and a plain-background scene description"
+               if attempt_prompt != prompt and not scene_first else "")
+            + f" (retry {retry} of {REPETITION_QC_MAX_RETRIES}). That is "
+            "another full generation, so this photo takes longer.",
+            {"passes_total": count, "pass_current": 0,
+             "stage_current": 0, "stage_total": count, "step": 0,
+             "steps": steps, "phase": "planned", "step_progress": False,
+             "candidate_restart": True,
+             "model_key": info.get("model_key"), "qwen_variant": variant})
+    _, chosen, frame, info, captured = best
+    info = dict(info)
+    stage_count = len(info.get("qwen_stages") or ()) or info.get("passes") or 1
+    if len(attempts) > 1:
+        # Passes are sampler passes actually run; qwen_stages stays
+        # the kept attempt's plan, and the check below carries both.
+        info["passes"] = info["outpaint_passes"] = stage_count * len(attempts)
+    info["repetition_qc"] = {
+        "checked": not any(a.get("check_error") for a in attempts),
+        "method": ("plain background measured beside every large "
+                   "extension gets a plain Scene description from "
+                   "the first attempt and, inside the training "
+                   "kept-fraction range, one stage instead of "
+                   "compounding stages; a finished frame beside a "
+                   "near-plain photo with repeated bands in its "
+                   "median colour profile (same-kind, strong "
+                   "oscillation, edge-truncated, or band plus pane "
+                   "shadow) earns at most two extra whole-candidate "
+                   "attempts, least-banded kept"),
+        "plain_background": plain,
+        "stage_count": stage_count,
+        "attempts_run": len(attempts),
+        "retries_used": len(attempts) - 1,
+        "chosen_attempt": chosen + 1,
+        "base_seed": seed,
+        "chosen_seed": attempts[chosen]["seed"],
+        "still_flagged": attempts[chosen]["flagged"],
+        "attempts": attempts,
+    }
+    if state_out is not None:
+        state_out.clear()
+        state_out.update(captured or {})
+    return frame, info
+
 
 JOBS = {}
 JOBS_LOCK = threading.Lock()
@@ -5069,6 +5968,12 @@ class ProgressTracker:
         event = event or {}
         if "candidate" in event:
             self.set_candidate(int(event["candidate"]))
+        if event.get("candidate_restart"):
+            # A measured repetition retry re-runs this candidate, like
+            # the OOM fallback: the bar goes back to this candidate's
+            # start instead of sitting finished through a whole new
+            # generation.  Finished candidates before it stay done.
+            self.restart_candidate()
         if event.get("passes_total") is not None:
             self.passes_total = int(event["passes_total"])
         if event.get("stage_current") is not None:
@@ -5156,7 +6061,7 @@ def unique_output_name(name, output_dir=None, avoid_names=(), also_folders=()):
 
     def family(candidate):
         # A result and both companions it can ever have: the advanced
-        # transparent copy and Just the logo's opaque Klein
+        # transparent copy and Cut out a logo's opaque Klein
         # intermediate.  None of the three may already be known,
         # reserved or on disk, and all three are reserved together, so
         # an intermediate can never collide with -- or be reused as --
@@ -5401,7 +6306,7 @@ def safe_output_files(names, output_dir=None, data_dir=None, default_dir=None):
 def write_batch_zip(names, destination, output_dir=None, data_dir=None,
                     default_dir=None):
     """Zip the listed batch PNGs plus their JSON sidecars, wherever
-    History recorded each one.  A Just the logo result brings its
+    History recorded each one.  A Cut out a logo result brings its
     recorded opaque Klein intermediate too -- recorded names only, a
     strict basename sitting directly in the final's own folder, never
     a same-named file elsewhere.  Written to a temp file on disk, so
@@ -5463,7 +6368,7 @@ SETTINGS_KEYS = ("action", "output", "resolution", "model", "attempts",
                  "ultrawide_7680", "auto_fallback", "alsomake",
                  "mask_feather", "upscale_scale", "upscale_width",
                  "upscale_model", "background_method", "trim_logo",
-                 "edit_model", "logo_model")
+                 "edit_model", "logo_model", "create_model")
 
 
 def _clean_settings(settings):
@@ -5481,7 +6386,7 @@ def _clean_settings(settings):
         elif key == "trim_logo":
             if isinstance(value, bool):
                 clean[key] = value
-        elif key in ("edit_model", "logo_model"):
+        elif key in ("edit_model", "logo_model", "create_model"):
             # Null is a real value here: nobody picked explicitly, so
             # the backend's dynamic default decides at run time.
             if value is None or value in EDIT_MODEL_KEYS:
@@ -6232,6 +7137,29 @@ def _write_sidecar(path, info, data_dir=None):
         _save_result_index(index, data_dir)
     return info
 
+def stored_original_payload(result_id, data_dir=None):
+    """The stored wallpaper original for one result, or None.
+
+    1.6.2 adds the exact rectangle the original sat in and the
+    generation's final frame size, both from the verified manifest,
+    so a card restored from History can compare before / after at
+    the real seam.  The size rides along because an upscale result
+    names its parent's generation: the window only uses the
+    rectangle when that frame is the file's own size.
+    """
+    row = _load_result_index(data_dir)["results"].get(result_id) or {}
+    manifest, _problem = _load_generation(row.get("generation_id"), data_dir)
+    if manifest is None:
+        return None
+    blob = (_result_data_dir(data_dir) / "originals" /
+            f"{manifest['original']['sha256']}.bin")
+    return {"ok": True,
+            "source_name": manifest["original"].get("source_name"),
+            "image_base64": base64.b64encode(blob.read_bytes()).decode(),
+            "source_placement":
+                manifest["placements"]["generation_final_original"],
+            "generation_final_size": manifest.get("generation_final_size")}
+
 def load_history(data_dir=None, output_dir=None):
     entries = _read_json_list(_data_path("history.json", data_dir))
     default = Path(output_dir) if output_dir is not None else OUTPUT_DIR
@@ -6280,8 +7208,10 @@ def record_history(info, payload=None, data_dir=None):
         settings["edit_model"] = info["edit_model_key"]
     if info.get("output") == "logo" and info.get("logo_model_key"):
         settings["logo_model"] = info["logo_model_key"]
+    if info.get("kind") == "create" and info.get("create_model_key"):
+        settings["create_model"] = info["create_model_key"]
     if info.get("output") == "logo":
-        # Just the logo, not the legacy text-to-image logo (whose
+        # Cut out a logo, not the legacy text-to-image logo (whose
         # output is a shape): Rerun restores the explicit action and
         # the trim choice that actually ran, whatever the composer
         # happened to send beside them.
@@ -6314,6 +7244,9 @@ def record_history(info, payload=None, data_dir=None):
         "edit_model_key": info.get("edit_model_key"),
         "edit_model_label": info.get("edit_model_label"),
         "logo_model_key": info.get("logo_model_key"),
+        "create_model_key": info.get("create_model_key"),
+        "create_model_label": info.get("create_model_label"),
+        "create_plan": info.get("create_plan"),
         "edit_plan": info.get("edit_plan"),
         "intermediate_label": info.get("intermediate_label"),
         "model_files": info.get("model_files"),
@@ -6335,6 +7268,11 @@ def record_history(info, payload=None, data_dir=None):
                        if isinstance(info.get("output_dir"), (str, Path))
                        and Path(str(info["output_dir"])).is_absolute() else None),
     }
+    if info.get("repetition_qc") is not None:
+        # Only when the check ran, so older and non-Qwen entries keep
+        # their exact schema.  History says a photo was re-rolled,
+        # how many times, and which seed was kept.
+        entry["repetition_qc"] = info["repetition_qc"]
     if info.get("output") == "logo":
         # The two stages, exactly as the sidecar has them, so a History
         # card never has to guess which cutout really ran.
@@ -6436,7 +7374,7 @@ def delete_result(name, entry_id=None, output_dir=None, data_dir=None):
     the output folder -- never a source photo, a model, a dotfile, a
     path, or a symlink out of output/.  Its app-data sidecar and cached
     thumbnail go with it, and so do a transparent companion and a
-    Just the logo Klein intermediate recorded on the same history
+    Cut out a logo Klein intermediate recorded on the same history
     entry (leaving either would strand a file no history row points
     at), unless another entry owns that file as its own result.  A
     file already gone still loses its history row.
@@ -6466,6 +7404,16 @@ def delete_result(name, entry_id=None, output_dir=None, data_dir=None):
         named = next((e for e in entries if entry_id
                       and e.get("id") == entry_id), None)
         candidates = [e for e in entries if e.get("file") == name]
+        if entry_id and named is None and candidates:
+            # A stale card (its record removed, or History cleared)
+            # must never fall back to a same-named result in another
+            # folder and delete that one instead (review, 2026-12-16).
+            # No candidates at all keeps the unrecorded path below, so
+            # a result whose history write failed can still be deleted.
+            raise ValueError(
+                "That history record is gone, and a same-named result "
+                "is recorded elsewhere, so nothing was deleted. "
+                "Delete it from History if that is the one you mean.")
         # One folder only: a same-named result in another recorded
         # folder keeps its History, sidecar and wallpaper data.
         owner = named or (candidates[0] if candidates else None)
@@ -6846,7 +7794,7 @@ MODEL_PACKS = {
         "label": "Qwen 2.1 Outpaint",
         "description": ("Recommended 16 GB Qwen pack, about 17.6 GB (AMD 16 GB: "
                         "experimental, untested on real AMD hardware): "
-                        "Edit and Just the logo from the base model, plus "
+                        "Edit and Cut out a logo from the base model, plus "
                         "Extend with Qwen v2 staged ausboss Outpaint LoRA "
                         "v2 by default, the Qwen v2 · Original fallback, "
                         "and the older v1 big zoom-out (test). Core "
@@ -6882,7 +7830,7 @@ MODEL_PACKS = {
     },
     "qwen_edit": {
         "label": "Qwen 2.1 Edit (12GB)",
-        "description": ("Nvidia 12 GB only. Optional smarter Edit and Just the logo on 12GB, "
+        "description": ("Nvidia 12 GB only. Optional smarter Edit, Cut out a logo and Create on 12GB, "
                         "17.29 GB: the base Qwen trio only, no outpaint "
                         "LoRA and no wallpaper. About 1 MP, slow, measured "
                         "on real RTX 3060 12GB cards in ComfyUI with 32 GB "
@@ -6918,7 +7866,7 @@ MODEL_PACKS = {
         profiles=["16gb", "12gb", "8gb", "amd-16gb"]),
     "flux_fill_q8_0": _fill_pack(
         "q8_0", "flux1-fill-dev-Q8_0.gguf", 12_700_000_000, 12_000_000_000,
-        "Best-quality FLUX Fill quant, 12.7 GB model plus shared files, "
+        "Highest-quality FLUX Fill quant, 12.7 GB model plus shared files, "
         "but on 16GB it can spill and crawl. Needs the ComfyUI-GGUF node. "
         "Disabled on every AMD beta profile.",
         profiles=["16gb", "12gb", "8gb"]),
@@ -6930,7 +7878,7 @@ MODEL_PACKS = {
         profiles=["16gb", "12gb", "8gb", "amd-12gb"]),
     "flux2_klein_4b": {
         "label": KLEIN_INSTALLER_TOGGLE,
-        "description": ("Fast Edit, Just the logo and Create (Paint an area needs FLUX.1 Fill), about 12.5 GB. Core ComfyUI "
+        "description": ("Fast Edit, Cut out a logo and Create (Paint an area needs FLUX.1 Fill), about 12.5 GB. Core ComfyUI "
                         "nodes only."),
         "licence": {"name": "Apache 2.0", "text": "Open licence.",
                     "url": "https://huggingface.co/black-forest-labs/FLUX.2-klein-4B",
@@ -8766,7 +9714,7 @@ def require_background_model(cfg=None):
 def _installed_background_model(cfg=None):
     """The installed BiRefNet file, or None -- never a refusal.
 
-    Just the logo checks this before Klein runs: a missing or partial
+    Cut out a logo checks this before Klein runs: a missing or partial
     pack is a disclosed key-cleanup / flood-fill fallback in the route
     note and the result, not a failure discovered after a GPU pass.
     The same catalog status Models uses decides, so a still-downloading
@@ -8984,7 +9932,11 @@ def _job_worker(job_id, payload):
             info.update({"file": name, "kind": "extend", "output": preset_key,
                          "seed": this_seed, "steps": steps,
                          "guidance": guidance, "prompt": prompt,
-                         "prompt_sent": prompt,
+                         # The kept attempt's exact words: a repetition
+                         # retry may have added the measured-plain
+                         # scene, and the sidecar must not claim the
+                         # first attempt's prompt made this frame.
+                         "prompt_sent": info.get("prompt_sent", prompt),
                          "prompt_route": info.get(
                              "prompt_route", model.get("prompt_route")),
                          "model_label": info.get("model_label", model.get("label")),
@@ -9022,12 +9974,26 @@ def _job_worker(job_id, payload):
 
 
 def _klein_worker(job_id,payload,kind):
+    # Create runs here too (2.0): Klein, or Qwen text-to-image
+    # when picked/defaulted -- one worker so attempts, seeds, OOM
+    # Safe retry, exact final sizing and History behave identically
+    # whichever model made the picture.  The legacy Logo/General
+    # endpoints are Klein-only, exactly as before.
     try:
-        require_klein()
+        create_model=None; create_plan=None
+        if kind=="create" and payload.get("output"):
+            create_model=resolve_create_model(
+                _payload_edit_model(payload,"create_model"))
+            if create_model["key"]=="qwen_edit":
+                require_qwen_edit_nodes()
+        else:
+            require_klein()
+        qwen_create=bool(create_model and create_model["key"]=="qwen_edit")
         attempts=max(1,min(8,int(payload.get("attempts",4 if kind=="logo" else 1))))
-        # Klein is distilled: Create is fixed at 4 steps.  The legacy
+        # Klein is distilled: Create is fixed at 4 steps; Qwen Create
+        # is the official base template's 25.  The legacy
         # Logo/General endpoints keep their old 1-8 override.
-        steps=4 if kind=="create" else max(1,min(8,int(payload.get("steps") or 4)))
+        steps=(25 if qwen_create else 4) if kind=="create" else max(1,min(8,int(payload.get("steps") or 4)))
         seed=_parse_seed(payload.get("seed"))
         resolution=(payload.get("resolution") or "standard").lower()
         plan=None; final_size=None
@@ -9039,11 +10005,21 @@ def _klein_worker(job_id,payload,kind):
             standard,safe=sizes[shape]
             size,mode=(safe,"safe") if resolution=="safe" else (standard,"standard")
         elif payload.get("output"):
-            prompt=general_prompt(payload.get("prompt",""),payload.get("style","none"))
-            plan=create_size_plan(payload["output"],resolution=resolution)
-            shape=plan["output"]; size=plan["native"]; safe=plan["safe_native"]
+            # Qwen: the prompt exactly as typed, no style suffix and
+            # no wrapper.  Klein keeps its legacy style handling.
+            raw_prompt=payload.get("prompt","")
+            if not isinstance(raw_prompt,str) or not raw_prompt.strip():
+                raise ValueError("Enter a prompt first")
+            prompt=raw_prompt if qwen_create else general_prompt(
+                raw_prompt,payload.get("style","none"))
+            create_plan=create_model_plan(
+                payload["output"],create_model["key"],resolution=resolution)
+            plan=create_plan
+            shape=plan["output"]; size=tuple(plan["native"])
+            safe=tuple(plan["safe_native"])
             standard=size; mode=plan["mode"]
-            final_size=plan["final"] if plan["kind"]=="fixed" else None
+            final_size=(tuple(plan["final"])
+                        if plan["kind"]=="fixed" else None)
         else:
             shape=payload.get("shape","square"); sizes=_klein_size_table(GENERAL_SIZES)
             if shape not in sizes: raise ValueError("Unknown aspect preset")
@@ -9065,7 +10041,11 @@ def _klein_worker(job_id,payload,kind):
                 state.update(step=value,steps=maximum,step_progress=True)
                 tracker.update(label+f"Step {value} of {maximum}.",dict(state))
             def _run():
-                return run_comfy(build_klein_workflow(prompt,this_seed,steps,size,prefix=kind),
+                workflow=(build_qwen_create_workflow(
+                              prompt,this_seed,size,steps)
+                          if qwen_create else
+                          build_klein_workflow(prompt,this_seed,steps,size,prefix=kind))
+                return run_comfy(workflow,
                     lambda m:tracker.update(label+m,dict(state)),
                     on_step=_step,cancel_event=cancel_event,on_feed=feed_callback(state))
             try:
@@ -9082,13 +10062,21 @@ def _klein_worker(job_id,payload,kind):
             native_size=image.size
             if final_size and image.size!=final_size:
                 image=image.resize(final_size,Image.LANCZOS)
-            name=make_output_name([kind,shape,mode],this_seed,payload.get("source_name",""),output_dir=out_dir,data_dir=APP_DATA_DIR)
+            name=make_output_name([kind,shape,mode]+(["qwen"] if qwen_create else []),this_seed,payload.get("source_name",""),output_dir=out_dir,data_dir=APP_DATA_DIR)
             result_id=_new_result_id(); save_output_png(image, out_dir/name, result_id=result_id)
             info={"file":name,"kind":kind,"shape":shape,"output":shape,"mode":mode,"seed":this_seed,"steps":steps,
                   "cfg":1.0,"prompt":prompt,"hardware_profile":ACTIVE_PROFILE,
-                  "model_file":KLEIN_FILES["unet"],"model":"FLUX.2 Klein 4B distilled FP8 (Apache 2.0)",
+                  "model_file":(QWEN_FILES["unet"] if qwen_create else KLEIN_FILES["unet"]),
+                  "model":("Qwen-Image 2.1 base INT8 text-to-image (Qwen Research License: non-commercial use only)"
+                           if qwen_create else
+                           "FLUX.2 Klein 4B distilled FP8 (Apache 2.0)"),
                   "native_generation_resolution":list(native_size),"final_file_resolution":list(image.size),
                   "vector_output":False,"source_name":payload.get("source_name") or None}
+            if kind=="create" and create_model is not None:
+                info.update({"create_model_key":create_model["key"],
+                             "create_model_label":create_model["label"],
+                             "create_plan":create_plan,
+                             "prompt_sent":prompt})
             if plan and plan["kind"]=="fixed":
                 info["final_sizing"]="Lanczos resize from the disclosed native generation; not native generation at the final size and not an AI upscale"
             if fallback: info["oom_fallback_from"]=list(standard)
@@ -9598,13 +10586,13 @@ def _upscale_worker(job_id, payload):
 def _cut_out_background(opened, method, cancel_event=None, notify=None,
                         model_path=None):
     """The one Remove background cutout, shared by that tool and stage
-    2 of Just the logo, so the two can never drift apart.
+    2 of Cut out a logo, so the two can never drift apart.
 
     A confident key screen outranks everything: the AI matte keeps the
     screen's outline around and between letters and the flood fill
     never reaches a counter, so both would hand back the fringe the
     cleanup exists to remove.  ``method`` is the tool's own "ai" /
-    "solid", or "auto" for Just the logo: BiRefNet when the preflight
+    "solid", or "auto" for Cut out a logo: BiRefNet when the preflight
     found it installed, otherwise the solid flood fill, truthfully
     labelled a fallback.  An installed BiRefNet that errors in "auto"
     (a missing onnxruntime, say) also falls back to the flood fill --
@@ -9777,7 +10765,7 @@ def _background_worker(job_id, payload):
 
 
 def _logo_worker(job_id, payload):
-    """Just the logo: Qwen or Klein isolation, then background removal.
+    """Cut out a logo: Qwen or Klein isolation, then background removal.
 
     Everything that can refuse does so before stage 1 runs -- the
     picked model installed, the image, its size, seed, trim choice and the output
@@ -9804,7 +10792,7 @@ def _logo_worker(job_id, payload):
         if not extra.strip():
             extra = ""  # optional: blank is the normal one-press run
         trim = _trim_logo_option(payload.get("trim_logo"))
-        opened = _payload_image(payload, "Just the logo")
+        opened = _payload_image(payload, "Cut out a logo")
         original_size = opened.size
         source, flattened = flatten_on_white(opened)
         plan = edit_model_plan(model["key"], "logo", ACTIVE_PROFILE,
@@ -9837,7 +10825,7 @@ def _logo_worker(job_id, payload):
 
             def stage1_label():
                 estimate = plan["native_estimate"]
-                return (f"Just the logo candidate {attempt + 1} of "
+                return (f"Cut out a logo candidate {attempt + 1} of "
                         f"{attempts}, seed {this_seed}. 1 of 2 — {short} "
                         f"isolating the logo on a {key_colour['label']} "
                         "screen at "
@@ -9916,7 +10904,7 @@ def _logo_worker(job_id, payload):
             save_output_png(image, out_dir / intermediate)
             state.update(pass_current=2, stage_current=2, step=0,
                          step_progress=False, phase="removing background")
-            stage2 = (f"Just the logo candidate {attempt + 1} of "
+            stage2 = (f"Cut out a logo candidate {attempt + 1} of "
                       f"{attempts}, seed {this_seed}. 2 of 2 — removing "
                       "background. ")
             tracker.update(stage2 + f"Checking what {short} painted...",
@@ -10166,7 +11154,7 @@ def _profile_note(profile=None):
                 "hardware: the same Qwen INT8 ConvRot + ausboss test path "
                 "as Nvidia 16 GB (Qwen v2 about 1.75 MP a stage, "
                 "Safe about 1 MP; test Safe first and check the picture "
-                "is not black), Qwen Edit and Just the logo from the "
+                "is not black), Qwen Edit and Cut out a logo from the "
                 "same pack as an experimental test path (Standard "
                 "about 2.36 MP, Safe about 0.98 MP; Safe first), "
                 "Klein FP8 Edit/Create, core tiled upscale "
@@ -10204,7 +11192,7 @@ def _profile_note(profile=None):
                 "generates bigger than 8GB (1248 square, 1632x912 "
                 "landscape) with tiled VAE and no --lowvram. "
                 "Optional Qwen Edit (17.29 GB, unticked) does smarter "
-                "Edit and Just the logo at about 1 MP, slow and not yet "
+                "Edit and Cut out a logo at about 1 MP, slow and not yet "
                 "run in PanGen on a real 3060; no Qwen wallpaper. "
                 "Extend is FLUX.1 Fill Q3_K_S (Q6_K at 9.86 GB would "
                 "spill on 12GB) with CPU text "
@@ -10234,7 +11222,7 @@ def _profile_note(profile=None):
             "strip — iPhone 1328x2864, iPad 1328x1760, ultrawide "
             "3760x1056, Mac 3024x1968, 3840x2160, 2560x1440, "
             "1920x1088 — and can be very slow. Direct 7680x2160 "
-            "generation is never claimed. Edit and Just the logo "
+            "generation is never claimed. Edit and Cut out a logo "
             "default to the same Qwen pack when installed (no new "
             "download), with Klein (fast) beside it.")
 
@@ -10409,19 +11397,10 @@ class Handler(BaseHTTPRequestHandler):
                 self._send(404, {"ok": False,
                                  "error": "That result PNG is missing."})
         elif re.fullmatch(r"/result-data/[0-9a-f]{32}/original", self.path):
-            result_id = self.path.split("/")[2]
-            row = _load_result_index()["results"].get(result_id) or {}
-            manifest, _p = _load_generation(row.get("generation_id"))
-            if manifest is None:
-                self._send(404, {"ok": False, "error": "No stored original "
-                                 "for that result."})
-            else:
-                blob = (_result_data_dir() / "originals" /
-                        f"{manifest['original']['sha256']}.bin")
-                self._send(200, {"ok": True,
-                                 "source_name": manifest["original"].get("source_name"),
-                                 "image_base64": base64.b64encode(
-                                     blob.read_bytes()).decode()})
+            payload = stored_original_payload(self.path.split("/")[2])
+            self._send(200 if payload else 404, payload or
+                       {"ok": False,
+                        "error": "No stored original for that result."})
         elif self.path == "/models":
             self._send(200, dict(model_packs_status(), ok=True))
         elif re.fullmatch(r"/models/download/[A-Za-z0-9]+", self.path):

@@ -193,4 +193,47 @@ public static class LayoutLogic
         if (pixels == 0) pixels = Math.Sign(move);
         return ClampScroll(current + pixels, contentHeight, viewportHeight);
     }
+
+    /// Two equal columns inside one width, gap between, nothing past
+    /// either edge: the Options/Advanced field grid.  The right
+    /// column's right edge is at most the width handed in, at any
+    /// rounding, so a combo can never run out of its panel.
+    public static ((int X, int W) Left, (int X, int W) Right) TwoColumns(int width, int gap)
+    {
+        int w = Math.Clamp(width, 1, 1_000_000);
+        int g = Math.Clamp(gap, 0, Math.Max(0, w - 2));
+        int half = Math.Max(1, (w - g) / 2);
+        return ((0, half), (half + g, Math.Max(1, Math.Min(half, w - half - g))));
+    }
+
+    /// Where a popup (the tile menu) goes: right edge on its anchor's
+    /// right, bottom on the anchor's bottom, flipped below the anchor
+    /// when above would leave the working area, and clamped inside
+    /// that area on both axes either way.  A popup bigger than the
+    /// area is pinned to its top-left rather than centred off screen.
+    public static (int X, int Y) PopupPlace(int anchorRight, int anchorBottom,
+        int width, int height, int workLeft, int workTop, int workRight, int workBottom,
+        int gap = 0)
+    {
+        int w = Math.Clamp(width, 1, 1_000_000), h = Math.Clamp(height, 1, 1_000_000);
+        int x = Math.Clamp(anchorRight - w, workLeft, Math.Max(workLeft, workRight - w));
+        int y = anchorBottom - h;
+        if (y < workTop) y = anchorBottom + Math.Clamp(gap, 0, 256);
+        y = Math.Clamp(y, workTop, Math.Max(workTop, workBottom - h));
+        return (x, y);
+    }
+
+    /// A combo dropdown's width: its longest item when that fits
+    /// between the closed box's left edge and the working area's
+    /// right edge, otherwise exactly that room -- never the whole
+    /// monitor's width from a box part-way across it, which ran the
+    /// open list off screen.  The closed box itself is the floor
+    /// only while it fits in that room.
+    public static int DropDownWidth(int desired, int closedWidth,
+        int boxLeft, int workLeft, int workRight)
+    {
+        int room = Math.Max(1, workRight - Math.Max(boxLeft, workLeft));
+        int floor = Math.Min(Math.Clamp(closedWidth, 1, 1_000_000), room);
+        return Math.Clamp(desired, floor, room);
+    }
 }

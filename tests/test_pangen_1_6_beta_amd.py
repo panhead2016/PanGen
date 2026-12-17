@@ -1,4 +1,4 @@
-"""PanGen 1.7-beta.1 AMD beta: backend profile rules.
+"""PanGen 2.0-beta.1 AMD beta: backend profile rules.
 
 No AMD hardware is claimed anywhere here.  These pin the six
 profiles, the disabled/experimental model set, reduced AMD 8 GB
@@ -113,18 +113,18 @@ class BetaProfileTests(unittest.TestCase):
         notes = (ROOT / "CHANGELOG.md").read_text()
         for text in (readme, notes):
             self.assertIn("1.6-beta.1", text)
-            self.assertIn("1.7-beta.1", text)
+            self.assertIn("2.0-beta.1", text)
             self.assertIn("untested on real AMD hardware", text)
         self.assertIn("RX 7600", readme)
         self.assertIn("fresh folder", readme)
         build = (ROOT / "windows/build.sh").read_text()
-        self.assertIn('VERSION="1.7-beta.1"', build)
+        self.assertIn('VERSION="2.0-beta.1"', build)
         self.assertIn("packages", build)
         self.assertNotIn('your_files/PanGen-Setup.exe"', build)
         self.assertNotIn('your_files/PanGen.zip"', build)
 
     def test_17_qwen_edit_decision_and_caps(self):
-        self.assertEqual(w.VERSION, "1.7-beta.1")
+        self.assertEqual(w.VERSION, "2.0-beta.1")
         self.assertEqual([r["key"] for r in w.edit_models("amd-16gb", cfg={})],
                          ["qwen_edit", "klein_edit"])
         self.assertEqual(w.edit_models("amd-16gb", cfg={})[0]["plans"]["edit"]["standard"]["resolution"], 1536)

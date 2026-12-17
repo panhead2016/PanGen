@@ -7,11 +7,85 @@ A panhead2016 production from Panhead Industries. All rights reserved, and sever
 - **0.1–0.24** are retroactive numbers for the development builds made before PanGen had proper version numbers.
 - Each separately packaged and delivered rebuild gets its own 0.x number, including builds that turned out broken and separately delivered hotfixes. Plans, research, and unbuilt ideas do not get version numbers.
 - **1.0** was the first numbered release.
-- **1.1, 1.2, 1.3, 1.4, 1.5, 1.5.1, 1.6…** are smaller releases and bugfixes. An AMD **1.6-beta.1** pre-release also exists; stable 1.6 was Qwen Edit, 1.6.1 fixes the upscale, and this AMD beta is **1.7-beta.1**.
-- **2.0** will be the next major release.
-- **1.7-beta.1** is an AMD beta, not a full release. These notes end at **PanGen 1.7-beta.1**.
+- **1.1, 1.2, 1.3, 1.4, 1.5, 1.5.1, 1.6…** are smaller releases and bugfixes. An AMD **1.6-beta.1** pre-release also exists; stable 1.6 was Qwen Edit, 1.6.1 fixes the upscale, the first AMD beta of the 2.0 line is **2.0-beta.1** (the earlier AMD beta was 1.7-beta.1).
+- **2.0** is the current stable major release (Nvidia).
+- **2.0-beta.1** is the AMD beta of that 2.0 build, not a full release. These notes end at **PanGen 2.0-beta.1**.
 
 Model weights have always downloaded separately rather than being bundled with the program. Outputs are PNG.
+
+---
+
+---
+
+## 2.0-beta.1 — The AMD beta of PanGen 2.0
+**December 17, 2026**
+
+**AMD beta — untested on real AMD hardware.** Numbering, plainly: the
+last AMD beta was 1.7-beta.1 (a port of stable 1.6.1). This one ports
+the final stable **2.0**, so it is 2.0-beta.1. It is a GitHub
+pre-release only; stable 2.0 stays the Latest release. Anyone on
+1.7-beta.1: use this beta Setup by hand. Betas are manual — this beta
+never installs stable over its own folder, and stable Setup refuses
+beta folders.
+
+### Added
+- Everything stable gained in 1.6.2–2.0, on the six Nvidia/AMD
+  8/12/16 GB profiles: latest-60 results restore, the plain-background
+  wallpaper method with the repetition backstop, Qwen Create, and the
+  full 2.0 app: E1 left panel with results on the right, F1b buttons
+  on every result tile (Upscale, Before/after, Open folder, Save a
+  copy, Use as next input, plus the tidy ··· menu), no inspector and
+  no right-click menu, the G1 cast iron + amber look, H1 whole-tile
+  hover, the green Complete! banner with the steak-sizzle sound, no
+  Best quality toggle (the Model dropdown in Options is the one model
+  choice), no results search, an obvious Output folder button, and
+  the installer with hidden logs behind Show logs and the All models
+  button.
+- AMD profiles keep their 1.7-beta.1 rules: AMD 16 GB Qwen INT8
+  wallpaper and Edit/logo experimental, AMD 12 GB Klein only (no
+  Qwen), AMD 8 GB reduced Klein with a 32 MP upscale cap and no
+  Fill, Fill Q6_K experimental/unticked on AMD 16 GB, Q3_K_S
+  experimental/unticked on AMD 12 GB, Q8_0 disabled on AMD.
+
+### Known issues
+- No AMD card has run this build yet. Detection, the AMD portable,
+  Qwen INT8, Klein FP8, GGUF Fill, upscale seams and driver behaviour
+  on real AMD hardware are all unverified; one card passing would not
+  prove the other tiers.
+
+## 2.0 — Left panel, results right
+**December 16, 2026**
+
+People were confused by the buttons, so the whole window was reworked around the concept panhead2016 picked: a fixed left control panel, big results on the right, plain text and no tab icons. No generation, model or prompt changes beyond UI routing — the 1.6.4 plain-background method, Qwen Edit/Create, PNG-only output and full-resolution upscale state are untouched.
+
+### Changed
+- **E1 layout (same 2.0, replaced in place):** one top toolbar carries the skillet and PanGen (version as small subtext), plain-text Wallpaper / Edit / Create / Upscale tabs with no icons, and **Output folder** first on the right (amber outline; Change / Open / Reset in one tidy dialog), then History, Models, Settings, Help & limits. A fixed-width left panel holds labelled sections — Your image (tidy dashed drop box, Pick photos / Choose folder / Paste image), Size cards plus every Other sizes chip the task really offers, the collapsed Background prompt row (Default / Training prompt, Saved, Edit… expanding in place), Options (Attempts, Seed, Resolution, the real Model picker), a big amber Generate directly under Options and a small hint under it. Steps, guidance, checks, also-make and Auto are in the open below Generate; the panel scrolls and nothing hides in a More drawer. Big result cards fill the right, newest first, with a status bar along the bottom (Ready, output path, profile/GPU). The layout is the picked mockup's own measurements, 1:1 at its 3823x2128 window and scaled as one drawing on smaller windows. Same version 2.0: the updater will not offer this as an update to an existing 2.0 install — download Setup again from the release and run it manually (models, history, output and settings stay).
+- **Hover** changes colour only — nothing moves; no icon glyphs on tabs or toolbar buttons (logo mark, drop-zone glyph and the Output folder glyph stay). **Settings** toggles animations and the completion sound (sound on by default).
+- **Model names, plainly**: the **Model** dropdown in **Options** beside Attempts, Seed and Resolution is the only model choice — every Wallpaper model the profile offers (Qwen v2, Qwen v2 · Original, the Qwen v1 test and the FLUX.1 Fill quantizations on 16 GB; FLUX.1 Fill below it), and Qwen or Klein (fast) for Edit, Cut out a logo and Create, remembered separately. 8/12 GB defaults stay honest and a missing model still refuses plainly with no silent substitution.
+- **Results grid**: big tiles on the right, newest first, each with its real thumbnail, title, dimensions and its own buttons (see F1b below). Generate creates a progress tile in the grid immediately (batch shows queued tiles and counts, Pause stays).
+- **Upscale on everything**: every finished image gets Upscale on its tile — ultrawide one-click 7680x2160, others 2x/4x (7680 wide where sensible) — using the 1.6.1 full-resolution state, plain fallback disclosed.
+- **Plain names**: Edit choices are Change something / **Cut out a logo** (renamed from Just the logo everywhere user-facing; internal ids and old History still work) / Remove background / Paint an area. Create is words plus size cards and chips. First open shows “Make your first wallpaper” instead of a wall of buttons, without hiding restored results.
+- **Drop anywhere**: dragging over the window shows the current task/size. Favorites filters the grid (History keeps its own search and filters, Cut out a logo included; there is no results search bar — it matched filenames and prompts, not subjects, so searching a name hid everything), Ctrl+V pastes a photo, Spacebar opens the selected preview big.
+- **Installer redesign**: cast iron and amber, skillet welcome, three steps with progress dots — 1 Where it lives (existing install card: your models & history stay, or pick a folder), 2 Graphics card auto-detected with plain names, 3 Models with sizes and only what's needed ticked — then install progress and a big Launch PanGen skillet button. All safety preserved: install-detection priority, same-folder preservation, downgrade/beta refusal, segmented resumable downloads, terminal progress gate, uninstaller never deletes user data.
+- Everything else stays: batch/resume, History search/rerun/delete, latest-60 restore, output folder strip, Models/storage, updater, silly About/patch notes, closing stops the backend, terminal progress, exact drop text “Drop an image or a whole folder here”.
+- **All models** button in Setup's Models step ticks every pack in one click, all FLUX.1 quantizations (Q6/Q8/Q3) included, with the download total updating; licence boxes are never ticked for you — Setup scrolls to them. Packs already installed start ticked, so updates remember your ticks. The Install button no longer runs off the edge of the installer window.
+- Version 2.0 everywhere, including Windows metadata 2.0.0. AMD 1.7-beta.1 and Mac betas are untouched and need a deliberate port of this UI later; they were not renumbered.
+- Upscale target/model and Remove background are cards in the same left-panel shell (2x / 4x / 7680 wide / Custom width; RealESRGAN / Remacri), and every dropdown is a half-panel field. Generate sits directly under Options, with no card between them.
+- Results and History are strictly **newest first** — top-left/top, oldest at the bottom — including the restored 60 and batch finish order; favorites filtering keeps that order.
+
+- **F1b + G1 (same 2.0, replaced in place):** the pan is cast iron now, and the heat is amber — #171412 and #D98E32 everywhere, window, Setup, splash, dialogs and icon alike, and not a drop of the old colour left in the UI. The inspector and the right-click menu are gone. Every result tile carries **Upscale / Before/after / Open folder** and **Save a copy / Use as next input / ···**; a result with no before picture simply has five buttons and the rows reflow, no dead grey button and no gap. **···** is a custom cast-iron menu: Make another size, Edit this, Favorite/Unfavorite, Set as wallpaper, Copy image, the logo intermediate or best-effort transparent save only when that file exists, Details, and Delete under its own line. Clicking the picture, Spacebar, or Details opens the finished file full-size with its details underneath and no duplicate buttons. A green **Complete!** banner above Results names what finished and its size, with View and a dismiss cross, fading after about six seconds while the **NEW** badge stays; images landing in one burst share one counting banner and one sizzle, errors keep their own line, and the taskbar still flashes. The completion sound is a proper little sizzle, embedded in the exe, on by default and still a Settings toggle. Left-panel fixes: the prompt preview is one clean line and the prompt is never shown twice, dropdowns lose their pale native edges and their chevrons sit safely inside, Attempts gets a dark stepper instead of the white spinner, focus rings are keyboard-only (no ghost tab outlines or stray card lines), both panels and the prompt box draw the same thin cast-iron scrollbar, Create's Landscape and Portrait cards carry 16 : 9 and 2 : 3 so the grid lines up, Upscale no longer offers a prompt-routing Auto it has no prompt for (backend defaults untouched), and Seed "Random" reads as a placeholder, not a disabled field.
+- **Setup logs hide:** installing shows clean status, bar and byte progress; the log itself is behind **Show logs** (Hide logs when open), in update mode too, and a failure opens it by itself with the error said plainly either way. Downloads, licences, All models, progress accuracy and terminal states are exactly as they were.
+
+- **Hover and boxes fix (same 2.0, replaced in place, December 17, 2026):** real Windows showed the hover lift clipping top borders and jumping labels, a leftover tab timer flickering, ghost border fringes, and field labels growing over Attempts/Seed/Resolution so their top borders vanished, with a pale native frame still on combos. Hover and press are now colour only everywhere (tabs, buttons, tiles, chips, menus, Setup and dialogs), labels stay in their slots, combos have no native frame, and the ··· menu and open dropdowns are clamped on screen. Nothing else changed.
+
+- **Whole-tile hover fix (same 2.0, replaced in place, December 17, 2026):** hovering a result tile only lit up its bottom half, because the picture is its own control and the card was told the pointer had left it. The whole tile now lights up wherever the pointer is on it — picture, title or buttons: the amber border all the way round, the card and the letterbox around the picture one step lighter, the picture itself untouched, and nothing moves. Progress and queued tiles match. Nothing else changed.
+
+- **No Best quality card (same 2.0, replaced in place, December 17, 2026):** the Best quality checkbox card above Generate is gone, and Generate moves up directly under Options with no leftover gap. It never routed anything the **Model** dropdown in Options did not already offer — it only selected a row in that dropdown — so every model is still reachable by name: Wallpaper's Qwen v2 / Qwen v2 · Original / Qwen v1 test / FLUX.1 Fill quantizations as your profile offers them, Qwen or Klein (fast) for Edit, Cut out a logo and Create (Klein only on 8 GB), FLUX.1 Fill only for Paint an area, and the Remove background and Upscale pills as they were. Defaults are unchanged (Qwen where it was Qwen), a missing model still refuses plainly with no silent substitution, and a saved window keeps the exact models that were picked when it closed — the old checkbox state is simply dropped, so nothing changes model behind your back. Nothing else changed.
+
+### QA and honest limits
+- QA counts and Wine renders are recorded in the release notes for this build; Wine is not real Windows. Hover feel, taskbar flash/sizzle, drag-over, tile menu and full-size view, grid scrolling with 60 restored cards, and the installer steps still need a real Windows check. No claim of perfect.
+
+© Panhead Industries. All rights reserved, and several lefts too. No pans were harmed. Third-party models and software remain their owners', under their own licences.
 
 ---
 

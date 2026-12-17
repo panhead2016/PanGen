@@ -43,6 +43,10 @@ public sealed class NativeMainForm : Form
     {
         public byte[]? Bytes;
         public string? Path;
+        // A restored 1.6.1 wallpaper: no bytes in this window, but
+        // the backend still holds the stored original and its exact
+        // rectangle, fetched only if Before / after is pressed.
+        public string? StoredResultId;
     }
 
     private readonly string _root;
@@ -51,11 +55,14 @@ public sealed class NativeMainForm : Form
     private readonly UpdateCoordinator _updates;
     private NativeUiInfo _info = NativeUiInfo.Mirrored("16gb");
     private JsonArray _models = new();
-    // Backend-owned edit/logo rows and the two explicit picks (null
-    // = dynamic default, decided by those rows at run time).
+    // Backend-owned edit/logo/create rows and the three explicit
+    // picks (null = dynamic default, decided by those rows at run
+    // time).  Each pick is its own: Create never borrows Edit's or
+    // Cut out a logo's, or the reverse.
     private List<JsonObject> _editModels = new();
     private string? _editModelPick;
     private string? _logoModelPick;
+    private string? _createModelPick;
     private string? _routeErrorKind;
     private bool _syncingEditModel;
     private bool _backendFailed;
@@ -101,7 +108,7 @@ public sealed class NativeMainForm : Form
     private readonly BufferedPanel _header = new();
     private readonly PanScrollPanel _leftScroll = new();
     private readonly BufferedPanel _composer = new();
-    private readonly RowPanel _actions = new() { LogicalPadding = new Padding(20, 10, 20, 10) };
+    private readonly BufferedPanel _actions = new() { BackColor = Theme.Panel };
     private readonly BufferedPanel _right = new();
     private readonly Label _health;
     private string _healthDetail = "";
@@ -109,7 +116,61 @@ public sealed class NativeMainForm : Form
     private readonly Label _title;
     private readonly Label _subtitle;
     private readonly RowPanel _headerButtons;
+    // D2 top toolbar: History/Models/Settings on the right, Saved
+    // prompts and Help & limits in the overflow menu. No sidebar.
+    private readonly List<PanPlayButton> _toolbarButtons = new();
+    private PanPlayButton? _settingsButton;
+    private readonly PanPlayButton _overflowButton = new("More", "");
+    private Action? _openPresets;
+    private Action? _openLimits;
+    private readonly PanCheckBox _favoritesOnly = new("Favorites");
+    private NativeCard? _selectedCard;
+    // F1b: the green Complete! banner above Results, its ~6 second
+    // timer and short fade, and how many images landed in this burst.
+    private readonly PanCompleteBanner _complete = new() { Visible = false };
+    private readonly System.Windows.Forms.Timer _completeTimer = new() { Interval = 6000 };
+    private readonly System.Windows.Forms.Timer _completeFade = new() { Interval = 30 };
+    private NativeCard? _completeCard;
+    private int _completeCount;
+    private long _completeSoundAt;
+    private PanProgressTile? _progressTile;
+    private readonly List<PanProgressTile> _queuedTiles = new();
+    private HashSet<string> _favorites = new();
+    private bool _dragOver;
+    private readonly Label _dragOverlay;
     private int S(int logical) => Ui.Px(this, logical);
+    /// E1 design scale (NativeE1.cs): 1.0 at the mockup's 3823x2128.
+    internal double DesignScale => E1.Scale(ClientSize.Width, ClientSize.Height);
+    private int D(int design) => E1.Px(DesignScale, design);
+    private Font DF(float designPx, bool bold = false, bool semibold = false) =>
+        E1.Font(DesignScale, designPx, bold, semibold);
+    private readonly BufferedPanel _statusBar = new();
+    private string _gpuName = "";
+    private PanPlayButton? _outputFolderButton;
+    private readonly BufferedPanel _promptCard = new();
+    private Label _promptName = null!;
+    private Label _promptSub = null!;
+    private Button _promptSaved = null!;
+    private Button _promptEdit = null!;
+    private bool _promptOpen;
+    private Label _otherSizesLabel = null!;
+    private Label _optionsLabel = null!;
+    private Label _attemptsLabel = null!;
+    private Label _seedLabel = null!;
+    private Label _resolutionLabel = null!;
+    private Label _hint = null!;
+    private Label _resultsSub = null!;
+    private Button _pickButton = null!;
+    private Button _folderButton = null!;
+    private Button _pasteButton = null!;
+    private double _fontsAt = -1;
+    private readonly Dictionary<Control, E1FieldHost> _fieldHosts = new();
+    private Control Hosted(Control c)
+    {
+        if (c is not (TextBox or NumericUpDown)) return c;
+        if (!_fieldHosts.TryGetValue(c, out var host)) _fieldHosts[c] = host = new E1FieldHost(c);
+        return host;
+    }
 
     // Composer controls
     private readonly DropPanel _drop;
@@ -131,13 +192,24 @@ public sealed class NativeMainForm : Form
     private readonly BufferedPanel _logoPanel = new();
     private readonly CheckBox _trimLogo;
     private readonly Label _maskState;
-    private readonly ComboBox _upscaleScale;
+    private readonly List<PanChoiceButton> _upscaleScaleButtons = new();
+    private string _upscaleScale = "2";
     private readonly TextBox _upscaleWidth;
     private readonly Label _upscaleWidthLabel;
-    private readonly ComboBox _upscaleModel;
-    private readonly ComboBox _backgroundMethod;
+    private readonly Label _upscaleModelLabel;
+    private readonly List<PanChoiceButton> _upscaleModelButtons = new();
+    private string _upscaleModel = "realesrgan";
+    private readonly List<PanChoiceButton> _backgroundButtons = new();
+    private string _backgroundMethod = "ai";
     private readonly ComboBox _output;
-    private readonly PanNote _routeNote;
+    // The route sentence as the backend decided it, and the plain
+    // label that details a working route under TECHNICAL DETAIL.
+    // There is no route bar any more: the hint under Generate is the
+    // one immediate status, so "Add an image to generate" is never
+    // said twice (E1 QA, 2026-12-16).
+    private string _routeText = "";
+    private NativeNoteKind _routeKind = NativeNoteKind.Neutral;
+    private readonly Label _routeNote;
     private readonly Label _sizeDetail;
     private readonly Button _advancedToggle;
     private readonly BufferedPanel _advanced = new();
@@ -163,6 +235,9 @@ public sealed class NativeMainForm : Form
     private readonly Label _promptLabel;
     private readonly Label _actionLabel;
     private readonly Label _outputLabel;
+    private readonly Label _resultsTitle;
+    private readonly Label _outputLink;
+    private bool _outputExpanded;
     private readonly Label _outputFolderLabel;
     private readonly Label _outputFolderPath;
     private readonly Label _outputFolderNote;
@@ -204,6 +279,12 @@ public sealed class NativeMainForm : Form
     private string? _rightGeometry;
     private string? _composerGeometry;
     private string? _resultsLayoutKey;
+    private bool _restoreStarted;   // History is put back once per launch
+    // Results deleted or removed from History this session, and a
+    // whole-list clear: a restore still loading behind the modal
+    // History dialog must never resurrect what was just removed.
+    private readonly HashSet<string> _removedResults = new();
+    private bool _historyCleared;
     private int _resultsScrollY;   // where the last right pass wants the view
     private int _progressUpdateDepth;
     private readonly ProgressGate _jobGate = new();   // one live job may paint the bar
@@ -218,6 +299,8 @@ public sealed class NativeMainForm : Form
         _root = root; _log = log; _api = new NativeApi(log);
         _updates = new UpdateCoordinator(this, root, log, UpdateBusyAsync, CloseForUpdate);
         _restored = NativeUiStateStore.Load(root);
+        PanMotion.Enabled = _restored?.Animations ?? true;
+        PanMotion.Sound = _restored?.CompletionSound ?? true;
         // No state is a fresh install: the backend default needs no
         // migration.  A 1.0 state has no marker and starts false.
         _trainingPromptDefaultMigrated =
@@ -225,19 +308,44 @@ public sealed class NativeMainForm : Form
         if (_restored != null)
             foreach (var (task, prompt) in _restored.Prompts) _taskPrompts[task] = prompt;
         Theme.Style(this);
-        Text = Logic.DisplayName;
+        Text = Logic.AppName;   // version is small subtext under PanGen, not the headline
         Ui.Window(this, 1420, 930, 920, 600);
         RestoreWindow();
         AllowDrop = true;
         KeyPreview = true;
 
         // ---- header -----------------------------------------------------
-        _title = NativeUi.Text(Logic.AppName, 20f, bold: true);
-        _subtitle = NativeUi.Text(Logic.Version + "  ·  Local image studio  ·  nothing is uploaded", 9.5f, muted: true);
+        _title = NativeUi.Text(Logic.AppName, 15f, bold: true);
+        _subtitle = NativeUi.Text(Logic.Version, 8f, muted: true);
         _header.Controls.AddRange(new Control[] { _mark, _title, _subtitle });
         var headerButtons = NativeUi.Row(alignRight: true);
         _headerButtons = headerButtons;
-        var history = NativeUi.Button("History");
+        _favorites = PanFavorites.Load(_root);
+        _leftScroll.UseCustomBar();
+        _resultsScroll.UseCustomBar();
+        _complete.ViewClicked += () =>
+        {
+            if (_completeCard is not { IsDisposed: false } card) return;
+            if (!card.Visible) _favoritesOnly.On = false;   // never view a hidden tile
+            LayoutRight();
+            _resultsScroll.ScrollTo(Math.Max(0, card.Top - D(12)));
+            _selectedCard = card;
+            ShowFullSize(card);
+        };
+        _complete.Dismissed += () => HideComplete();
+        _completeTimer.Tick += (_, _) =>
+        {
+            _completeTimer.Stop();
+            if (PanMotion.Enabled) _completeFade.Start(); else HideComplete();
+        };
+        _completeFade.Tick += (_, _) =>
+        {
+            _complete.Fade -= 0.09;
+            if (_complete.Fade <= 0) HideComplete(); else _complete.Invalidate();
+        };
+        _dragOverlay = NativeUi.Text("Drop it anywhere", 16f, bold: true);
+        _dragOverlay.Visible=false; _dragOverlay.TextAlign=ContentAlignment.MiddleCenter; _dragOverlay.BackColor=Theme.AccentSoft;
+        var history = new PanPlayButton("History", "");
         history.Click += (_, _) =>
         {
             using var d = new NativeHistoryDialog(_api, TweakFromHistory, UseAsInputAsync, SetWallpaperAsync,
@@ -245,7 +353,8 @@ public sealed class NativeMainForm : Form
                 MutationBlock,
                 entry => ExplorerWindow.ShowFileAsync(Path.Combine(
                     NativeOutputFolder.ResultFolder(NativeJson.Str(entry, "output_dir"), "", _root),
-                    NativeJson.Str(entry, "file") ?? "")));
+                    NativeJson.Str(entry, "file") ?? "")),
+                HistoryRecordRemoved);
             d.ShowDialog(this);
             // Only now, with History gone: applying behind a modal
             // dialog (and opening the photo picker under it) is how a
@@ -256,8 +365,8 @@ public sealed class NativeMainForm : Form
                 _ = ApplyRerun(accepted.Rerun, accepted.ClearBatch);
             }
         };
-        var presets = NativeUi.Button("Saved prompts");
-        presets.Click += (_, _) =>
+        var presets = new PanPlayButton("Saved prompts", "");
+        _openPresets = () =>
         {
             using var d = new NativePresetsDialog(_api,
                 () => (_prompt!.Text, CaptureConcreteSettings()),
@@ -265,16 +374,29 @@ public sealed class NativeMainForm : Form
                 MutationBlock);
             d.ShowDialog(this);
         };
-        var models = NativeUi.Button("Models");
+        presets.Click += (_, _) => _openPresets();
+        var models = new PanPlayButton("Models", "");
         models.Click += (_, _) =>
         {
             using var d = new NativeModelsDialog(_api, RefreshModelsAsync, text => ShowBanner(text),
                 job => _downloadJob = job, MutationBlock, _downloadJob);
             d.ShowDialog(this);
         };
-        var limits = NativeUi.Button("Help & limits");
-        limits.Click += (_, _) => NativeLimits.Show(this, _info.ProfileNote, _root, _outputFolder, _updates, _profile);
-        headerButtons.Controls.AddRange(new Control[] { history, presets, models, limits });
+        var limits = new PanPlayButton("Help & limits", "");
+        _openLimits = () => NativeLimits.Show(this, _info.ProfileNote, _root, _outputFolder, _updates, _profile);
+        limits.Click += (_, _) => _openLimits();
+        _settingsButton = new PanPlayButton("Settings", "");
+        _settingsButton.Click += (_, _) => ShowSettings();
+        // E1 toolbar, right side: Output folder FIRST and obvious
+        // (amber outline, the mockup's folder glyph), then History,
+        // Models, Settings, Help & limits -- plain text, no overflow
+        // menu, no icons.  Saved prompts live on the prompt card.
+        _outputFolderButton = new PanPlayButton("Output folder", "folder") { AmberOutline = true };
+        _outputFolderButton.Click += (_, _) => ShowOutputFolderDialog();
+        _toolbarButtons.AddRange(new[] { _outputFolderButton, history, models, _settingsButton, limits });
+        foreach (var b in _toolbarButtons) _header.Controls.Add(b);
+        _overflowButton.Visible = false;
+        headerButtons.Visible = false;
         _header.Controls.Add(headerButtons);
 
         _health = NativeUi.Text("Starting PanGen…", 8.5f, muted: true);
@@ -288,11 +410,11 @@ public sealed class NativeMainForm : Form
         WireDrop(this);
 
         _dropButtons = NativeUi.Row();
-        var pick = NativeUi.Button("Pick photos");
+        var pick = NativeUi.Button("Pick photos"); _pickButton = pick;
         pick.Click += (_, _) => PickPhotos(_batch.Count > 0);
-        var folder = NativeUi.Button("Choose folder");
+        var folder = NativeUi.Button("Choose folder"); _folderButton = folder;
         folder.Click += (_, _) => PickFolder(_batch.Count > 0);
-        var paste = NativeUi.Button("Paste image");
+        var paste = NativeUi.Button("Paste image"); _pasteButton = paste;
         paste.Click += async (_, _) => await PasteAsync();
         _clearInput = NativeUi.Button("Clear image");
         _clearInput.Click += (_, _) => { if (_running) return; if (_batch.Count > 0) ConfirmClearBatch(); else ClearInput(); };
@@ -312,28 +434,28 @@ public sealed class NativeMainForm : Form
 
         // Four jobs, and only the chosen job's controls below them.
         // Wallpaper is extend, Edit contains whole/logo/paint/
-        // background, and Auto lives quietly in Details & advanced.
+        // background, and Auto lives quietly in More options.
         _actionLabel = Section("What do you want to do?");
         foreach (var (key, text, detail, icon) in new[]
         {
-            ("wallpaper", "Make wallpaper", "Extend a photo, uncropped", "wallpaper"),
-            ("edit", "Edit image", "Photos, screenshots and logos", "edit"),
-            ("create", "Create image", "Start from a prompt", "create"),
-            ("upscale", "Upscale", "Make an image larger", "upscale"),
+            ("wallpaper", "Wallpaper", "Extend a photo", "wallpaper"),
+            ("edit", "Edit", "Change a photo", "edit"),
+            ("create", "Create", "From words", "create"),
+            ("upscale", "Upscale", "Make it bigger", "upscale"),
         })
         {
             var button = new PanTaskButton(key, text, detail, icon);
             button.Click += async (_, _) => await SelectTaskAsync(button.Key);
             _taskButtons.Add(button);
         }
-        // 2x2, in NativeTasks.EditModes order: Just the logo beside
+        // 2x2, in NativeTasks.EditModes order: Cut out a logo beside
         // Whole image on the top row, because a pinball screenshot
         // is the job it exists for and it should not be the fourth
         // thing a dad has to read.
         foreach (var (key, text, detail) in new[]
         {
-            ("whole", "Whole image", "Original size"),
-            ("logo", "Just the logo", "Transparent PNG, one go"),
+            ("whole", "Change something", "Original size"),
+            ("logo", "Cut out a logo", "Transparent PNG, one go"),
             ("mask_edit", "Paint an area", "One image"),
             ("background", "Remove background", "Transparent PNG"),
         })
@@ -366,8 +488,13 @@ public sealed class NativeMainForm : Form
             ("ultrawide", "Ultrawide", "3754 × 1056"),
             ("mac", "Mac", "3024 × 1964"),
             ("square", "Square", "1 : 1"),
-            ("landscape", "Landscape", "Wide"),
-            ("portrait", "Portrait", "Tall"),
+            ("landscape", "Landscape", "16 : 9"),
+            ("portrait", "Portrait", "2 : 3"),
+            ("3840", "3840 × 2160", ""),
+            ("2560", "2560 × 1440", ""),
+            ("1920", "1920 × 1080", ""),
+            ("auto", "Auto", ""),
+            ("original", "Original", ""),
         })
         {
             var button = new PanChoiceButton(key, text, detail);
@@ -409,46 +536,74 @@ public sealed class NativeMainForm : Form
         _maskPanel.Controls.AddRange(new Control[] { paint, clearMask, _maskState });
         _maskPanel.Tag = (paint, clearMask);
 
-        _upscaleScale = NativeUi.Combo();
-        _upscaleScale.Items.AddRange(new object[]
+        // Pills, not full-width dropdowns (2026-12-16): a 2x choice
+        // does not need a metre of combo box.  The keys are the same
+        // settings values the combos carried.
+        foreach (var (key, text, detail) in new[]
         {
-            new Choice("2", "2x"),
-            new Choice("4", "4x (full native model pass)"),
-            new Choice(NativeUpscale.Ultrawide7680, "7680x2160 ultrawide (exact)"),
-            new Choice("custom", "Custom width"),
-        });
-        _upscaleScale.SelectedIndex = 0;
+            ("2", "2x", ""),
+            ("4", "4x", "Full native pass"),
+            (NativeUpscale.Ultrawide7680, "7680 wide", "7680 × 2160 exact"),
+            ("custom", "Custom width", ""),
+        })
+        {
+            var button = new PanChoiceButton(key, text, detail);
+            button.Click += (_, _) =>
+            {
+                // panhead2016's own pick settles this input: no relayout
+                // or route refresh may put the automatic default back.
+                _upscaleScale = button.Key;
+                if (!_applying) _upscaleChoice.MarkExplicit(UpscaleContext());
+                UpdateToolUi(); Changed();
+            };
+            _upscaleScaleButtons.Add(button);
+        }
         _upscaleWidth = NativeUi.Box();
         _upscaleWidth.PlaceholderText = "7680";
         _upscaleWidthLabel = NativeUi.Text("Target width (px)", 9f, muted: true);
-        _upscaleModel = NativeUi.Combo();
-        _upscaleModel.Items.AddRange(new object[]
+        _upscaleModelLabel = Section("Upscale model");
+        foreach (var (key, text, detail) in new[]
         {
-            new Choice("realesrgan", "RealESRGAN x4plus"),
-            new Choice("remacri", "Remacri 4x  ·  non-commercial"),
-        });
-        _upscaleModel.SelectedIndex = 0;
+            ("realesrgan", "RealESRGAN x4plus", ""),
+            ("remacri", "Remacri 4x", "Non-commercial"),
+        })
+        {
+            var button = new PanChoiceButton(key, text, detail);
+            button.Click += (_, _) =>
+            {
+                _upscaleModel = button.Key;
+                UpdateToolUi(); Changed();
+            };
+            _upscaleModelButtons.Add(button);
+        }
         _upscalePanel.Controls.AddRange(new Control[]
         {
-            Caption("Target size"),
-            _upscaleScale, _upscaleWidthLabel, _upscaleWidth, _upscaleModel,
+            Caption("Target size"), _upscaleWidthLabel, _upscaleWidth,
+            _upscaleModelLabel,
         });
+        foreach (var b in _upscaleScaleButtons) _upscalePanel.Controls.Add(b);
+        foreach (var b in _upscaleModelButtons) _upscalePanel.Controls.Add(b);
 
-        _backgroundMethod = NativeUi.Combo();
-        _backgroundMethod.Items.AddRange(new object[]
+        foreach (var (key, text, detail) in new[]
         {
-            new Choice("ai", "AI cutout  ·  photos and hair"),
-            new Choice("solid", "Solid colour  ·  best for logos"),
-        });
-        _backgroundMethod.SelectedIndex = 0;
-        _backgroundPanel.Controls.AddRange(new Control[]
+            ("ai", "AI cutout", "Photos and hair"),
+            ("solid", "Solid colour", "Best for logos"),
+        })
         {
-            Caption("Transparent PNG at the original size. For a logo on one flat colour, choose Solid colour."),
-            _backgroundMethod,
-        });
-        // Just the logo's one tick and its one honest sentence, in
+            var button = new PanChoiceButton(key, text, detail);
+            button.Click += (_, _) =>
+            {
+                _backgroundMethod = button.Key;
+                UpdateToolUi(); Changed();
+            };
+            _backgroundButtons.Add(button);
+        }
+        _backgroundPanel.Controls.Add(
+            Caption("Transparent PNG at the original size. For a logo on one flat colour, choose Solid colour."));
+        foreach (var b in _backgroundButtons) _backgroundPanel.Controls.Add(b);
+        // Cut out a logo's one tick and its one honest sentence, in
         // the main flow: the caveat belongs before Generate, not in
-        // Details & advanced where a one-press job would never meet it.
+        // More options where a one-press job would never meet it.
         _trimLogo = NativeUi.Check("Trim empty transparent margins");
         _trimLogo.Checked = true;
         _logoCaption = Caption("The picked model isolates the logo, then PanGen removes the background. It redraws the whole frame, so proofread spelling and colours.");
@@ -460,15 +615,6 @@ public sealed class NativeMainForm : Form
             // trim, and the backend note may too.
             RenderRouteNote(); UpdateSizeDetail(); Changed();
         };
-        _upscaleScale.SelectedIndexChanged += (_, _) =>
-        {
-            // panhead2016's own pick settles this input: no relayout or route
-            // refresh may put the automatic default back over it.
-            if (!_applying) _upscaleChoice.MarkExplicit(UpscaleContext());
-            UpdateToolUi(); Changed();
-        };
-        foreach (var combo in new[] { _upscaleModel, _backgroundMethod })
-            combo.SelectedIndexChanged += (_, _) => { UpdateToolUi(); Changed(); };
         _upscaleWidth.TextChanged += (_, _) => Changed();
 
         _outputLabel = Section("Size");
@@ -480,8 +626,8 @@ public sealed class NativeMainForm : Form
             ScheduleBatchSave();
             await RefreshRouteAsync();
         };
-        _routeNote = new PanNote { Font = Theme.Font(10f), TextAlign = ContentAlignment.TopLeft };
-        Ui.LogicalPadding(_routeNote, new Padding(14, 10, 14, 10));
+        _routeNote = NativeUi.Text("", 9.5f, muted: true);
+        _routeNote.TextAlign = ContentAlignment.TopLeft;
         _sizeDetail = NativeUi.Text("", 9.5f, muted: true);
         _sizeDetail.TextAlign = ContentAlignment.TopLeft;
 
@@ -489,6 +635,10 @@ public sealed class NativeMainForm : Form
         // images go is not an advanced setting, and the composer is
         // already full at the authored size, so buttons there would
         // sit below the scroll fold.
+        _resultsTitle = Section("Results");
+        _outputLink = NativeUi.Text("Output folder  ›", 9.5f, muted: true);
+        _outputLink.Cursor = Cursors.Hand;
+        _outputLink.Click += (_, _) => { _outputExpanded = !_outputExpanded; LayoutRight(); };
         _outputFolderLabel = Section("Output folder");
         _outputFolder = Path.Combine(_root, "output");
         _outputFolderPath = NativeUi.Text(NativeOutputFolder.Shorten(_outputFolder), 9.5f);
@@ -506,12 +656,12 @@ public sealed class NativeMainForm : Form
         _outputFolderReset.Click += async (_, _) => await SetOutputFolderAsync(new JsonObject { ["reset"] = true });
         _outputFolderButtons.Controls.AddRange(new Control[] { _outputFolderChange, openFolder, _outputFolderReset });
 
-        _advancedToggle = NativeUi.Button("Details & advanced  +");
+        _advancedToggle = NativeUi.Button("More options  +");
         _advancedToggle.TextAlign = ContentAlignment.MiddleLeft;
         _advancedToggle.Click += (_, _) =>
         {
             _advancedOpen = !_advancedOpen;
-            _advancedToggle.Text = _advancedOpen ? "Details & advanced  −" : "Details & advanced  +";
+            _advancedToggle.Text = _advancedOpen ? "More options  −" : "More options  +";
             LayoutComposer();
             // Opening Advanced shows Advanced, not a taller
             // scrollbar with the new controls below the fold.
@@ -539,9 +689,10 @@ public sealed class NativeMainForm : Form
         _modelFixed.TextAlign = ContentAlignment.TopLeft;
         // Edit's model is main-screen too, after the edit modes and
         // before the prompt -- one combo serving Whole image, Just
-        // the logo and an Auto edit, each with its own remembered
-        // pick.  Missing Qwen stays selectable (no bounce like the
-        // wallpaper picker): the backend refusal names the pack.
+        // the logo, Create and an Auto edit/create, each with its
+        // own remembered pick.  Missing Qwen stays selectable (no
+        // bounce like the wallpaper picker): the backend refusal
+        // names the pack, and nothing swaps it quietly.
         _editModelLabel = Section("Model");
         _editModel = NativeUi.Combo();
         _editModelNote = NativeUi.Text("", 9f, muted: true);
@@ -552,6 +703,7 @@ public sealed class NativeMainForm : Form
             if (EditModelContext() is not { } context) return;
             _modelGuidanceEngaged = true;
             if (context == "logo") _logoModelPick = SelectedKey(_editModel);
+            else if (context == "create") _createModelPick = SelectedKey(_editModel);
             else _editModelPick = SelectedKey(_editModel);
             SyncEditModelPicker();
             LayoutComposer();
@@ -596,22 +748,53 @@ public sealed class NativeMainForm : Form
         foreach (var check in _alsoMake.Values)
             check.CheckedChanged += (_, _) => { UpdateSizeDetail(); ScheduleBatchSave(); };
 
+        // E1 prompt card: collapsed row (Default / Training prompt,
+        // Saved, Edit…); Edit expands the real prompt box in place.
+        _promptName = new PanLineLabel("Default");
+        _promptSub = new PanLineLabel("Training prompt") { ForeColor = Theme.Muted };
+        _promptSaved = NativeUi.Button("Saved");
+        _promptSaved.Click += (_, _) => _openPresets?.Invoke();
+        _promptEdit = NativeUi.Button("Edit…");
+        _promptEdit.Click += (_, _) =>
+        {
+            _promptOpen = !_promptOpen;
+            LayoutComposer();
+            if (_promptOpen) _prompt.Focus();
+        };
+        _promptCard.BackColor = Theme.Surface;
+        _promptCard.Controls.AddRange(new Control[] { _promptName, _promptSub, _promptSaved, _promptEdit });
+        _promptCard.Paint += (_, e) =>
+        {
+            e.Graphics.SmoothingMode = System.Drawing.Drawing2D.SmoothingMode.AntiAlias;
+            PanPaint.FillBackdrop(e.Graphics, _promptCard);
+            PanPaint.Surface(e.Graphics, _promptCard.ClientRectangle,
+                PanPaint.Scale(_promptCard, 7f), Theme.Surface, Theme.Line,
+                Math.Max(1f, PanPaint.Scale(_promptCard, 1f)));
+        };
+        _otherSizesLabel = NativeUi.Text("Other sizes", muted: true);
+        _optionsLabel = Section("Options");
+        _attemptsLabel = NativeUi.Text("Attempts", muted: true);
+        _seedLabel = NativeUi.Text("Seed", muted: true);
+        _resolutionLabel = NativeUi.Text("Resolution", muted: true);
+        _hint = NativeUi.Text("", muted: true);
+        _hint.TextAlign = ContentAlignment.MiddleCenter;
+        _resultsSub = NativeUi.Text("Newest first · latest 60 restored · History has everything", muted: true);
         _composer.Controls.AddRange(new Control[]
         {
+            _promptCard, _otherSizesLabel, _optionsLabel, _attemptsLabel,
+            _seedLabel, _resolutionLabel, _hint,
             _actionLabel, _imageLabel, _drop, _dropButtons, _promptLabel, _promptHost,
             _useBackgroundPrompt, _maskPanel, _upscalePanel,
-            _backgroundPanel, _logoPanel, _outputLabel, _moreSizes, _output, _modelLabel, _model,
-            _editModelLabel, _editModel, _editModelNote,
-            _routeNote,
+            _backgroundPanel, _logoPanel, _outputLabel, _moreSizes, _output,
             _advancedToggle, _advanced,
         });
-        foreach (var b in _taskButtons) _composer.Controls.Add(b);
+        foreach (var b in _taskButtons) _header.Controls.Add(b);
         foreach (var b in _editModeButtons) _composer.Controls.Add(b);
         foreach (var b in _sizeButtons) _composer.Controls.Add(b);
         _leftScroll.Controls.Add(_composer);
 
         // ---- actions ------------------------------------------------------
-        _go = NativeUi.Button("Generate", primary: true);
+        _go = new PanPlayButton("Generate", "") { Primary = true };
         _go.Font = Theme.Font(12f, bold: true);
         _go.Padding = new Padding(38, 11, 38, 11);
         _go.Click += async (_, _) => await GenerateAsync(onlyFailed: false);
@@ -639,13 +822,21 @@ public sealed class NativeMainForm : Form
             _cancelAllButton.Enabled = false;
             try { await CancelRunningAsync(); } finally { _cancelAllButton.Enabled = true; }
         };
-        _actions.Controls.AddRange(new Control[] { _go, _cancel, _pauseButton, _cancelAllButton });
+        // Generate sits directly under the controls; cancel/pause
+        // join under it while a job runs.
+        _composer.Controls.AddRange(new Control[] { _go, _cancel, _pauseButton, _cancelAllButton });
+        _actions.Visible = false;
+        foreach (var c in new Control[] { _go, _cancel, _pauseButton, _cancelAllButton })
+        {
+            c.TextChanged += (_, _) => LayoutAll();
+            c.VisibleChanged += (_, _) => LayoutAll();
+        }
 
         // ---- right side ---------------------------------------------------
         _banner = new Label
         {
             AutoSize = false, Font = Theme.Font(10f, bold: true), ForeColor = Theme.Text,
-            BackColor = Color.FromArgb(28, 52, 46),
+            BackColor = Color.FromArgb(30, 58, 50),
             TextAlign = ContentAlignment.TopLeft, Visible = false, Cursor = Cursors.Hand,
         };
         Ui.LogicalPadding(_banner, new Padding(12, 9, 12, 9));
@@ -679,7 +870,7 @@ public sealed class NativeMainForm : Form
         // LayoutRight gives the cards.
         _results = new BufferedPanel();
         _resultsEmpty = NativeUi.Text(
-            "Your images will appear here.\r\n\r\nFinished work stays on this side, ready to compare, save, or use as the next input.",
+            "Make your first wallpaper\r\n\r\nDrop a photo in above. PanGen extends it to fit your screen — or pick Create in the toolbar to make one from words.",
             10f, muted: true);
         _resultsEmpty.TextAlign = ContentAlignment.TopLeft;
         _resultsEmpty.Margin = new Padding(0);
@@ -687,17 +878,35 @@ public sealed class NativeMainForm : Form
         _resultsScroll.Controls.Add(_results);
 
         _right.Controls.AddRange(new Control[]
-            { _outputFolderLabel, _outputFolderPath, _outputFolderNote,
-              _outputFolderButtons, _banner, _progressPanel, _queuePanel, _resultsScroll });
+            { _resultsTitle, _resultsSub, _outputLink,
+              _outputFolderLabel, _outputFolderPath, _outputFolderNote,
+              _outputFolderButtons, _banner, _progressPanel, _queuePanel, _favoritesOnly, _complete, _resultsScroll });
+        _favoritesOnly.On = false;
+        _favoritesOnly.OnChanged += (_, _) => ApplyResultFilter();
 
-        Controls.AddRange(new Control[] { _header, _leftScroll, _actions, _right, _health });
+        _health.Visible = false;
+        _statusBar.Paint += (_, e) => PaintStatusBar(e.Graphics);
+        _header.Paint += (_, e) =>
+        {
+            using var line = new Pen(Theme.Line, Math.Max(1f, D(2)));
+            e.Graphics.DrawLine(line, 0, _header.Height - 1, _header.Width, _header.Height - 1);
+        };
+        _right.Paint += (_, e) =>
+        {
+            using var line = new Pen(Theme.Line, Math.Max(1f, D(2)));
+            e.Graphics.DrawLine(line, 0, 0, 0, _right.Height);
+        };
+        _gpuName = (Install.Str(Install.ReadJson(_root), "gpu_name") ?? "")
+            .Replace("NVIDIA GeForce ", "").Replace("NVIDIA ", "").Trim();
+        Controls.AddRange(new Control[] { _header, _leftScroll, _actions, _right, _health, _statusBar, _dragOverlay });
+        _dragOverlay.BringToFront();
         // The wheel scrolls whichever side it is over, cards and all,
         // without a click and without taking the prompt's caret.
         WheelRouting.Attach(this);
 
         _notify = new NotifyIcon
         {
-            Text = Logic.DisplayName,
+            Text = Logic.AppName,
             Icon = Icon == null ? SystemIcons.Application : (Icon)Icon.Clone(),
             Visible = false,
         };
@@ -727,6 +936,13 @@ public sealed class NativeMainForm : Form
                 e.Handled = true; e.SuppressKeyPress = true;
                 PickPhotos(_batch.Count > 0);
                 return;
+            }
+            if (e.KeyCode == Keys.Space && _selectedCard != null)
+            {
+                Control? f2 = this;
+                while (f2 is ContainerControl cc && cc.ActiveControl != null) f2 = cc.ActiveControl;
+                if (f2 is not (TextBoxBase or Button or ComboBox or CheckBox or NumericUpDown))
+                { e.Handled=true; e.SuppressKeyPress=true; ShowFullSize(_selectedCard); return; }
             }
             if (e.Control && e.KeyCode == Keys.V && !_running)
             {
@@ -773,7 +989,6 @@ public sealed class NativeMainForm : Form
         // "Generate 12 photos", Cancel appears, Clear image appears)
         // asks for the layout pass that owns its bounds.
         _headerButtons.RelayoutRequested = LayoutAll;
-        _actions.RelayoutRequested = LayoutAll;
         _dropButtons.RelayoutRequested = LayoutComposer;
         _queueButtons.RelayoutRequested = LayoutRight;
         if (_restored?.Settings is { } saved)
@@ -788,6 +1003,9 @@ public sealed class NativeMainForm : Form
                 _taskPrompts.TryGetValue(slot, out var prompt) ? prompt : null,
                 engage: false);
         }
+        // No quality toggle to reapply: the restored Settings above
+        // already hold the exact Model dropdown / per-task picks
+        // that were effective when PanGen closed (see NativeUiState).
         _uiStateReady = true;
         UpdateToolUi();
         LayoutAll();
@@ -844,7 +1062,7 @@ public sealed class NativeMainForm : Form
         bool progress = panel && _progressHeadline.Text != "";
         bool status = panel && _status.Text != "";
         return string.Join("|", _right.ClientSize.Width, _right.ClientSize.Height,
-            DeviceDpi, _banner.Visible, H(_banner, _banner.Visible), panel,
+            DeviceDpi, _banner.Visible, H(_banner, _banner.Visible), _complete.Visible, panel,
             batch, H(_batchHeadline, batch), H(_batchDetail, batch),
             progress, H(_progressHeadline, progress), H(_progressDetail, progress),
             status, H(_status, status), _queuePanel.Visible,
@@ -868,9 +1086,9 @@ public sealed class NativeMainForm : Form
     {
         _banner.BackColor = kind switch
         {
-            NativeNoteKind.Error => Color.FromArgb(54, 35, 44),
+            NativeNoteKind.Error => Color.FromArgb(62, 34, 30),
             NativeNoteKind.Neutral => Theme.Surface,
-            _ => Color.FromArgb(28, 52, 46),
+            _ => Color.FromArgb(30, 58, 50),
         };
         _banner.Text = text + "   (click to dismiss)";
         _banner.Visible = true;
@@ -940,6 +1158,8 @@ public sealed class NativeMainForm : Form
             X = bounds.X, Y = bounds.Y, Width = bounds.Width, Height = bounds.Height,
             Maximized = WindowState == FormWindowState.Maximized,
             TrainingPromptDefaultMigrated = _trainingPromptDefaultMigrated,
+            Animations = PanMotion.Enabled,
+            CompletionSound = PanMotion.Sound,
         });
     }
 
@@ -969,53 +1189,233 @@ public sealed class NativeMainForm : Form
         finally { _layingOut = false; }
     }
 
+    /// Every main-window font at its mockup pixel size, reapplied
+    /// only when the design scale really changed (a resize drag must
+    /// not churn fonts per pixel... it does, but only on change).
+    private void ApplyE1Fonts()
+    {
+        if (Math.Abs(DesignScale - _fontsAt) < 0.0005) return;
+        _fontsAt = DesignScale;
+        _title.Font = DF(42, bold: true);
+        _subtitle.Font = DF(24);
+        foreach (var b in _taskButtons) b.Font = DF(30, semibold: true);
+        foreach (var b in _toolbarButtons) b.Font = DF(29, semibold: true);
+        foreach (var l in new[] { _imageLabel, _promptLabel, _outputLabel, _optionsLabel,
+                     _upscaleModelLabel, _alsoMakeLabel, _advancedLabel, _technicalLabel })
+        { if (l != null) { l.Font = DF(24, bold: true); l.ForeColor = E1.Faint; } }
+        foreach (var l in new[] { _routeCaption, _sizeCaption, _modelCaption, _backendCaption })
+        { if (l != null) { l.Font = DF(25, semibold: true); l.ForeColor = Theme.Text; } }
+        _resultsTitle.Font = DF(40, bold: true); _resultsTitle.ForeColor = Theme.Text;
+        _resultsSub.Font = DF(26);
+        _favoritesOnly.Font = DF(28, semibold: true);
+        foreach (var b in new[] { _pickButton, _folderButton, _pasteButton, _clearInput })
+            if (b != null) b.Font = DF(27, semibold: true);
+        foreach (var b in _sizeButtons) b.Font = DF(30, semibold: true);
+        foreach (var b in _editModeButtons) b.Font = DF(29, semibold: true);
+        foreach (var b in _upscaleScaleButtons.Concat(_upscaleModelButtons).Concat(_backgroundButtons))
+            b.Font = DF(28, semibold: true);
+        _otherSizesLabel.Font = DF(25, semibold: true);
+        _promptName.Font = DF(30, semibold: true);
+        _promptSub.Font = DF(24);
+        _promptSaved.Font = DF(26, semibold: true);
+        _promptEdit.Font = DF(26, semibold: true);
+        _prompt.Font = DF(27);
+        foreach (var l in new[] { _attemptsLabel, _seedLabel, _resolutionLabel, _modelLabel, _editModelLabel })
+        { l.Font = DF(25, semibold: true); l.ForeColor = Theme.Muted; }
+        foreach (var c in new Control[] { _attempts, _seed, _resolution, _model, _editModel,
+                     _steps, _guidance, _upscaleWidth, _output })
+        { c.Font = DF(28, semibold: true); c.BackColor = Theme.Surface; c.ForeColor = Theme.Text; }
+        _go.Font = DF(36, bold: true);
+        _hint.Font = DF(25);
+        foreach (var b in new[] { _cancel, _pauseButton, _cancelAllButton, _useBackgroundPrompt, _autoButton })
+            b.Font = DF(27, semibold: true);
+        foreach (var l in new[] { _routeNote, _routeDetail, _sizeDetail, _modelNote,
+                     _modelFixed, _editModelNote, _logoCaption, _maskState, _advancedNote,
+                     _alsoMakeNote, _upscaleWidthLabel, _resultsEmpty, _queueNote,
+                     _progressDetail, _batchDetail, _status })
+            if (l != null) l.Font = DF(25);
+        foreach (var l in new[] { _progressHeadline, _batchHeadline, _queueTitle })
+            l.Font = DF(30, semibold: true);
+        _banner.Font = DF(26, semibold: true);
+        foreach (var c in new[] { _trimLogo, _transparent, _ultra7680, _fallback }
+                     .Concat(_alsoMake.Values))
+            c.Font = DF(26);
+        foreach (var (label, _, _, _) in _advancedFields)
+        { label.Font = DF(25, semibold: true); label.ForeColor = Theme.Muted; }
+        foreach (var panel in new[] { _maskPanel, _upscalePanel, _backgroundPanel, _logoPanel, _queuePanel })
+            foreach (var c in panel.Controls.Cast<Control>())
+            {
+                if (c is Button b && b is not PanChoiceButton) b.Font = DF(27, semibold: true);
+                else if (c is Label l && (string?)l.Tag == "caption") l.Font = DF(25);
+            }
+        _queue.Font = DF(24);
+        _resultsLayoutKey = null;
+    }
+
+    private void PaintStatusBar(Graphics g)
+    {
+        g.SmoothingMode = System.Drawing.Drawing2D.SmoothingMode.AntiAlias;
+        PanPaint.FillExact(g, _statusBar.ClientRectangle, E1.Toolbar);
+        using (var line = new Pen(Theme.Line, Math.Max(1f, D(2))))
+            g.DrawLine(line, 0, 0, _statusBar.Width, 0);
+        bool ready = _health.Text.StartsWith("Ready");
+        using (var dot = new SolidBrush(ready ? E1.Green : NativeUi.Bad))
+            g.FillEllipse(dot, D(38), (_statusBar.Height - D(18)) / 2, D(18), D(18));
+        using var semi = DF(26, semibold: true);
+        using var plain = DF(26);
+        string state = ready ? "Ready" : _health.Text;
+        TextRenderer.DrawText(g, state, semi,
+            new Rectangle(D(74), 0, Math.Max(1, _statusBar.Width - D(74)), _statusBar.Height),
+            Theme.Text, TextFormatFlags.VerticalCenter | TextFormatFlags.NoPrefix | TextFormatFlags.EndEllipsis);
+        if (!ready) return;
+        int stateW = TextRenderer.MeasureText(g, state, semi).Width;
+        string profile = _profile.Replace("gb", " GB", StringComparison.OrdinalIgnoreCase)
+            + " profile" + (_gpuName == "" ? "" : " · " + _gpuName);
+        int profileW = TextRenderer.MeasureText(g, profile, plain).Width;
+        TextRenderer.DrawText(g, profile, plain,
+            new Rectangle(_statusBar.Width - D(40) - profileW, 0, profileW + D(4), _statusBar.Height),
+            Theme.Muted, TextFormatFlags.VerticalCenter | TextFormatFlags.Right | TextFormatFlags.NoPrefix);
+        int outX = Math.Max(D(220), D(74) + stateW + D(40));
+        TextRenderer.DrawText(g, "Output:  " + _outputFolder, plain,
+            new Rectangle(outX, 0, Math.Max(1, _statusBar.Width - outX - profileW - D(80)), _statusBar.Height),
+            Theme.Muted, TextFormatFlags.VerticalCenter | TextFormatFlags.NoPrefix | TextFormatFlags.EndEllipsis);
+    }
+
+    /// Output folder, from its toolbar button: one tidy dialog with
+    /// the real path and Change / Open / Reset -- never a text dump
+    /// into Results.
+    private void ShowOutputFolderDialog()
+    {
+        using var d = new Form();
+        Theme.Style(d);
+        d.Text = "Output folder";
+        d.StartPosition = FormStartPosition.CenterParent;
+        d.ShowInTaskbar = false;
+        d.ClientSize = new Size(D(1020), D(560));
+        d.MinimumSize = new Size(D(700), D(420));
+        var title = NativeUi.Text("Output folder"); title.Font = DF(40, bold: true);
+        var path = NativeUi.Text(_outputFolder); path.Font = DF(30, semibold: true);
+        var note = NativeUi.Text(NativeOutputFolder.Note(_outputFolderIsDefault, _outputFolderError), muted: true);
+        note.Font = DF(26);
+        if (_outputFolderError != null) note.ForeColor = NativeUi.Bad;
+        var change = NativeUi.Button("Change…", primary: true);
+        var open = NativeUi.Button("Open");
+        var reset = NativeUi.Button("Reset to default");
+        var close = NativeUi.Button("Done");
+        foreach (var btn in new[] { change, open, reset, close }) btn.Font = DF(28, semibold: true);
+        reset.Visible = !_outputFolderIsDefault;
+        void Refresh()
+        {
+            path.Text = _outputFolder;
+            note.Text = NativeOutputFolder.Note(_outputFolderIsDefault, _outputFolderError);
+            note.ForeColor = _outputFolderError == null ? Theme.Muted : NativeUi.Bad;
+            reset.Visible = !_outputFolderIsDefault;
+            _statusBar.Invalidate();
+            Layout();
+        }
+        change.Click += async (_, _) => { await ChangeOutputFolderAsync(); Refresh(); };
+        open.Click += async (_, _) => await OpenOutputAsync();
+        reset.Click += async (_, _) =>
+        { await SetOutputFolderAsync(new JsonObject { ["reset"] = true }); Refresh(); };
+        close.Click += (_, _) => d.Close();
+        d.Controls.AddRange(new Control[] { title, path, note, change, open, reset, close });
+        void Layout()
+        {
+            int m = D(52), w = Math.Max(D(400), d.ClientSize.Width - m * 2);
+            int y = m;
+            y += FitLabel(title, w, m, y) + D(24);
+            y += FitLabel(path, w, m, y) + D(16);
+            y += FitLabel(note, w, m, y) + D(44);
+            int x = m;
+            foreach (var btn in new[] { change, open, reset, close }.Where(v => v.Visible))
+            {
+                int bw = Ui.MeasureText(btn, btn.Text).Width + D(72);
+                if (x > m && x + bw > m + w) { x = m; y += D(96); }
+                btn.SetBounds(x, y, bw, D(80));
+                x += bw + D(18);
+            }
+        }
+        d.Resize += (_, _) => Layout();
+        d.Shown += (_, _) => Layout();
+        Layout();
+        d.ShowDialog(this);
+        _statusBar.Invalidate();
+    }
+
     private void LayoutAllCore()
     {
-        // Header: title and subtitle measured at the real font, buttons
-        // right-aligned beside them when the whole row fits on one
-        // line, otherwise below the title block at full width
-        // (LayoutLogic.HeaderButtons).  The header height accounts for
-        // whichever it is, so nothing can sit on the title.
-        int margin = S(20);
-        int content = Math.Max(1, ClientSize.Width - 2 * margin);
-        int titleWidth = Math.Min(content, Ui.MeasureText(_title, _title.Text).Width + S(6));
-        int subtitleWidth = Math.Min(content, Ui.MeasureText(_subtitle, _subtitle.Text).Width + S(6));
-        int titleHeight = Ui.MeasureHeight(_title, _title.Text, titleWidth);
-        int subtitleHeight = Ui.MeasureHeight(_subtitle, _subtitle.Text, subtitleWidth);
-        int titleBlock = titleHeight + subtitleHeight;
-        var (below, buttonsX, buttonsWidth) = LayoutLogic.HeaderButtons(
-            ClientSize.Width, margin, S(24),
-            S(58) + Math.Max(titleWidth, subtitleWidth), _headerButtons.NaturalWidth());
-        int buttonsHeight = _headerButtons.LayoutAt(buttonsWidth);
-        int top = S(10);
-        int header = below
-            ? top + titleBlock + S(8) + buttonsHeight + S(10)
-            : top + Math.Max(titleBlock, buttonsHeight) + S(10);
-        _header.SetBounds(0, 0, ClientSize.Width, header);
-        int mark = S(46);
-        _mark.SetBounds(margin, top + Math.Max(0, (titleBlock - mark) / 2), mark, mark);
-        _title.SetBounds(margin + mark + S(12), top, titleWidth, titleHeight);
-        _subtitle.SetBounds(margin + mark + S(12), top + titleHeight, subtitleWidth, subtitleHeight);
-        _headerButtons.SetBounds(buttonsX,
-            below ? top + titleBlock + S(8)
-                  : top + Math.Max(0, (titleBlock - buttonsHeight) / 2),
-            buttonsWidth, buttonsHeight);
+        ApplyE1Fonts();
+        // E1, at the mockup's measurements (render_concepts.py):
+        // 132 toolbar, 900 fixed left panel, results right, 62 status
+        // bar -- all design pixels through D(), so 3823x2128 is 1:1.
+        int toolbar = D(132), status = D(62);
+        int bottom = ClientSize.Height - status;
+        _statusBar.SetBounds(0, bottom, ClientSize.Width, status);
+        _health.SetBounds(0, 0, 1, 1);
+        _header.SetBounds(0, 0, ClientSize.Width, toolbar);
+        _header.BackColor = E1.Toolbar;
+        _mark.SetBounds(D(36), D(34), D(64), D(64));
+        _mark.BackColor = E1.Toolbar;
+        Fixed(_title, D(124), D(20), D(202), D(54));
+        Fixed(_subtitle, D(126), D(78), D(120), D(34));
 
-        int health = Ui.MeasureHeight(_health, _health.Text, ClientSize.Width);
-        _health.SetBounds(0, ClientSize.Height - health, ClientSize.Width, health);
-        int left = Math.Clamp(ClientSize.Width * 43 / 100,
-            Math.Min(S(530), ClientSize.Width * 56 / 100), S(700));
-        int bottom = ClientSize.Height - health;
-        // Generate / Cancel / Cancel all as a row: it wraps rather
-        // than clipping when a batch makes the labels long, and the
-        // composer scroll area shrinks by exactly its real height.
-        int actionHeight = _actions.LayoutAt(left);
-        _actions.SetBounds(0, bottom - actionHeight, left, actionHeight);
-        _leftScroll.SetBounds(0, header, left, Math.Max(S(120), bottom - actionHeight - header));
-        _right.SetBounds(left, header, ClientSize.Width - left, bottom - header);
+        // Plain-text tabs, then the right-hand buttons.  Padding is
+        // the mockup's; a window too narrow for it shrinks padding
+        // together, never the words.
+        var tabText = _taskButtons.Select(b => Ui.MeasureText(b, b.Text).Width).ToList();
+        var rightText = _toolbarButtons.Select(b => Ui.MeasureText(b, b.Text).Width).ToList();
+        double pad = 1.0;
+        int Needed(double f) => D(330)
+            + tabText.Sum(w => w + (int)(D(72) * f)) + D(18) * 3
+            + D(36) + rightText.Select((w, i) => w + (int)(D(i == 0 ? 110 : 64) * f)).Sum()
+            + D(16) * (_toolbarButtons.Count - 1) + D(36);
+        while (pad > 0.30 && Needed(pad) > ClientSize.Width) pad -= 0.05;
+        int tx = D(330);
+        for (int i = 0; i < _taskButtons.Count; i++)
+        {
+            var b = _taskButtons[i];
+            b.Active = b.Key == CurrentTask();
+            int w = tabText[i] + (int)(D(72) * pad);
+            b.SetBounds(tx, D(32), w, D(68));
+            tx += w + D(18);
+        }
+        var rightWidths = rightText.Select((w, i) => w + (int)(D(i == 0 ? 110 : 64) * pad)).ToList();
+        int rx = ClientSize.Width - D(36) - rightWidths.Sum() - D(16) * (_toolbarButtons.Count - 1);
+        for (int i = 0; i < _toolbarButtons.Count; i++)
+        {
+            _toolbarButtons[i].SetBounds(rx, D(30), rightWidths[i], D(72));
+            rx += rightWidths[i] + D(16);
+        }
+        _headerButtons.SetBounds(0, 0, 1, 1);
+
+        int panel = Math.Min(D(900), Math.Max(D(620), ClientSize.Width * 55 / 100));
+        _leftScroll.BackColor = Theme.Panel;
+        _composer.BackColor = Theme.Panel;
+        foreach (var sub in new[] { _advanced, _maskPanel, _upscalePanel, _backgroundPanel, _logoPanel })
+            sub.BackColor = Theme.Panel;
+        _right.BackColor = Theme.Bg;
+        _leftScroll.SetBounds(0, toolbar, panel, Math.Max(D(200), bottom - toolbar));
+        _right.SetBounds(panel, toolbar, Math.Max(D(300), ClientSize.Width - panel),
+            Math.Max(D(200), bottom - toolbar));
         LayoutComposer();
+        if (_dragOver)
+        {
+            _dragOverlay.Font = DF(32, bold: true);
+            _dragOverlay.SetBounds(D(36), toolbar + D(24), ClientSize.Width - D(72), D(120));
+            _dragOverlay.BringToFront();
+        }
         LayoutRight();
-        Ui.RepaintHosts(this, _header, _actions); // backgrounds only, never children
+        _statusBar.Invalidate();
+        Ui.RepaintHosts(this, _header);
+    }
+
+    /// A label in exactly the slot the layout gave it (see
+    /// ResponsiveLabel.HandSized): section and field labels must
+    /// never grow over the control underneath.
+    private static void Fixed(Label label, int x, int y, int width, int height)
+    {
+        if (label is ResponsiveLabel r) r.HandSized = true;
+        label.SetBounds(x, y, width, height);
     }
 
     private static int FitLabel(Label label, int width, int x, int y)
@@ -1029,12 +1429,38 @@ public sealed class NativeMainForm : Form
     private string CurrentTask() => NativeTasks.TaskForAction(EffectiveAction());
     private string CurrentEditMode() => NativeTasks.EditModeForAction(EffectiveAction());
 
+    /// The one immediate status, under Generate.  A working route
+    /// gets its first line and a missing image the mockup's own
+    /// words; a real problem (a missing model included) or a refused
+    /// route is said whole here, wrapped -- removing the old route
+    /// bar must never bury the reason Generate will not run below
+    /// the scroll fold.
+    private string GenerateHint()
+    {
+        if (_running) return "Working — progress is in Results";
+        if (_routeKind == NativeNoteKind.Error && _routeText != "") return _routeText;
+        string task = CurrentTask();
+        if (task != "create" && task != "auto" && _input == null && _batch.Count == 0)
+            return "Add an image to generate";
+        if (_routeError != null && _routeText != "") return _routeText;
+        return _routeText.Split('\r', '\n')[0] is { Length: > 0 } line
+            ? line : "Ready when you are";
+    }
+
+    /// Technical detail, one fact per line: the middot chains the
+    /// backend and the size logic hand over ("16gb profile · ComfyUI
+    /// http://… · Klein model flux-…") read as words running together
+    /// in a panel column, so the panel shows them stacked instead.
+    /// Display only; the strings themselves are unchanged.
+    private static string DetailLines(string text) =>
+        string.Join("\r\n", text.Split('·').Select(p => p.Trim()).Where(p => p != ""));
+
     /// The prompt box has one slot per task and Edit mode
     /// (NativeTasks.PromptKey).  Every switch saves the words that
     /// are showing first and then shows the destination's own --
     /// blank when it has none, the background prefill for a blank
     /// wallpaper -- so the wallpaper prefill can never leak into
-    /// Just the logo and typed logo instructions are still there
+    /// Cut out a logo and typed logo instructions are still there
     /// after a trip to Whole image and back.
     private void RememberPrompt() =>
         _taskPrompts[NativeTasks.PromptKey(CurrentTask(), CurrentEditMode())] = _prompt.Text;
@@ -1045,6 +1471,7 @@ public sealed class NativeMainForm : Form
         string text = _taskPrompts.TryGetValue(slot, out var remembered) ? remembered : "";
         _prompt.Text = task == "wallpaper"
             ? NativeTasks.PrefillWallpaperPrompt(text) : text;
+        _promptOpen = task != "wallpaper";
     }
 
     private async Task SelectTaskAsync(string task)
@@ -1065,8 +1492,9 @@ public sealed class NativeMainForm : Form
             if (task == "upscale") { _tool = "upscale"; ApplyUpscaleDefault(); }
         }
         // Picking the task already showing keeps its mode: tapping
-        // Edit image again is not a request to leave Just the logo.
+        // Edit image again is not a request to leave Cut out a logo.
         RestorePrompt(task, CurrentEditMode());
+        _promptOpen = task != "wallpaper";
         _moreSizesOpen = false;
         string selected = SelectedKey(_output) ?? "auto";
         if (task != previous && task == "create" && selected is "auto" or "original")
@@ -1091,11 +1519,7 @@ public sealed class NativeMainForm : Form
     // guard could not stop it, because the row calls this method
     // directly.  A request that arrives mid-pass needs no second
     // pass: the running one is already reading current state.
-    private int ComposerWidth()
-    {
-        int width = _leftScroll.Width - SystemInformation.VerticalScrollBarWidth - S(44);
-        return width < S(300) ? Math.Max(S(300), _leftScroll.Width - S(62)) : width;
-    }
+    private int ComposerWidth() => Math.Max(D(420), _leftScroll.Width - D(96));
 
     /// Everything in the composer whose change can move another
     /// control, and nothing else.  A route refresh after a letter of
@@ -1115,13 +1539,15 @@ public sealed class NativeMainForm : Form
         return string.Join("|", ClientSize.Width, ClientSize.Height,
             _leftScroll.Width, _leftScroll.Height, DeviceDpi, task, CurrentEditMode(),
             NativeJson.Str(_route, "route") ?? EffectiveAction(), _route == null,
-            _advancedOpen, _moreSizesOpen, SelectedKey(_output), SelectedKey(_model),
-            SelectedKey(_upscaleScale), SelectedKey(_upscaleModel),
-            SelectedKey(_backgroundMethod), _trimLogo.Checked,
+            _promptOpen, DesignScale.ToString("0.0000"), SelectedKey(_output), SelectedKey(_model),
+            _upscaleScale, _upscaleModel,
+            _backgroundMethod, _trimLogo.Checked,
             _input != null, _batch.Count, _mask != null,
             H(_maskState), _clearInput.Visible, _clearInput.Text,
             task == "wallpaper" && _prompt.Text != NativeTasks.BackgroundPrompt,
             EditModelContext(), SelectedKey(_editModel), _routeErrorKind,
+            _running, _routeError == null, _routeKind,
+            Ui.MeasureHeight(_hint, GenerateHint(), width),
             H(_routeNote), H(_routeDetail), H(_sizeDetail), H(_modelNote),
             H(_modelFixed), H(_editModelNote), H(_logoCaption));
     }
@@ -1144,104 +1570,145 @@ public sealed class NativeMainForm : Form
     {
         int scrollY = _leftScroll.ScrollY;
         // Who has the keyboard, and a text box's exact caret and
-        // selection, so this pass can prove it gave them back.  The
-        // old pass hid every task control first and re-showed the
-        // chosen task's: hiding the focused prompt made WinForms hand
-        // focus to the next visible control, hiding that one handed
-        // it on again, and the cascade always stopped at the one
-        // control never in the hide list -- Details & advanced.
-        // Reproduced in Wine 2026-12-14: type "a", wait for the route
-        // refresh, and "bcdef" went nowhere with the focus ring on
-        // Advanced, exactly as panhead2016 reported from a 12 GB PC.
-        // So nothing is hidden up front now: the pass records what it
-        // placed and hides only what it did not, at the end.
+        // selection, so this pass can prove it gave them back.  Nothing
+        // is hidden up front: the pass records what it placed and hides
+        // only what it did not, at the end (the 2026-12-14 focus
+        // cascade is why -- hiding the focused prompt handed focus on
+        // and on until it stopped at a button).
         Control? focused = this;
         while (focused is ContainerControl container && container.ActiveControl != null)
             focused = container.ActiveControl;
         if (focused == this) focused = null;
         var caret = focused is TextBox box ? (box.SelectionStart, box.SelectionLength) : ((int, int)?)null;
         var placed = new HashSet<Control>();
-        _leftScroll.AutoScrollPosition = Point.Empty;
-        int width = ComposerWidth();
-        int x = S(22), y = S(12);
-        // The authored 930-tall window included: at the roomy sizes
-        // the wallpaper route note's second line and Details fell
-        // below the scroll viewport (rendered 2026-12-14), so the
-        // one sentence before Generate was the thing cut off.
-        bool compact = ClientSize.Height < S(980);
+        _leftScroll.ScrollTo(0);
+        // E1 panel: 48 design px of air each side of a 900 panel, first
+        // section 44 under the toolbar (176 in the mockup).  The
+        // scrollbar lives inside the right margin, so the column keeps
+        // the mockup's 804 width at 3823x2128.
+        int x = D(48);
+        int width = Math.Max(D(420), _leftScroll.Width - D(48) - Math.Max(D(48), SystemInformation.VerticalScrollBarWidth + D(10)));
+        int y = D(44);
         string task = CurrentTask();
         string editMode = CurrentEditMode();
-        int Place(Control c, int height, int gap = 10)
+        string kind = NativeJson.Str(_route, "route") ?? EffectiveAction();
+
+        void Put(Control c, int cx, int cy, int cw, int ch)
+        { placed.Add(c); c.Visible = true; c.SetBounds(cx, cy, cw, ch); }
+        void SectionRow(Label l)
         {
-            placed.Add(c);
-            c.Visible = true;
-            c.SetBounds(x, y, width, height);
-            y += height + S(gap);
-            return height;
+            l.Text = l.Text.ToUpperInvariant();
+            placed.Add(l); l.Visible = true; Fixed(l, x, y, width, D(34));
+            y += D(46);
         }
-        int PlaceLabel(Label l, int gap = 7)
+        int Wrapped(Label l, int gapDesign)
         {
-            placed.Add(l);
-            l.Visible = true;
-            int h = FitLabel(l, width, x, y); y += h + S(gap); return h;
-        }
-        void Grid(IEnumerable<Control> controls, int columns, int logicalHeight, int gap = 14)
-        {
-            var list = controls.ToList();
-            if (list.Count == 0) return;
-            int g = S(8), h = S(logicalHeight);
-            int w = (width - (columns - 1) * g) / columns;
-            for (int i = 0; i < list.Count; i++)
-            {
-                placed.Add(list[i]);
-                list[i].Visible = true;
-                int col = i % columns, row = i / columns;
-                int bw = col == columns - 1 ? width - col * (w + g) : w;
-                list[i].SetBounds(x + col * (w + g), y + row * (h + g), bw, h);
-            }
-            int rows = (list.Count + columns - 1) / columns;
-            y += rows * h + (rows - 1) * g + S(gap);
+            placed.Add(l); l.Visible = true;
+            int h = FitLabel(l, width, x, y); y += h + D(gapDesign); return h;
         }
 
         foreach (var b in _taskButtons) b.Active = b.Key == task;
         foreach (var b in _editModeButtons) b.Active = b.Key == editMode;
         foreach (var b in _sizeButtons) b.Active = b.Key == SelectedKey(_output);
-        // Hidden at the END if this task did not place them -- never
-        // up front, and never the control being typed into (above).
         var taskControls = new List<Control> { _imageLabel, _drop, _dropButtons, _promptLabel,
-            _promptHost, _useBackgroundPrompt, _maskPanel, _upscalePanel, _backgroundPanel,
-            _logoPanel, _outputLabel, _moreSizes, _output, _modelLabel, _model,
-            _editModelLabel, _editModel, _editModelNote };
+            _promptHost, _promptCard, _useBackgroundPrompt, _maskPanel, _upscalePanel,
+            _backgroundPanel, _logoPanel, _outputLabel, _otherSizesLabel, _moreSizes, _output,
+            _optionsLabel, _attemptsLabel, _seedLabel, _resolutionLabel, _modelLabel,
+            _editModelLabel, _attempts, _seed, _resolution, _model, _editModel, _modelFixed,
+            _advanced };
         taskControls.AddRange(_editModeButtons);
         taskControls.AddRange(_sizeButtons);
+        _actionLabel.Visible = false;
+        _advancedToggle.Visible = false;
+        _dropButtons.Visible = false;
 
-        PlaceLabel(_actionLabel, 9);
-        Grid(_taskButtons, 2, compact ? 58 : 66, compact ? 12 : 16);
-
-        void DropButtons()
-        {
-            // Show the row BEFORE measuring it: Control.Visible is the
-            // effective value, so a hidden row reports every button
-            // invisible and LayoutAt returns 0 -- the rendered
-            // 2026-12-14 redesign had no Pick photos row at all.
-            _dropButtons.Visible = true;
-            Place(_dropButtons, _dropButtons.LayoutAt(width), 14);
-        }
         void Image()
         {
             _imageLabel.Text = _batch.Count > 0 ? $"Your images  ·  {_batch.Count} photos" : "Your image";
-            PlaceLabel(_imageLabel, 7);
-            Place(_drop, S(_batch.Count > 0 ? 86 : compact ? 124 : 148), 7);
-            DropButtons();
+            SectionRow(_imageLabel);
+            Put(_drop, x, y, width, D(238));
+            y += D(238 + 18);
+            int bw = (width - D(32)) / 3;
+            var three = new[] { _pickButton, _folderButton, _pasteButton };
+            for (int i = 0; i < 3; i++)
+            {
+                if (three[i].Parent != _composer) _composer.Controls.Add(three[i]);
+                Put(three[i], x + i * (bw + D(16)), y, bw, D(68));
+            }
+            y += D(68);
+            if (_input != null || _batch.Count > 0)
+            {
+                if (_clearInput.Parent != _composer) _composer.Controls.Add(_clearInput);
+                y += D(14);
+                Put(_clearInput, x, y, bw, D(58));
+                y += D(58);
+            }
+            else _clearInput.Visible = false;
+            y += D(42);
         }
-        void Prompt(int logicalHeight = 82)
+
+        void Chips(IEnumerable<string> keys)
+        {
+            int cx = x;
+            bool any = false;
+            foreach (var key in keys)
+            {
+                var b = _sizeButtons.FirstOrDefault(v => v.Key == key);
+                if (b == null) continue;
+                b.Font = DF(26, semibold: true);
+                b.Detail = "";
+                int cw = Math.Min(width, Ui.MeasureText(b, b.Text).Width + D(48));
+                if (cx > x && cx + cw > x + width) { cx = x; y += D(72); }
+                Put(b, cx, y, cw, D(58));
+                cx += cw + D(14);
+                any = true;
+            }
+            if (any) y += D(58);
+        }
+
+        void Sizes()
+        {
+            _outputLabel.Text = "Size";
+            SectionRow(_outputLabel);
+            string[] cards = task == "create"
+                ? new[] { "square", "landscape", "portrait", "iphone", "ipad", "ultrawide", "mac" }
+                : new[] { "iphone", "ipad", "ultrawide", "mac" };
+            int bw = (width - D(16)) / 2;
+            for (int i = 0; i < cards.Length; i++)
+            {
+                var b = _sizeButtons.First(v => v.Key == cards[i]);
+                b.Font = DF(30, semibold: true);
+                b.Detail = cards[i] switch
+                {
+                    "iphone" => "1320 × 2860", "ipad" => "1320 × 1760",
+                    "ultrawide" => "3754 × 1056", "mac" => "3024 × 1964",
+                    "square" => "1 : 1", "landscape" => "16 : 9",
+                    "portrait" => "2 : 3", _ => "",
+                };
+                Put(b, x + (i % 2) * (bw + D(16)), y + (i / 2) * D(112), bw, D(96));
+            }
+            y += ((cards.Length + 1) / 2) * D(112) + D(8);
+            // Every other size this task really offers, as chips, all
+            // visible -- no More sizes drawer.  Wallpaper's backend
+            // refuses Original and the shapes, so they are not faked
+            // here; Create and Auto show what they accept.
+            placed.Add(_otherSizesLabel); _otherSizesLabel.Visible = true;
+            Fixed(_otherSizesLabel, x, y, width, D(34));
+            y += D(46);
+            Chips(task == "auto"
+                ? new[] { "3840", "2560", "1920", "original", "square", "landscape", "portrait", "auto" }
+                : new[] { "3840", "2560", "1920", "auto" });
+            y += D(42);
+        }
+
+        void Prompt()
         {
             _promptLabel.Text = task switch
             {
                 "wallpaper" => "Background prompt",
                 "create" => "Describe the image",
                 "auto" => "What would you like?",
-                _ when editMode == "mask_edit" => "What should be in the painted area?",
+                _ when editMode == "mask_edit" => "Painted area prompt",
                 _ when editMode == "logo" => "Extra instructions (optional)",
                 _ => "What should change?",
             };
@@ -1254,233 +1721,251 @@ public sealed class NativeMainForm : Form
                 "auto" => "Describe an edit, a wallpaper, or a new image…",
                 _ => "Describe the scene around your photo…",
             };
-            PlaceLabel(_promptLabel, 7);
-            // The rounded host, a little taller than the old square
-            // box so its padding comes out of the frame, not the text.
-            Place(_promptHost, S((compact ? Math.Min(logicalHeight, 72) : logicalHeight) + 10), 8);
-            if (task == "wallpaper" && _prompt.Text != NativeTasks.BackgroundPrompt)
+            SectionRow(_promptLabel);
+            bool isDefault = task == "wallpaper" && _prompt.Text == NativeTasks.BackgroundPrompt;
+            _promptName.Text = isDefault ? "Default"
+                : string.IsNullOrWhiteSpace(_prompt.Text) ? "No prompt yet" : "Your prompt";
+            // Open, the words are in the box below and nowhere else:
+            // the card used to repeat the prompt right above itself.
+            _promptSub.Text = _promptOpen ? "Editing below"
+                : isDefault ? "Training prompt"
+                : string.IsNullOrWhiteSpace(_prompt.Text) ? "Edit… to write one"
+                : NativeText.ShortPrompt(_prompt.Text);
+            _promptEdit.Text = _promptOpen ? "Done" : "Edit…";
+            Put(_promptCard, x, y, width, D(96));
+            _promptName.SetBounds(D(30), D(12), Math.Max(D(120), width - D(380)), D(40));
+            _promptSub.SetBounds(D(30), D(52), Math.Max(D(120), width - D(380)), D(34));
+            _promptSaved.SetBounds(width - D(330), D(18), D(134), D(60));
+            _promptEdit.SetBounds(width - D(180), D(18), D(156), D(60));
+            y += D(96);
+            if (_promptOpen)
             {
-                var size = Ui.ButtonSize(_useBackgroundPrompt, width);
-                placed.Add(_useBackgroundPrompt);
-                _useBackgroundPrompt.Visible = true;
-                _useBackgroundPrompt.SetBounds(x, y, size.Width, size.Height);
-                y += size.Height + S(12);
+                y += D(16);
+                Put(_promptHost, x, y, width, D(task == "create" ? 250 : 230));
+                y += D(task == "create" ? 250 : 230);
+                if (task == "wallpaper" && !isDefault)
+                {
+                    y += D(14);
+                    int bw = Math.Min(width, Ui.MeasureText(_useBackgroundPrompt, _useBackgroundPrompt.Text).Width + D(56));
+                    Put(_useBackgroundPrompt, x, y, bw, D(60));
+                    y += D(60);
+                }
             }
-            else y += S(6);
+            y += D(42);
         }
-        void Sizes()
+
+        int PillGrid(List<PanChoiceButton> pills, string activeKey, int py, int panelWidth)
         {
-            PlaceLabel(_outputLabel, 7);
-            string selected = SelectedKey(_output) ?? "auto";
-            bool primary = task == "wallpaper"
-                ? selected is "iphone" or "ipad" or "ultrawide" or "mac"
-                : selected is "square" or "landscape" or "portrait" or "iphone";
-            bool combo = task == "auto" || _moreSizesOpen || !primary;
-            if (task == "auto")
+            int bw = (panelWidth - D(16)) / 2;
+            for (int i = 0; i < pills.Count; i++)
             {
-                Place(_output, Ui.FieldHeight(_output), 14);
-                return;
+                pills[i].Active = pills[i].Key == activeKey;
+                pills[i].Visible = true;
+                pills[i].SetBounds((i % 2) * (bw + D(16)), py + (i / 2) * D(104), bw, D(88));
             }
-            var keys = task == "wallpaper"
-                ? new[] { "iphone", "ipad", "ultrawide", "mac" }
-                : new[] { "square", "landscape", "portrait", "iphone" };
-            Grid(keys.Select(k => (Control)_sizeButtons.First(b => b.Key == k)), 4, 54, 7);
-            _moreSizes.Text = _moreSizesOpen ? "Fewer sizes" : "More sizes";
-            var more = Ui.ButtonSize(_moreSizes, width);
-            placed.Add(_moreSizes);
-            _moreSizes.Visible = true;
-            _moreSizes.SetBounds(x, y, more.Width, more.Height);
-            int row = more.Height;
-            if (combo)
-            {
-                // The combo shares the More sizes row when it fits,
-                // instead of pushing the model and prompt down a
-                // whole extra field; narrow windows stack it.
-                placed.Add(_output);
-                _output.Visible = true;
-                int fh = Ui.FieldHeight(_output);
-                int comboX = x + more.Width + S(8);
-                if (width - more.Width - S(8) >= S(190))
-                {
-                    _output.SetBounds(comboX, y + Math.Max(0, (more.Height - fh) / 2),
-                        width - more.Width - S(8), fh);
-                    row = Math.Max(row, fh);
-                }
-                else
-                {
-                    _output.SetBounds(x, y + more.Height + S(7), width, fh);
-                    row = more.Height + S(7) + fh;
-                }
-            }
-            y += row + S(combo ? 12 : 8);
+            return py + ((pills.Count + 1) / 2) * D(104) - D(16);
         }
+
         void Mask()
         {
             if (_input == null) return;
             var (paint, clear) = ((Button, Button))_maskPanel.Tag!;
-            var ps = Ui.ButtonSize(paint, width);
-            var cs = Ui.ButtonSize(clear, width);
-            paint.SetBounds(0, 0, ps.Width, ps.Height);
-            int py;
-            if (ps.Width + S(8) + cs.Width <= width)
-            {
-                clear.SetBounds(ps.Width + S(8), 0, cs.Width, cs.Height);
-                py = Math.Max(ps.Height, cs.Height) + S(7);
-            }
-            else
-            {
-                clear.SetBounds(0, ps.Height + S(7), cs.Width, cs.Height);
-                py = ps.Height + S(7) + cs.Height + S(7);
-            }
+            int bw = (width - D(16)) / 2;
+            paint.SetBounds(0, 0, bw, D(68));
+            clear.SetBounds(bw + D(16), 0, bw, D(68));
+            int py = D(82);
             py += FitLabel(_maskState, width, 0, py);
-            Place(_maskPanel, py, 14);
+            Put(_maskPanel, x, y, width, py);
+            y += py + D(36);
         }
         void Background()
         {
             var caption = _backgroundPanel.Controls.OfType<Label>().First(l => (string?)l.Tag == "caption");
-            int py = FitLabel(caption, width, 0, 0) + S(9);
-            _backgroundMethod.SetBounds(0, py, width, Ui.FieldHeight(_backgroundMethod));
-            Place(_backgroundPanel, py + Ui.FieldHeight(_backgroundMethod), 14);
+            int py = FitLabel(caption, width, 0, 0) + D(18);
+            py = PillGrid(_backgroundButtons, _backgroundMethod, py, width);
+            Put(_backgroundPanel, x, y, width, py);
+            y += py + D(36);
         }
         void Logo()
         {
-            // The tick at its real wrapped height, the sentence
-            // under it, both measured at this width and DPI -- the
-            // composer scrolls, so nothing here is squeezed to fit
-            // a guessed panel height.
             _trimLogo.Width = width;
             ((ResponsiveCheckBox)_trimLogo).FitHeight();
             _trimLogo.SetBounds(0, 0, width, _trimLogo.Height);
-            var caption = _logoCaption;
             string stage1 = NativeEditModel.Short(NativeEditModel.Effective(
                 _logoModelPick, _editModels, "logo"));
-            caption.Text = $"{stage1} isolates the logo, then PanGen removes the background. {stage1} redraws the whole frame, so proofread spelling and colours.";
-            int py = _trimLogo.Height + S(7);
-            py += FitLabel(caption, width, 0, py);
-            Place(_logoPanel, py, 14);
+            _logoCaption.Text = $"{stage1} isolates the logo, then PanGen removes the background. {stage1} redraws the whole frame, so proofread spelling and colours.";
+            int py = _trimLogo.Height + D(14);
+            py += FitLabel(_logoCaption, width, 0, py);
+            Put(_logoPanel, x, y, width, py);
+            y += py + D(36);
         }
         void Upscale()
         {
             int py = 0;
             var caption = _upscalePanel.Controls.OfType<Label>().First(l => (string?)l.Tag == "caption");
-            caption.Font = Theme.Font(10f, bold: true); caption.ForeColor = Theme.Text;
-            py += FitLabel(caption, width, 0, py) + S(7);
-            int fh = Ui.FieldHeight(_upscaleScale);
-            bool custom = SelectedKey(_upscaleScale) == "custom";
-            _upscaleScale.SetBounds(0, py, custom ? Math.Min(S(220), width) : width, fh);
+            caption.Text = "TARGET SIZE";
+            caption.Font = DF(24, bold: true); caption.ForeColor = E1.Faint;
+            Fixed(caption, 0, 0, width, D(34));
+            py += D(46);
+            py = PillGrid(_upscaleScaleButtons, _upscaleScale, py, width) + D(24);
+            bool custom = _upscaleScale == "custom";
             _upscaleWidthLabel.Visible = custom; _upscaleWidth.Visible = custom;
             if (custom)
             {
-                int lx = Math.Min(S(232), width - S(150));
-                int lh = FitLabel(_upscaleWidthLabel, width - lx, lx, py);
-                _upscaleWidth.SetBounds(lx, py + lh, Math.Min(S(150), width - lx), fh);
-                py += Math.Max(fh, lh + fh) + S(12);
+                Fixed(_upscaleWidthLabel, 0, py, width, D(34));
+                var widthHost = Hosted(_upscaleWidth);
+                if (widthHost.Parent != _upscalePanel) _upscalePanel.Controls.Add(widthHost);
+                widthHost.Visible = true;
+                widthHost.SetBounds(0, py + D(40), (width - D(20)) / 2, D(68));
+                py += D(132);
             }
-            else py += fh + S(12);
-            _upscaleModel.SetBounds(0, py, width, Ui.FieldHeight(_upscaleModel));
-            Place(_upscalePanel, py + Ui.FieldHeight(_upscaleModel), 14);
+            _upscaleModelLabel.Text = "UPSCALE MODEL";
+            Fixed(_upscaleModelLabel, 0, py, width, D(34));
+            py += D(46);
+            py = PillGrid(_upscaleModelButtons, _upscaleModel, py, width);
+            Put(_upscalePanel, x, y, width, py);
+            y += py + D(36);
         }
 
-        string kind = NativeJson.Str(_route, "route") ?? EffectiveAction();
-        // Paint an area always runs the best installed FLUX.1 Fill
-        // (backend resolve_mask_model); showing the wallpaper chooser
-        // sitting on Qwen there would be a lie, so no picker.
-        bool picker = task == "wallpaper"
-            || (task == "auto" && kind == "extend");
         _modelFixed.Text = kind switch
         {
-            "mask_edit" => Logic.ProfileTier(_profile) == "16gb" ? "Paint an area runs an installed FLUX.1 Fill model — Qwen cannot do painted masks." : "Paint an area runs an installed FLUX.1 Fill model.",
-            "upscale" => ((_upscaleModel.SelectedItem as Choice)?.Label ?? "RealESRGAN x4plus") + ".",
-            "background" => SelectedKey(_backgroundMethod) == "solid"
-                ? "No model — solid-background flood fill."
-                : "BiRefNet AI cutout, on the CPU.",
-            "logo" => NativeEditModel.Label(_editModels, NativeEditModel.Effective(
-                    _logoModelPick, _editModels, "logo"))
-                + ", then background removal — picked above for Just the logo.",
-            "extend" => "The selected wallpaper model above.",
-            "edit" => NativeEditModel.Label(_editModels, NativeEditModel.Effective(
-                    _editModelPick, _editModels, "edit"))
-                + " — picked above for Edit. Fixed steps; the wallpaper steps override does not apply.",
-            _ => "FLUX.2 Klein 4B — fixed for Create.",
+            "mask_edit" => Logic.ProfileTier(_profile) == "16gb" ? "FLUX.1 Fill — Qwen cannot do painted masks" : "FLUX.1 Fill",
+            "upscale" => _upscaleModel == "remacri" ? "Remacri 4x · non-commercial" : "RealESRGAN x4plus",
+            "background" => _backgroundMethod == "solid" ? "No model — solid flood fill" : "BiRefNet AI cutout",
+            _ => "Depends on the route",
         };
-        void Model()
+
+        void Options()
         {
-            if (!picker) return;
-            _modelLabel.Text = "Model";
-            PlaceLabel(_modelLabel, 7);
-            Place(_model, Ui.FieldHeight(_model), compact ? 10 : 14);
-        }
-        void EditModel()
-        {
-            if (EditModelContext() == null) return;
-            SyncEditModelPicker();
-            PlaceLabel(_editModelLabel, 7);
-            Place(_editModel, Ui.FieldHeight(_editModel), 6);
-            if (_editModelNote.Text != "") PlaceLabel(_editModelNote, compact ? 10 : 14);
+            bool generative = kind is "edit" or "create" or "extend" or "mask_edit" or "logo" || _route == null;
+            if (!generative && task is "upscale") return;
+            if (task == "edit" && editMode == "background") return;
+            var fields = new List<(Label Label, Control Field)>();
+            if (generative)
+            {
+                _attemptsLabel.Text = "Attempts";
+                fields.Add((_attemptsLabel, _attempts));
+                fields.Add((_seedLabel, _seed));
+                fields.Add((_resolutionLabel, _resolution));
+            }
+            // The real model picker, in the open: wallpaper's combo,
+            // Edit/Create's combo, or the fixed model named plainly.
+            if (task == "wallpaper" || (task == "auto" && kind == "extend"))
+            { _modelLabel.Text = "Model"; fields.Add((_modelLabel, _model)); }
+            else if (EditModelContext() != null)
+            { SyncEditModelPicker(); _editModelLabel.Text = "Model"; fields.Add((_editModelLabel, _editModel)); }
+            else if (generative)
+            { _modelLabel.Text = "Model"; fields.Add((_modelLabel, _modelFixed)); }
+            if (fields.Count == 0) return;
+            _optionsLabel.Text = "Options";
+            SectionRow(_optionsLabel);
+            var columns = LayoutLogic.TwoColumns(width, D(20));
+            for (int i = 0; i < fields.Count; i++)
+            {
+                var column = i % 2 == 0 ? columns.Left : columns.Right;
+                int half = column.W, fx = x + column.X;
+                int fy = y + (i / 2) * D(132);
+                var fieldControl = Hosted(fields[i].Field);
+                if (fieldControl.Parent != _composer) _composer.Controls.Add(fieldControl);
+                if (fields[i].Label.Parent != _composer) _composer.Controls.Add(fields[i].Label);
+                placed.Add(fields[i].Label); fields[i].Label.Visible = true;
+                Fixed(fields[i].Label, fx, fy, half, D(34));
+                if (fields[i].Field is Label fixedLabel)
+                {
+                    fixedLabel.Font = DF(25, semibold: true);
+                    fixedLabel.ForeColor = Theme.Text;
+                    Put(fixedLabel, fx, fy + D(40), half, D(68));
+                }
+                else Put(fieldControl, fx, fy + D(40), half, D(68));
+            }
+            y += ((fields.Count + 1) / 2) * D(132) - D(24);
+            y += D(36);
         }
 
         switch (task)
         {
             case "wallpaper":
-                // Photo, size, model, then prompt: the model panhead2016
-                // is testing is chosen before the words, and the
-                // whole flow fits the authored window better.
-                Image(); Sizes(); Model(); Prompt(78);
+                Image(); Sizes(); Prompt(); Options();
                 break;
             case "create":
-                Prompt(104); Sizes();
+                Prompt(); Sizes(); Options();
                 if (_input != null || _batch.Count > 0)
                 {
-                    // Create ignores images in the backend; say so and
-                    // leave the clear route visible rather than implying
-                    // a reference image.
                     _imageLabel.Text = _batch.Count > 0
                         ? "Create does not use the queued images"
                         : "Create does not use the current image";
-                    PlaceLabel(_imageLabel, 7);
-                    DropButtons();
+                    _imageLabel.Font = DF(25, semibold: true);
+                    Wrapped(_imageLabel, 16);
+                    _imageLabel.Font = DF(24, bold: true);
+                    if (_clearInput.Parent != _composer) _composer.Controls.Add(_clearInput);
+                    Put(_clearInput, x, y, (width - D(32)) / 3, D(58));
+                    y += D(58 + 36);
                 }
                 break;
             case "upscale":
                 Image(); Upscale();
                 break;
             case "auto":
-                // An Auto edit (or its plain refusal) shows the same
-                // picker before the prompt; Extend keeps its own.
-                Image(); EditModel(); Prompt(88); Sizes(); Model();
+                Image(); Prompt(); Sizes(); Options();
                 break;
-            default: // Edit
+            default: // Edit: modes as 2x2 cards in the same shell
                 Image();
-                // 2x2 at every width: each button gets half the
-                // composer instead of a third, so "Remove
-                // background" and its detail wrap less than they did
-                // in the old three-across grid, and the second row
-                // costs scroll, never clipping.
-                Grid(_editModeButtons, 2, 56, 14);
-                if (editMode == "mask_edit") { Mask(); Prompt(78); }
+                int bw = (width - D(16)) / 2;
+                for (int i = 0; i < _editModeButtons.Count; i++)
+                    Put(_editModeButtons[i], x + (i % 2) * (bw + D(16)),
+                        y + (i / 2) * D(112), bw, D(96));
+                y += D(224 + 18);
+                if (editMode == "mask_edit") { Mask(); Prompt(); }
                 else if (editMode == "background") Background();
-                else if (editMode == "logo") { EditModel(); Prompt(78); Logo(); }
-                else { EditModel(); Prompt(92); }
+                else if (editMode == "logo") { Prompt(); Logo(); }
+                else Prompt();
+                Options();
                 break;
         }
 
-        _routeNote.Visible = true;
-        y += FitLabel(_routeNote, width, x, y) + S(12);
-        var toggle = Ui.ButtonSize(_advancedToggle, width);
-        _advancedToggle.SetBounds(x, y, Math.Min(Math.Max(toggle.Width, S(190)), width), toggle.Height);
-        y += toggle.Height + S(8);
-        _advanced.Visible = _advancedOpen;
-        if (_advancedOpen) Place(_advanced, LayoutAdvanced(width), 12);
+        // Big amber Generate directly under Options, small hint
+        // under it -- the approved mockup's exact block, with no
+        // card and no leftover gap.  The Model dropdown in Options
+        // is the only model choice.  Cancel/pause join under
+        // Generate while a job runs.
+        Put(_go, x, y, width, D(104));
+        y += D(104);
+        _hint.Text = GenerateHint();
+        _hint.ForeColor = !_running && _routeKind == NativeNoteKind.Error
+            ? NativeUi.Bad : Theme.Muted;
+        int hintHeight = Math.Max(D(36), Ui.MeasureHeight(_hint, _hint.Text, width));
+        Put(_hint, x, y + D(10), width, hintHeight);
+        y += D(10) + hintHeight + D(12);
+        foreach (var b in new[] { _cancel, _pauseButton, _cancelAllButton })
+            if (b.Visible) { Put(b, x, y, width, D(68)); y += D(84); }
+
+        // Everything else, in the open below Generate -- ADVANCED
+        // (steps, guidance, checks, also-make, Auto) and TECHNICAL
+        // DETAIL (route, size, model, backend).  No drawer: the
+        // panel simply scrolls to it.  It never starts in a sliver
+        // at the bottom of the window, though: at the mockup's
+        // 3823x2128 the Wallpaper panel ends cleanly under the hint,
+        // and a section that cannot show its header and a first
+        // readable block starts just below the fold instead of
+        // leaving a half-clipped sentence there (E1 QA, 2026-12-16).
+        // A short task with real room (Upscale) shows it in place.
+        y += D(48);
+        int viewport = _leftScroll.ClientSize.Height;
+        if (viewport > 0 && y < viewport && viewport - y < D(420))
+            y = viewport + D(48);
+        int extra = LayoutAdvanced(width);
+        if (extra > 0) { Put(_advanced, x, y, width, extra); y += extra; }
+
         foreach (var c in taskControls)
-            if (!placed.Contains(c)) c.Visible = false;
-        _composer.SetBounds(0, 0, _leftScroll.Width - SystemInformation.VerticalScrollBarWidth, y + S(16));
-        _leftScroll.AutoScrollMinSize = new Size(0, y + S(16));
+            if (!placed.Contains(c) && !(_fieldHosts.TryGetValue(c, out var h) && placed.Contains(h)))
+            {
+                c.Visible = false;
+                if (_fieldHosts.TryGetValue(c, out var host)) host.Visible = false;
+            }
+            else c.Visible = true;
+        _composer.SetBounds(0, 0, _leftScroll.Width - SystemInformation.VerticalScrollBarWidth, y + D(48));
+        _leftScroll.SetContentHeight(y + D(48));
         _leftScroll.SyncScrollbars(scrollY);
-        // Belt and braces over the no-hide rule: if anything in the
-        // pass still moved the keyboard, the control that had it (and
-        // its caret) gets it back, and the scroll position is the
-        // last word -- focusing a control can ask WinForms to scroll
-        // it into view, and typing must never move this column.
         if (focused is { Visible: true, IsDisposed: false })
         {
             if (!focused.Focused) focused.Focus();
@@ -1498,6 +1983,12 @@ public sealed class NativeMainForm : Form
     private Label _advancedNote = null!;
     private Label _alsoMakeLabel = null!;
     private Label _alsoMakeNote = null!;
+    private Label _advancedLabel = null!;
+    private Label _technicalLabel = null!;
+    private Label _routeCaption = null!;
+    private Label _sizeCaption = null!;
+    private Label _modelCaption = null!;
+    private Label _backendCaption = null!;
 
     private void BuildAdvanced()
     {
@@ -1514,115 +2005,183 @@ public sealed class NativeMainForm : Form
         Field("Steps (blank = auto)", _steps, 1, 3);
         Field("FLUX Fill guidance", _guidance, 2, 3);
         _advancedNote = Caption(
-            "Auto steps: Qwen wallpaper 25 a stage, FLUX Fill 28. Edit steps are fixed and a wallpaper override is ignored there: Qwen Edit 25, Qwen Just the logo 40, Klein 4 (distilled). Guidance 30 is the official FLUX Fill value and does not apply to Qwen or Klein. Edits have no strength, denoise, negative prompt, or CFG control: the official graphs do not support them meaningfully.");
+            "Auto steps: Qwen wallpaper 25 a stage, FLUX Fill 28.\r\n\r\n"
+            + "Edit steps are fixed and a wallpaper override is ignored there: Qwen Edit 25, Qwen Cut out a logo 40, Klein 4 (distilled).\r\n\r\n"
+            + "Guidance 30 is the official FLUX Fill value and does not apply to Qwen or Klein.\r\n\r\n"
+            + "Edits have no strength, denoise, negative prompt, or CFG control: the official graphs do not support them meaningfully.");
         _alsoMakeLabel = Section("Also make for each photo");
         _alsoMakeNote = Caption(
-            "Extra fixed frames per photo, on top of the output size above. Extend batches only — an Edit prompt and a background prompt are different things, so Edit batches stay original-size. Candidates above means candidates per image (per frame, when also-make is on). A fixed seed is offset per photo so a batch does not reuse one seed for every photo.");
+            "Extra fixed frames per photo, on top of the output size above.\r\n\r\n"
+            + "Extend batches only — an Edit prompt and a background prompt are different things, so Edit batches stay original-size.\r\n\r\n"
+            + "Candidates above means candidates per image (per frame, when also-make is on). A fixed seed is offset per photo so a batch does not reuse one seed for every photo.");
+        _advancedLabel = Section("ADVANCED");
+        _technicalLabel = Section("TECHNICAL DETAIL");
+        _routeCaption = NativeUi.Text("Route");
+        _sizeCaption = NativeUi.Text("Size and steps");
+        _modelCaption = NativeUi.Text("Model");
+        _backendCaption = NativeUi.Text("Backend");
         _advanced.Controls.AddRange(new Control[]
-            { _autoButton, _routeDetail, _sizeDetail, _modelNote, _modelFixed,
+            { _modelLabel, _model, _editModelLabel, _editModel, _editModelNote,
+              _autoButton, _routeNote, _routeDetail, _sizeDetail, _modelNote, _modelFixed,
+              _advancedLabel, _technicalLabel, _routeCaption, _sizeCaption,
+              _modelCaption, _backendCaption,
               _advancedNote, _transparent, _ultra7680, _fallback, _alsoMakeLabel, _alsoMakeNote });
         foreach (var check in _alsoMake.Values) _advanced.Controls.Add(check);
     }
 
+    /// Below Generate, in the open: ADVANCED holds the controls that
+    /// used to hide in a More options drawer (steps, guidance, checks,
+    /// also-make, Auto), TECHNICAL DETAIL the route, size, model and
+    /// backend words under their own captions, one fact per line.
+    /// Same shell as the rest of the panel; the panel scrolls to them.
     private int LayoutAdvanced(int width)
     {
-        int y = S(6);
+        int y = 0;
         string task = CurrentTask();
         string kind = NativeJson.Str(_route, "route") ?? EffectiveAction();
-        // Auto and every technical essay live here, not in the main flow.
-        _autoButton.Visible = task != "auto";
-        if (_autoButton.Visible)
+        bool generative = task != "upscale" && !(task == "edit" && CurrentEditMode() == "background")
+            && (kind is "edit" or "create" or "extend" or "mask_edit" or "logo" || _route == null);
+
+        void Header(Label label)
         {
-            var ab = Ui.ButtonSize(_autoButton, width);
-            _autoButton.SetBounds(0, y, Math.Min(width, ab.Width), ab.Height);
-            y += ab.Height + S(12);
+            label.Visible = true;
+            Fixed(label, 0, y, width, D(34));
+            y += D(46);
         }
-        foreach (var detail in new[] { _routeDetail, _sizeDetail, _modelFixed })
+        // A caption and its wrapped words, with air after -- never a
+        // bare paragraph run up against the next one.  Shown or not
+        // is a local bool throughout this pass, never a Visible
+        // getter: WinForms answers false for every child while the
+        // form itself is still hidden at construction, which left
+        // the whole section unplaced (and so hidden for good).
+        void Block(Label caption, params (Label Text, bool Show)[] texts)
         {
-            detail.Visible = detail.Text != "";
-            if (detail.Visible) y += FitLabel(detail, width, 0, y) + S(8);
+            caption.Visible = texts.Any(t => t.Show);
+            if (!texts.Any(t => t.Show)) return;
+            Fixed(caption, 0, y, width, D(34));
+            y += D(40);
+            foreach (var (text, show) in texts)
+                if (show) y += FitLabel(text, width, 0, y) + D(12);
+            y += D(16);
         }
-        _modelNote.Visible = (task == "wallpaper" || kind == "extend") && _modelNote.Text != "";
-        if (_modelNote.Visible) y += FitLabel(_modelNote, width, 0, y) + S(10);
-        bool generative = kind is "edit" or "create" or "extend" or "mask_edit" or "logo" || _route == null;
-        // Guidance is FLUX Fill's; a missing route no longer shows it
-        // for a mode already known not to be Fill's.
-        var visibleFields = _advancedFields.Where(f =>
-            generative && (f.Field != _guidance || kind is "extend" or "mask_edit" or "auto")
-            && (f.Field != _attempts || kind is not ("upscale" or "background"))).ToList();
+
+        // Steps and FLUX Fill guidance, same field grid as Options.
+        var fields = _advancedFields.Where(f =>
+            generative && (f.Field == _steps
+                || (f.Field == _guidance && kind is "extend" or "mask_edit" or "auto"))).ToList();
         foreach (var (label, field, _, _) in _advancedFields)
-            label.Visible = field.Visible = visibleFields.Any(f => f.Field == field);
-        var rows = new[]
-        {
-            visibleFields.Where(f => f.Field == _resolution || f.Field == _attempts).ToList(),
-            visibleFields.Where(f => f.Field != _resolution && f.Field != _attempts).ToList(),
-        };
-        foreach (var row in rows.Where(r => r.Count > 0))
-        {
-            bool stack = row.Count > 1 && width < S(430);
-            int columns = Math.Max(1, row.Count);
-            int labelHeight = 0, fieldHeight = 0;
-            for (int i = 0; i < row.Count; i++)
+            if (field == _steps || field == _guidance)
             {
-                var (label, field, _, _) = row[i];
-                int w = stack ? width : (width - (columns - 1) * S(12)) / columns;
-                int x = stack ? 0 : i * (w + S(12));
-                int lh = FitLabel(label, w, x, y);
-                int fh = Ui.FieldHeight(field);
-                if (stack)
-                {
-                    field.SetBounds(0, y + lh, w, fh);
-                    y += lh + fh + S(8);
-                }
-                else
-                {
-                    labelHeight = Math.Max(labelHeight, lh);
-                    fieldHeight = Math.Max(fieldHeight, fh);
-                    field.Tag = (x, w, fh);
-                }
+                label.Visible = field.Visible = fields.Any(f => f.Field == field);
+                if (!field.Visible) Hosted(field).Visible = false;
             }
-            if (!stack)
-            {
-                foreach (var (_, field, _, _) in row)
-                {
-                    var (x, w, fh) = ((int, int, int))field.Tag!;
-                    field.SetBounds(x, y + labelHeight, w, fh);
-                }
-                y += labelHeight + fieldHeight + S(10);
-            }
-        }
-        _advancedNote.Visible = generative;
-        if (_advancedNote.Visible) y += FitLabel(_advancedNote, width, 0, y) + S(10);
+            else label.Visible = false;   // Attempts/Seed/Resolution live in Options now
         var checks = new List<CheckBox>();
         if (kind is "edit" or "create") checks.Add(_transparent);
         if (task == "wallpaper" || kind == "extend") { checks.Add(_ultra7680); checks.Add(_fallback); }
         foreach (var check in new[] { _transparent, _ultra7680, _fallback })
             check.Visible = checks.Contains(check);
-        foreach (var check in checks)
-        {
-            check.Width = width; ((ResponsiveCheckBox)check).FitHeight();
-            check.SetBounds(0, y, width, check.Height);
-            y += check.Height + S(7);
-        }
         bool also = _batch.Count > 0 && (task == "wallpaper" || kind == "extend");
-        _alsoMakeLabel.Visible = _alsoMakeNote.Visible = also;
-        foreach (var check in _alsoMake.Values) check.Visible = also;
-        if (also)
+        _advancedNote.Visible = generative;
+        // No prompt-routing Auto on Upscale: there is no prompt there
+        // to work anything out from, and the backend default is the
+        // same whether this button is drawn or not.
+        bool showAuto = task is not ("auto" or "upscale");
+        _autoButton.Visible = showAuto;
+
+        bool showAdvanced = fields.Count > 0 || generative
+            || checks.Count > 0 || also || showAuto;
+        _advancedLabel.Visible = showAdvanced;
+        if (showAdvanced)
         {
-            y += S(8) + FitLabel(_alsoMakeLabel, width, 0, y + S(8)) + S(7);
-            int cx = 0, rowHeight = 0;
-            foreach (var check in _alsoMake.Values)
+            Header(_advancedLabel);
+            if (fields.Count > 0)
             {
-                int w = Math.Min(width, TextRenderer.MeasureText(check.Text, check.Font).Width + S(38));
-                if (cx > 0 && cx + w > width) { cx = 0; y += rowHeight + S(4); rowHeight = 0; }
-                check.Width = w; ((ResponsiveCheckBox)check).FitHeight();
-                check.SetBounds(cx, y, w, check.Height);
-                rowHeight = Math.Max(rowHeight, check.Height);
-                cx += w + S(8);
+                var columns = LayoutLogic.TwoColumns(width, D(20));
+                for (int i = 0; i < fields.Count; i++)
+                {
+                    var column = i % 2 == 0 ? columns.Left : columns.Right;
+                    int half = column.W, fx = column.X;
+                    Fixed(fields[i].Label, fx, y, half, D(34));
+                    var hosted = Hosted(fields[i].Field);
+                    if (hosted.Parent != _advanced) _advanced.Controls.Add(hosted);
+                    hosted.Visible = true;
+                    hosted.SetBounds(fx, y + D(40), half, D(68));
+                }
+                y += D(132);
             }
-            y += rowHeight + S(8);
-            y += FitLabel(_alsoMakeNote, width, 0, y) + S(6);
+            if (generative) y += FitLabel(_advancedNote, width, 0, y) + D(28);
+            foreach (var check in checks)
+            {
+                check.Width = width; ((ResponsiveCheckBox)check).FitHeight();
+                check.SetBounds(0, y, width, check.Height);
+                y += check.Height + D(18);
+            }
+
+            _alsoMakeLabel.Visible = _alsoMakeNote.Visible = also;
+            foreach (var check in _alsoMake.Values) check.Visible = also;
+            if (also)
+            {
+                y += D(18);
+                _alsoMakeLabel.Text = "ALSO MAKE FOR EACH PHOTO";
+                Fixed(_alsoMakeLabel, 0, y, width, D(34));
+                y += D(50);
+                int cx = 0, rowHeight = 0;
+                foreach (var check in _alsoMake.Values)
+                {
+                    int w = Math.Min(width, TextRenderer.MeasureText(check.Text, check.Font).Width + D(76));
+                    if (cx > 0 && cx + w > width) { cx = 0; y += rowHeight + D(8); rowHeight = 0; }
+                    check.Width = w; ((ResponsiveCheckBox)check).FitHeight();
+                    check.SetBounds(cx, y, w, check.Height);
+                    rowHeight = Math.Max(rowHeight, check.Height);
+                    cx += w + D(16);
+                }
+                y += rowHeight + D(16);
+                y += FitLabel(_alsoMakeNote, width, 0, y) + D(16);
+            }
+
+            if (showAuto)
+            {
+                y += D(14);
+                _autoButton.SetBounds(0, y, width, D(68));
+                y += D(68);
+            }
         }
+        else
+        {
+            _alsoMakeLabel.Visible = _alsoMakeNote.Visible = false;
+            foreach (var check in _alsoMake.Values) check.Visible = false;
+        }
+
+        // A problem is said once, under Generate, so only a working
+        // route is detailed here; the size, model and backend words
+        // stay either way.  Nothing is deleted -- it is labelled.
+        bool showRoute = _routeError == null
+            && _routeKind != NativeNoteKind.Error && _routeNote.Text != "";
+        bool showSize = _sizeDetail.Text != "";
+        bool showModel = (task == "wallpaper" || kind == "extend") && _modelNote.Text != "";
+        bool showEditModel = EditModelContext() != null && _editModelNote.Text != "";
+        bool showBackend = _routeDetail.Text != "";
+        _routeNote.Visible = showRoute;
+        _sizeDetail.Visible = showSize;
+        _modelNote.Visible = showModel;
+        _editModelNote.Visible = showEditModel;
+        _routeDetail.Visible = showBackend;
+        bool showTechnical = showRoute || showSize || showModel || showEditModel || showBackend;
+        _technicalLabel.Visible = showTechnical;
+        if (showTechnical)
+        {
+            if (y > 0) y += D(48);
+            Header(_technicalLabel);
+            Block(_routeCaption, (_routeNote, showRoute));
+            Block(_sizeCaption, (_sizeDetail, showSize));
+            Block(_modelCaption, (_modelNote, showModel), (_editModelNote, showEditModel));
+            Block(_backendCaption, (_routeDetail, showBackend));
+            y -= D(16);   // the last block's air is the panel's own bottom pad
+        }
+        else
+            _routeCaption.Visible = _sizeCaption.Visible
+                = _modelCaption.Visible = _backendCaption.Visible = false;
         return y;
     }
 
@@ -1659,17 +2218,34 @@ public sealed class NativeMainForm : Form
 
     private void LayoutRightCore()
     {
-        int width = _right.ClientSize.Width - S(32);
-        if (width < S(180)) return;
-        int x = S(16), y = S(8);
-        y += FitLabel(_outputFolderLabel, width, x, y) + S(2);
-        y += FitLabel(_outputFolderPath, width, x, y) + S(2);
-        y += FitLabel(_outputFolderNote, width, x, y) + S(6);
-        _outputFolderButtons.Visible = true;
-        int folderButtons = _outputFolderButtons.LayoutAt(width);
-        _outputFolderButtons.SetBounds(x, y, width, folderButtons);
-        y += folderButtons + S(12);
-        if (_banner.Visible) y += FitLabel(_banner, width, x, y) + S(10);
+        // E1 results: 56 design px in from the panel, header 50 under
+        // the toolbar (182 in the mockup), big cards in a 36-gap grid.
+        int x = D(56);
+        int width = Math.Max(D(360), _right.ClientSize.Width - D(56) - Math.Max(D(56), SystemInformation.VerticalScrollBarWidth + D(12)));
+        int y = D(50);
+        if (_complete.Visible)
+        {
+            // Above Results, at the mockup's place.  The error/info
+            // banner and progress below are separate controls, so a
+            // terminal error after a finished image is never hidden
+            // behind this one.
+            y = D(36);
+            _complete.SetBounds(x, y, width, D(86));
+            y += D(86 + 30);
+        }
+        _resultsTitle.Text = "Results";
+        Fixed(_resultsTitle, x, y - D(6), width - D(300), D(56));
+        Fixed(_resultsSub, x, y + D(54), width - D(300), D(38));
+        _favoritesOnly.SetBounds(x + width - D(260), y + D(2), D(260), D(72));
+        y += D(122);
+        _outputLink.Visible = false;
+        _outputFolderLabel.Visible = _outputFolderPath.Visible =
+            _outputFolderNote.Visible = _outputFolderButtons.Visible = false;
+        if (_banner.Visible)
+        {
+            _banner.Padding = new Padding(D(24), D(16), D(24), D(16));
+            y += FitLabel(_banner, width, x, y) + D(24);
+        }
 
         if (_progressPanel.Visible)
         {
@@ -1678,71 +2254,87 @@ public sealed class NativeMainForm : Form
             _batchHeadline.Visible = _batchBar.Visible = _batchDetail.Visible = batch;
             if (batch)
             {
-                py += FitLabel(_batchHeadline, width, 0, py) + S(4);
-                _batchBar.SetBounds(0, py, width, S(12)); py += S(18);
-                py += FitLabel(_batchDetail, width, 0, py) + S(8);
+                py += FitLabel(_batchHeadline, width, 0, py) + D(8);
+                _batchBar.SetBounds(0, py, width, D(14)); py += D(24);
+                py += FitLabel(_batchDetail, width, 0, py) + D(16);
             }
             bool progress = _progressHeadline.Text != "";
-            // Hidden, not just unplaced: an opaque progress bar left
-            // at its default bounds covered the start of a status-only
-            // panel ("e saved batch queue...", rendered 2026-12-14).
             _progressHeadline.Visible = _progressBar.Visible = _progressDetail.Visible = progress;
             if (progress)
             {
-                py += FitLabel(_progressHeadline, width, 0, py) + S(4);
-                _progressBar.SetBounds(0, py, width, S(12)); py += S(18);
-                py += FitLabel(_progressDetail, width, 0, py) + S(6);
+                py += FitLabel(_progressHeadline, width, 0, py) + D(8);
+                _progressBar.SetBounds(0, py, width, D(14)); py += D(24);
+                py += FitLabel(_progressDetail, width, 0, py) + D(12);
             }
             _status.Visible = _status.Text != "";
-            if (_status.Visible) py += FitLabel(_status, width, 0, py) + S(4);
+            if (_status.Visible) py += FitLabel(_status, width, 0, py) + D(8);
+            _progressPanel.BackColor = Theme.Bg;
             _progressPanel.SetBounds(x, y, width, py);
-            y += py + S(10);
+            y += py + D(20);
         }
 
         if (_queuePanel.Visible)
         {
-            int height = Math.Clamp(_right.ClientSize.Height * 38 / 100, S(220), S(420));
+            int height = Math.Clamp(_right.ClientSize.Height * 38 / 100, D(420), D(760));
+            _queuePanel.BackColor = Theme.Bg;
             _queuePanel.SetBounds(x, y, width, height);
-            int qy = FitLabel(_queueTitle, width, 0, 0) + S(4);
+            int qy = FitLabel(_queueTitle, width, 0, 0) + D(8);
             int buttons = _queueButtons.LayoutAt(width);
-            _queueButtons.SetBounds(0, qy, width, buttons); qy += buttons + S(4);
-            qy += FitLabel(_queueNote, width, 0, qy) + S(4);
-            _queue.RowTemplate.Height = S(58);
-            foreach (DataGridViewRow row in _queue.Rows) row.Height = S(58);
-            if (_queue.Columns.Count > 0) _queue.Columns[0].Width = S(82);
-            _queue.SetBounds(0, qy, width, Math.Max(S(60), height - qy));
-            y += height + S(12);
+            _queueButtons.SetBounds(0, qy, width, buttons); qy += buttons + D(8);
+            qy += FitLabel(_queueNote, width, 0, qy) + D(8);
+            _queue.RowTemplate.Height = D(96);
+            foreach (DataGridViewRow row in _queue.Rows) row.Height = D(96);
+            if (_queue.Columns.Count > 0) _queue.Columns[0].Width = D(140);
+            _queue.SetBounds(0, qy, width, Math.Max(D(120), height - qy));
+            y += height + D(24);
         }
 
-        _resultsScroll.SetBounds(x, y, width + S(16), Math.Max(S(80), _right.ClientSize.Height - y));
-        // The vertical scrollbar's width is always reserved (rendered
-        // 2026-12-14: cards at the full width made a horizontal
-        // scrollbar appear the moment the vertical one did).
-        int content = Math.Max(S(180),
-            width + S(16) - SystemInformation.VerticalScrollBarWidth);
-        // Cards are restacked only when their own geometry can have
-        // changed: content width, DPI, or a card/title/failure added.
-        // A progress panel growing above them moves the scroll host,
-        // never the cards, and the scroll position is not reset.
-        string resultsKey = $"{content}|{DeviceDpi}|{_results.Controls.Count}|{_resultsEmpty.Visible}";
+        // The scrollbar lives in the right margin, like the panel's.
+        _resultsScroll.BackColor = Theme.Bg;
+        _results.BackColor = Theme.Bg;
+        _resultsScroll.SetBounds(x, y, _right.ClientSize.Width - x, Math.Max(D(160), _right.ClientSize.Height - y));
+        int content = width;
+        string resultsKey = $"{content}|{DesignScale:0.0000}|{_results.Controls.Count}|{_resultsEmpty.Visible}|{string.Join(",", _results.Controls.Cast<Control>().Select(c => c.Visible ? 1 : 0))}";
         if (resultsKey != _resultsLayoutKey)
         {
             int scrollY = _resultsScroll.ScrollY;
-            _resultsScroll.AutoScrollPosition = Point.Empty;
+            _resultsScroll.ScrollTo(0);
             int ry = 0;
+            int cols = Math.Clamp((int)Math.Round(content / (double)D(940)), 1, 5);
+            int gap = D(36);
+            int tileW = (content - (cols - 1) * gap) / cols;
+            int col = 0, rowH = 0, rowY = 0;
+            void FlushRow() { if (col > 0) { ry = rowY + rowH + gap; col = 0; rowH = 0; } }
             foreach (Control card in _results.Controls)
             {
                 if (!card.Visible) continue;
-                card.Width = Math.Max(S(180), content - S(4));
-                if (card is NativeCard) LayoutCard(card);
-                else if (card is ResponsiveLabel l) l.FitHeight();
-                ry += card.Margin.Top;
-                card.SetBounds(0, ry, card.Width, card.Height);
-                ry += card.Height + card.Margin.Bottom;
+                if (card is NativeCard or PanProgressTile)
+                {
+                    card.Width = tileW;
+                    if (card is NativeCard nc) LayoutCard(nc); else card.Height = D(797);
+                    if (col == 0) rowY = ry;
+                    card.SetBounds(col * (tileW + gap), rowY, tileW, card.Height);
+                    rowH = Math.Max(rowH, card.Height);
+                    if (++col >= cols) FlushRow();
+                }
+                else
+                {
+                    FlushRow();
+                    card.Width = content;
+                    if (card is Label l)
+                    {
+                        l.Font = (string?)l.Tag == "run-title" ? DF(30, semibold: true) : DF(25);
+                        if (card is ResponsiveLabel r) r.FitHeight();
+                        else l.Height = Ui.MeasureHeight(l, l.Text, content);
+                    }
+                    card.SetBounds(0, ry, content, card.Height);
+                    ry += card.Height + D(24);
+                }
             }
-            ry += S(16);
+            FlushRow();
+            ry += D(40);
             _results.SetBounds(0, 0, content, ry);
-            _resultsScroll.AutoScrollMinSize = new Size(0, ry);
+            _resultsScroll.SetContentHeight(ry);
             _resultsScrollY = LayoutLogic.ClampScroll(scrollY, ry, _resultsScroll.ClientSize.Height);
             _resultsLayoutKey = resultsKey;
         }
@@ -1753,22 +2345,64 @@ public sealed class NativeMainForm : Form
         Ui.RepaintHosts(_right, _progressPanel, _queuePanel, _resultsScroll, _results);
     }
 
-    /// Result card: picture area in logical units, title/meta/actions
-    /// measured, so scaled text takes room from the picture, never clips.
+    /// F1b result tile, 797 design px tall: picture well, title,
+    /// dimensions, then the five main buttons and ··· in two rows --
+    /// Upscale / Before/after / Open folder, then Save a copy / Use
+    /// as next input / ···.  A tile with no before picture simply has
+    /// five buttons and the rows reflow (Upscale / Open folder / Save
+    /// a copy, then Use as next input / ···): no dead grey button, no
+    /// gap.  ··· is the mockup's narrow 0.45-weight button.
     private void LayoutCard(Control card)
     {
-        card.Padding = new Padding(S(16));
-        int inner = card.Width - card.Padding.Horizontal;
-        int text = 0, actions = 0;
-        foreach (Control c in card.Controls)
+        if (card is not NativeCard nc) return;
+        nc.Height = D(797);
+        nc.Padding = Padding.Empty;
+        int pad = D(20);
+        int ih = nc.Height - D(300);
+        var buttons = new List<Control>();
+        foreach (Control c in nc.Controls)
         {
-            if (c is ResponsiveLabel l) { l.Width = inner; l.FitHeight(); text += l.Height; }
-            else if (c is RowPanel r) { actions = r.LayoutAt(inner); r.Height = actions; }
+            switch (c.Name)
+            {
+                case "e1-picture":
+                    c.Visible = true;
+                    c.BackColor = E1.PictureWell;
+                    if (c is NativeImagePreview pic) { pic.IsNew = nc.IsNew; pic.Favorite = nc.Favorite; }
+                    c.SetBounds(pad, pad, Math.Max(1, nc.Width - pad * 2), ih);
+                    break;
+                case "e1-title":
+                    c.Visible = true; c.Font = DF(29, semibold: true); c.ForeColor = Theme.Text;
+                    c.SetBounds(D(28), pad + ih + D(18), Math.Max(1, nc.Width - D(56)), D(42));
+                    break;
+                case "e1-meta":
+                    c.Visible = true; c.Font = DF(25); c.ForeColor = Theme.Muted;
+                    c.SetBounds(D(28), pad + ih + D(62), Math.Max(1, nc.Width - D(56)), D(38));
+                    break;
+                default:
+                    if (c.Name.StartsWith("tile-")) buttons.Add(c);
+                    else c.Visible = false;
+                    break;
+            }
         }
-        int innerLogical = DeviceDpi > 0 ? inner * 96 / DeviceDpi : inner;
-        card.Height = S(NativeResultCard.PictureLogicalHeight(
-                innerLogical, (card as NativeCard)?.ImageSize))
-            + text + actions + card.Padding.Vertical;
+        buttons.Sort((a, b) => string.CompareOrdinal(a.Name, b.Name));
+        int y = pad + ih + D(22 + 102);
+        for (int start = 0; start < buttons.Count; start += 3)
+        {
+            var row = buttons.Skip(start).Take(3).ToList();
+            int gap = D(14);
+            double total = row.Sum(b => b.Text == "···" ? 0.45 : 1.0);
+            int avail = nc.Width - D(56) - gap * (row.Count - 1);
+            int bx = D(28);
+            foreach (var b in row)
+            {
+                int bw = (int)Math.Round(avail * (b.Text == "···" ? 0.45 : 1.0) / total);
+                b.Visible = true;
+                b.Font = DF(25, semibold: true);
+                b.SetBounds(bx, y, bw, D(62));
+                bx += bw + gap;
+            }
+            y += D(62 + 14);
+        }
     }
 
     // ---- backend state ----------------------------------------------------
@@ -1802,14 +2436,15 @@ public sealed class NativeMainForm : Form
                 NativeJson.Str(health, "default_wallpaper_model"));
             SaveUiState();   // the one-time marker lands with the pick
             var modes = NativeJson.Obj(health, "installed_modes");
-            _health.Text = "Ready  ·  " + Logic.DisplayName + "  ·  "
-                + Logic.ProfileDisplayName(_profile) + "  ·  running on this PC";
-            _healthDetail = $"{Logic.ProfileDisplayName(_profile)} profile ({_profile})  ·  ComfyUI {NativeJson.Str(health, "comfyui")}"
-                + $"  ·  Klein model {NativeJson.Str(health, "klein_model")}"
-                + (_info.FromServer ? "" : "  ·  size labels built in");
-            // No startup banner about missing models, ever: a model the
-            // user deliberately did not install is not news, and the
-            // banner followed them into Upscale (2026-12-14).  The
+            _health.Text = "Ready"; _statusBar.Invalidate();
+            _healthDetail = "Profile: "
+                + Logic.ProfileDisplayName(_profile)
+                + $"\r\nComfyUI: {NativeJson.Str(health, "comfyui")}"
+                + $"\r\nKlein model: {NativeJson.Str(health, "klein_model")}"
+                + (_info.FromServer ? "" : "\r\nSize labels: built in");
+            // No startup banner about missing models, ever: a model
+            // the user deliberately did not install is not news, and the
+            // banner followed him into Upscale (2026-12-14).  The
             // structured state is kept here and the route note names
             // a missing model only for the job that needs it, once
             // that job is picked or attempted (NativeModelGuidance).
@@ -1828,6 +2463,14 @@ public sealed class NativeMainForm : Form
         }
         await RefreshRouteAsync();
         OfferResume();
+        // Only now, and never awaited (1.6.2): the backend was
+        // started by the launcher and health above already answered
+        // for it, the window is usable and the saved-queue question
+        // is out of the way, so putting History back in the results
+        // pane can take its time without holding launch up.  A
+        // backend that never answered keeps its banner instead --
+        // the same one-answer startup as everything else here.
+        if (!_backendFailed) _ = RestoreResultsAsync();
     }
 
     private async Task RefreshModelsAsync()
@@ -1911,14 +2554,15 @@ public sealed class NativeMainForm : Form
         LayoutComposer();
     }
 
-    /// Which edit pick the one visible combo is serving, if any:
-    /// Whole image and Just the logo by their own modes, Auto only
-    /// when the backend routed it to Edit -- its plain refusal
-    /// included, so missing Qwen never hides the control that would
-    /// let panhead2016 pick Klein.
+    /// Which pick the one visible combo is serving, if any: Whole
+    /// image and Cut out a logo by their own modes, Create by its
+    /// task, Auto only when the backend routed it to Edit or Create
+    /// -- its plain refusal included, so missing Qwen never hides
+    /// the control that would let the user pick Klein instead.
     private string? EditModelContext()
     {
         string task = CurrentTask();
+        if (task == "create") return "create";
         if (task == "edit")
             return CurrentEditMode() switch
             {
@@ -1926,9 +2570,11 @@ public sealed class NativeMainForm : Form
                 "mask_edit" or "background" => null,
                 _ => "edit",
             };
-        if (task == "auto"
-            && (NativeJson.Str(_route, "route") ?? _routeErrorKind) == "edit")
-            return "edit";
+        if (task == "auto")
+        {
+            string? kind = NativeJson.Str(_route, "route") ?? _routeErrorKind;
+            if (kind is "edit" or "create") return kind;
+        }
         return null;
     }
 
@@ -1953,7 +2599,12 @@ public sealed class NativeMainForm : Form
         }
         _editModel.Enabled = true;
         string effective = NativeEditModel.Effective(
-            context == "logo" ? _logoModelPick : _editModelPick,
+            context switch
+            {
+                "logo" => _logoModelPick,
+                "create" => _createModelPick,
+                _ => _editModelPick,
+            },
             _editModels, context);
         var choices = _editModels.Select(row => new Choice(
             NativeJson.Str(row, "key") ?? "",
@@ -1980,11 +2631,15 @@ public sealed class NativeMainForm : Form
         }
         finally { _syncingEditModel = false; }
         var row = NativeEditModel.Row(_editModels, effective);
+        // Create reads the row's create_note; Edit and Just the
+        // logo keep the row's note.  A pick with no row on this
+        // profile stays visible and named, never swapped.
         _editModelNote.Text = row != null
-            ? NativeJson.Str(row, "note") ?? ""
+            ? NativeJson.Str(row, context == "create" ? "create_note" : "note") ?? ""
             : Logic.NormalizeProfile(_profile) == "amd-12gb"
-                ? "Qwen Edit is not offered on AMD 12 GB: Nvidia CUDA evidence does not prove Windows ROCm INT8, and no credible single-card 12 GB AMD run was found. Pick Klein (fast)."
-                : "Qwen Edit is not offered on an 8 GB profile: its text encoder alone is 9.35 GB. Pick Klein (fast).";
+                ? "Qwen is not offered on AMD 12 GB: Nvidia CUDA evidence does not prove Windows ROCm INT8, and no credible single-card 12 GB AMD run was found. Pick Klein (fast)."
+                : (context == "create" ? "Qwen Create" : "Qwen Edit")
+                  + " is not offered on the 8GB profile: its text encoder alone is 9.35 GB. Pick Klein (fast), or use a 12GB or 16GB install.";
         _editModelNote.ForeColor = row == null
             || NativeJson.Bool(row, "installed") == false
             ? NativeUi.Bad : Theme.Muted;
@@ -1993,6 +2648,11 @@ public sealed class NativeMainForm : Form
     // ---- settings -----------------------------------------------------------
 
     private static string? SelectedKey(ComboBox combo) => (combo.SelectedItem as Choice)?.Key;
+
+    /// A restored pill key, or the pill row's own default when the
+    /// saved value is not one of its choices any more.
+    private static string ValidPill(List<PanChoiceButton> pills, string? key, string fallback) =>
+        key != null && pills.Any(b => b.Key == key) ? key : fallback;
 
     private static void SelectKey(ComboBox combo, string? key)
     {
@@ -2017,13 +2677,14 @@ public sealed class NativeMainForm : Form
         AutoFallback = _fallback.Checked,
         AlsoMake = _alsoMake.Where(kv => kv.Value.Checked).Select(kv => kv.Key).ToList(),
         MaskFeather = _maskFeather,
-        UpscaleScale = SelectedKey(_upscaleScale) ?? "2",
+        UpscaleScale = _upscaleScale,
         UpscaleWidth = int.TryParse(_upscaleWidth.Text.Trim(), out var w) ? w : null,
-        UpscaleModel = SelectedKey(_upscaleModel) ?? "realesrgan",
-        BackgroundMethod = SelectedKey(_backgroundMethod) ?? "ai",
+        UpscaleModel = _upscaleModel,
+        BackgroundMethod = _backgroundMethod,
         TrimLogo = _trimLogo.Checked,
         EditModel = _editModelPick,
         LogoModel = _logoModelPick,
+        CreateModel = _createModelPick,
     };
 
     /// What a job, saved prompt or queue snapshot writes down: only
@@ -2034,7 +2695,8 @@ public sealed class NativeMainForm : Form
     private NativeSettings CaptureConcreteSettings() =>
         NativeEditModel.Concrete(CaptureSettings(), _editModels,
             NativeJson.Str(_route, "route") ?? _routeErrorKind,
-            NativeJson.Str(_route, "edit_model_key"));
+            NativeJson.Str(_route, "edit_model_key"),
+            NativeJson.Str(_route, "create_model_key"));
 
     private void ApplySettings(JsonObject? json, string? prompt, bool engage = true,
         bool legacy = false)
@@ -2050,6 +2712,7 @@ public sealed class NativeMainForm : Form
         if (legacy) s = NativeEditModel.Legacy(json, s);
         _editModelPick = s.EditModel;
         _logoModelPick = s.LogoModel;
+        _createModelPick = s.CreateModel;
         _applying = true;
         try
         {
@@ -2072,9 +2735,9 @@ public sealed class NativeMainForm : Form
             if (s.Model != null && _models.OfType<JsonObject>().Any(m =>
                     NativeJson.Str(m, "key") == s.Model && NativeJson.Bool(m, "installed") != false))
                 SelectKey(_model, s.Model);
-            SelectKey(_upscaleScale, s.UpscaleScale);
-            SelectKey(_upscaleModel, s.UpscaleModel);
-            SelectKey(_backgroundMethod, s.BackgroundMethod);
+            _upscaleScale = ValidPill(_upscaleScaleButtons, s.UpscaleScale, "2");
+            _upscaleModel = ValidPill(_upscaleModelButtons, s.UpscaleModel, "realesrgan");
+            _backgroundMethod = ValidPill(_backgroundButtons, s.BackgroundMethod, "ai");
             if (s.UpscaleWidth is { } w) _upscaleWidth.Text = w.ToString(CultureInfo.InvariantCulture);
             _maskFeather = s.MaskFeather;
             _attempts.Value = Math.Clamp(s.Attempts, 1, 6);
@@ -2147,7 +2810,7 @@ public sealed class NativeMainForm : Form
             return;
         bool was = _applying;
         _applying = true;
-        try { SelectKey(_upscaleScale, scale); }
+        try { _upscaleScale = ValidPill(_upscaleScaleButtons, scale, "2"); }
         finally { _applying = was; }
     }
 
@@ -2161,6 +2824,11 @@ public sealed class NativeMainForm : Form
         _clearInput.Text = _batch.Count > 0 ? "Clear batch" : "Clear image";
         _clearInput.Visible = _input != null || _batch.Count > 0;
         LayoutComposer();
+        // The Generate group is attached under the controls, so a
+        // task/mode switch that changes the controls' height must
+        // move it too -- otherwise it floats where the last task
+        // left it, far below shorter controls (Create, 2026-12-16).
+        LayoutAll();
     }
 
     private void PaintMask()
@@ -2207,8 +2875,14 @@ public sealed class NativeMainForm : Form
             EffectiveAction(), _modelGuidanceEngaged, _kleinInstalled,
             _models, _editModels,
             NativeEditModel.Effective(
-                kind == "logo" ? _logoModelPick : _editModelPick,
-                _editModels, kind == "logo" ? "logo" : "edit"));
+                kind switch
+                {
+                    "logo" => _logoModelPick,
+                    "create" => _createModelPick,
+                    _ => _editModelPick,
+                },
+                _editModels,
+                kind is "logo" or "create" ? kind : "edit"));
     }
 
     // ---- closing ------------------------------------------------------------
@@ -2353,9 +3027,10 @@ public sealed class NativeMainForm : Form
     private void RenderRouteNote(bool answered = true)
     {
         var missing = answered ? CurrentMissingModel() : null;
-        _routeNote.Text = NativeModelGuidance.Append(
+        _routeText = NativeModelGuidance.Append(
             _routeError != null ? PlainRouteError(_routeError) : RouteSummary(), missing);
-        _routeNote.Kind = NativeNotes.ForRoute(_routeError, missing != null);
+        _routeKind = NativeNotes.ForRoute(_routeError, missing != null);
+        _routeNote.Text = DetailLines(_routeText);
         _go.Text = GenerateText();
         _go.Enabled = _routeError == null && !_running && !_generateStarting;
     }
@@ -2430,17 +3105,17 @@ public sealed class NativeMainForm : Form
     }
 
     private static string PlainRouteError(string error) => error
-        .Replace("Extend needs one", "Make wallpaper needs one")
+        .Replace("Extend needs one", "Wallpaper needs one")
         .Replace("Edit needs one", "Edit image needs one")
         .Replace("Paint area needs one", "Paint an area needs one")
-        .Replace("the Create chip", "Create image")
+        .Replace("the Create chip", "Create")
         .Replace("pick Edit for the original size, a fixed size to Extend, or Create image to ignore the image",
             "pick Edit image, a wallpaper size, or Create image")
-        .Replace("Extend needs a fixed output size", "Make wallpaper needs a fixed size");
+        .Replace("Extend needs a fixed output size", "Wallpaper needs a fixed size");
 
     /// One short sentence before Generate, derived from the backend's
     /// own route answer.  The full backend note, native size, steps and
-    /// licence/model detail stay in Details & advanced.
+    /// licence/model detail stay in More options.
     private string RouteSummary()
     {
         string kind = NativeJson.Str(_route, "route") ?? EffectiveAction();
@@ -2469,14 +3144,17 @@ public sealed class NativeMainForm : Form
             "extend" => $"Make wallpaper  ·  {Size(NativeJson.Str(_route, "preset") ?? output)}  ·  {model}\r\nYour photo stays whole and uncropped.",
             "mask_edit" => $"Paint an area  ·  {Original()}  ·  FLUX.1 Fill\r\nOnly the painted area changes.",
             "background" => $"Remove background  ·  transparent PNG  ·  {Original()}",
-            "logo" => "Just the logo  ·  transparent PNG  ·  "
+            "logo" => "Cut out a logo  ·  transparent PNG  ·  "
                 + (NativeJson.Str(_route, "edit_model_label") ?? "Klein (fast)")
                 + " + background removal\r\n"
                 + (_trimLogo.Checked
                     ? "Empty transparent margins trimmed."
                     : "Original frame kept, margins and all."),
             "upscale" => UpscaleSummary(),
-            "create" => $"Create image  ·  {Size(output)}  ·  FLUX.2 Klein",
+            "create" => $"Create image  ·  {Size(output)}  ·  "
+                + (NativeJson.Str(_route, "create_model_label")
+                   ?? NativeEditModel.Label(_editModels, NativeEditModel.Effective(
+                        _createModelPick, _editModels, "create"))),
             _ => $"Edit image  ·  {Original()}  ·  "
                 + (NativeJson.Str(_route, "edit_model_label") ?? "Klein (fast)"),
         };
@@ -2486,25 +3164,25 @@ public sealed class NativeMainForm : Form
 
     private string UpscaleSummary()
     {
-        string scale = SelectedKey(_upscaleScale) ?? "2";
+        string scale = _upscaleScale;
         string target = scale == NativeUpscale.Ultrawide7680 ? "7680 × 2160 exact"
             : scale == "4" ? "full 4x"
             : scale == "custom" ? $"custom width {_upscaleWidth.Text.Trim()}px" : "2x";
         if (_batch.Count == 0 && NativeUpscale.PlanFinal(_route) is { } final
             && scale != NativeUpscale.Ultrawide7680)
             target += $"  ·  {final.W} × {final.H}";
-        string model = SelectedKey(_upscaleModel) == "remacri" ? "Remacri 4x" : "RealESRGAN x4plus";
+        string model = _upscaleModel == "remacri" ? "Remacri 4x" : "RealESRGAN x4plus";
         return $"Upscale  ·  {target}  ·  {model}\r\n"
             + NativeUpscale.MethodLabel(_route, _batch.Count > 0) + ".";
     }
 
     private void UpdateSizeDetail()
     {
-        _sizeDetail.Text = NativeText.SizeDetail(_route, CaptureSettings(), _info, _models,
-            _batch.Count == 0 ? _input?.Size : null, _batch.Count);
+        _sizeDetail.Text = DetailLines(NativeText.SizeDetail(_route, CaptureSettings(), _info, _models,
+            _batch.Count == 0 ? _input?.Size : null, _batch.Count));
         _routeDetail.Text = string.Join("\r\n\r\n", new[]
         {
-            NativeJson.Str(_route, "note") ?? "",
+            DetailLines(NativeJson.Str(_route, "note") ?? ""),
             _healthDetail,
         }.Where(t => t != ""));
         // Words, not geometry, most of the time: a letter of prompt
@@ -2521,11 +3199,15 @@ public sealed class NativeMainForm : Form
             bool ok = !_running && e.Data?.GetDataPresent(DataFormats.FileDrop) == true;
             e.Effect = ok ? DragDropEffects.Copy : DragDropEffects.None;
             _drop.Dragging = ok;
+            _dragOver = ok;
+            _dragOverlay.Text = "Drop it anywhere\r\n" + CurrentTask() + "  ·  " + (SelectedKey(_output) ?? "auto");
+            _dragOverlay.Visible = ok;
+            if (ok) LayoutAll();
         };
-        control.DragLeave += (_, _) => _drop.Dragging = false;
+        control.DragLeave += (_, _) => { _drop.Dragging = false; _dragOver=false; _dragOverlay.Visible=false; };
         control.DragDrop += async (_, e) =>
         {
-            _drop.Dragging = false;
+            _drop.Dragging = false; _dragOver=false; _dragOverlay.Visible=false;
             if (_running || e.Data?.GetData(DataFormats.FileDrop) is not string[] paths) return;
             await AddPathsAsync(paths, append: _batch.Count > 0);
         };
@@ -2778,11 +3460,11 @@ public sealed class NativeMainForm : Form
     /// the input (transparency and all) and the task switches, but
     /// the instructions typed for the mode he was in are his, not
     /// the fresh prompt Use as next input would leave behind.
-    private async Task UpscaleResultAsync(string file)
+    private async Task UpscaleResultAsync(string file, string? resultId = null)
     {
         string slot = NativeTasks.PromptKey(CurrentTask(), CurrentEditMode());
         string text = _prompt.Text;
-        await UseAsInputAsync(file);
+        await UseAsInputAsync(file, resultId);
         if (_input?.OutputFile != file) return;   // cancelled, or a job is running
         _taskPrompts[slot] = text;
         if (NativeTasks.PromptKey(CurrentTask(), CurrentEditMode()) == slot)
@@ -2842,23 +3524,26 @@ public sealed class NativeMainForm : Form
         string Missing() => known == null ? "is not available on this PC" : "is not installed";
         switch (rerun.Route)
         {
-            case "create":
-                return ("FLUX.2 Klein", _kleinInstalled == false
-                    ? $"\"{NativeModelGuidance.KleinToggle}\" is not installed, so this cannot run yet — download it in Models."
-                    : null);
-            case "edit" or "logo":
+            case "create" or "edit" or "logo":
             {
                 // Exact or plainly refused: a missing or wrong-profile
-                // Qwen rerun is never a Klein rerun in disguise.
-                string key = rerun.Route == "logo"
-                    ? rerun.Settings.LogoModel ?? NativeEditModel.Klein
-                    : rerun.Settings.EditModel ?? NativeEditModel.Klein;
+                // Qwen rerun is never a Klein rerun in disguise.  A
+                // create entry's exact pick is already pinned in its
+                // settings (Klein for an entry from before the pick
+                // existed), and ApplySettings restores it as-is.
+                string key = rerun.Route switch
+                {
+                    "logo" => rerun.Settings.LogoModel ?? NativeEditModel.Klein,
+                    "create" => rerun.Settings.CreateModel ?? NativeEditModel.Klein,
+                    _ => rerun.Settings.EditModel ?? NativeEditModel.Klein,
+                };
                 var row = NativeEditModel.Row(_editModels, key);
                 string label = NativeEditModel.Label(_editModels, key)
                     + (rerun.Route == "logo" ? " + background removal" : "");
                 if (_editModels.Count > 0 && row == null)
                     return (label,
-                        $"Qwen Edit is not offered on the {_profile} profile, so this rerun cannot run here. Nothing was substituted.");
+                        (rerun.Route == "create" ? "Qwen Create" : "Qwen Edit")
+                        + $" is not offered on the {_profile} profile, so this rerun cannot run here. Nothing was substituted.");
                 if (row != null && NativeJson.Bool(row, "installed") == false)
                     return (label,
                         $"\"{NativeJson.Str(row, "pack_label")}\" is not installed, so this rerun cannot run yet — download it in Models. Nothing was substituted.");
@@ -2998,7 +3683,7 @@ public sealed class NativeMainForm : Form
         };
         grid.DefaultCellStyle.BackColor = Theme.Panel;
         grid.DefaultCellStyle.ForeColor = Theme.Text;
-        grid.DefaultCellStyle.SelectionBackColor = Color.FromArgb(52, 44, 84);
+        grid.DefaultCellStyle.SelectionBackColor = Color.FromArgb(61, 42, 23);
         grid.DefaultCellStyle.SelectionForeColor = Theme.Text;
         grid.DefaultCellStyle.Font = Theme.Font(9.5f);
         grid.DefaultCellStyle.WrapMode = DataGridViewTriState.True;
@@ -3259,8 +3944,13 @@ public sealed class NativeMainForm : Form
             // Pin the queue's own pick live as well: a pack removed
             // later must not rewrite this queue on its next save.
             if (snapshot.Action == "logo") _logoModelPick = snapshot.LogoModel;
+            else if (snapshot.Action == "create")
+                _createModelPick = snapshot.CreateModel;
             else if (snapshot.Action is "edit" or "auto")
+            {
                 _editModelPick = snapshot.EditModel;
+                _createModelPick = snapshot.CreateModel;
+            }
             NativeBatchStore.Save(_root, new NativeBatchState
             {
                 Prompt = _prompt.Text,
@@ -3330,11 +4020,7 @@ public sealed class NativeMainForm : Form
 
     // ---- results ---------------------------------------------------------------
 
-    private static string ShortPrompt(string prompt)
-    {
-        string clean = string.Join(" ", prompt.Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries));
-        return clean.Length <= 96 ? clean : clean[..93].TrimEnd() + "…";
-    }
+    private static string ShortPrompt(string prompt) => NativeText.ShortPrompt(prompt);
 
     private void AddRunTitle(string text)
     {
@@ -3356,7 +4042,7 @@ public sealed class NativeMainForm : Form
         var label = new ResponsiveLabel
         {
             AutoSize = false, Font = Theme.Font(9.5f), ForeColor = NativeUi.Bad,
-            BackColor = Color.FromArgb(46, 28, 32), Padding = Ui.Scale(this, new Padding(12, 9, 12, 9)),
+            BackColor = Color.FromArgb(56, 32, 28), Padding = Ui.Scale(this, new Padding(12, 9, 12, 9)),
             Text = title + " failed — skipped, the batch carried on.\r\n" + message,
             TextAlign = ContentAlignment.TopLeft, Margin = new Padding(0, 0, 0, S(10)),
         };
@@ -3388,9 +4074,21 @@ public sealed class NativeMainForm : Form
         Ui.RepaintHosts(_resultsScroll, _results);
     });
 
-    private void AddResult(JsonObject result, BeforeSource? before, string routeKind)
+    /// One built card and the parts its thumbnail still has to fill.
+    private sealed record ResultCardParts(
+        NativeCard Card, NativeImagePreview Picture, Label Meta, string File);
+
+    /// The one result-card builder, session and restored alike
+    /// (1.6.2): a card put back from History gets the same picture
+    /// well, checkerboard, buttons and per-record output folder as
+    /// the card the job made, because it is the same code -- only
+    /// the date/prompt line a run heading would have carried, and
+    /// a stored original in place of in-window bytes, differ.  The
+    /// caller places the card and loads its thumbnail, so launch
+    /// can build a whole block and lay it out once.
+    private ResultCardParts BuildResultCard(JsonObject result, BeforeSource? before,
+        string routeKind, string? metaLine = null, bool restored = false)
     {
-        _resultsEmpty.Visible = false;
         var file = NativeJson.Str(result, "file") ?? "";
         var card = new NativeCard
         {
@@ -3398,6 +4096,8 @@ public sealed class NativeMainForm : Form
             Margin = new Padding(0, 0, 0, S(12)),
             Tag = file,   // how a History delete finds this card again
             ImageSize = NativeJson.Size(result["final_file_resolution"]),
+            Identity = NativeHistoryRestore.IdentityKeys(result),
+            Restored = restored,
         };
         // What the backend says it made outranks the route this
         // window asked for, for the one kind with a card of its own.
@@ -3407,21 +4107,23 @@ public sealed class NativeMainForm : Form
         {
             "extend" => "Wallpaper", "mask_edit" => "Painted edit",
             "background" => "Transparent PNG", "upscale" => "Upscaled",
-            "logo" => "Just the logo  ·  transparent PNG",
-            "create" => "Created image", _ => "Edited image",
+            "logo" => "Cut out a logo  ·  transparent PNG",
+            "create" => "Created image", "result" => "Result", _ => "Edited image",
         } + (final != "" ? "  ·  " + final : "");
-        var title = NativeUi.Text(cardTitle, 11f, bold: true);
-        title.Dock = DockStyle.Top;
-        var meta = NativeUi.Text(file + "\r\n" + NativeText.ResultMeta(result), 8.5f, muted: true);
-        meta.Dock = DockStyle.Top;
-        meta.TextAlign = ContentAlignment.TopLeft;
+        var title = new PanLineLabel(cardTitle);
+        title.Name = "e1-title";
+        string fullMeta = file
+            + (string.IsNullOrWhiteSpace(metaLine) ? "" : "\r\n" + metaLine)
+            + "\r\n" + NativeText.ResultMeta(result);
+        var meta = new PanLineLabel { ForeColor = Theme.Muted };
+        meta.Name = "e1-meta";
         // Any really transparent result gets the checkerboard, not
         // only a background cutout: an upscaled transparent logo is
         // the case that showed glitch bars (panhead2016, 2026-12-14).
         var picture = new NativeImagePreview
         {
-            Dock = DockStyle.Fill,
-            BackColor = NativeUi.Field, Cursor = before != null ? Cursors.Hand : Cursors.Default,
+            Name = "e1-picture",
+            BackColor = E1.PictureWell, Cursor = Cursors.Hand,
         };
         var actions = NativeUi.Row(DockStyle.Bottom);
 
@@ -3434,32 +4136,19 @@ public sealed class NativeMainForm : Form
                 catch (Exception e) { Status(e.Message); }
             };
             actions.Controls.Add(b);
+            // recorded after card exists below via Tag list on actions
+            var list = actions.Tag as List<(string, Func<Task>, bool)> ?? new();
+            list.Add((text, work, danger)); actions.Tag = list;
             return b;
         }
-        Make("Use as next input", () => UseAsInputAsync(file,
-            NativeJson.Str(result, "result_id") ?? NativeJson.Str(result, "history_id")));
-        if (kind == "logo")
-            Make("Upscale…", () => UpscaleResultAsync(file));
-        else if (routeKind != "upscale"
-            && NativeUpscale.IsUltrawideFrame(NativeJson.Size(result["final_file_resolution"])))
-            Make("Upscale to 7680x2160", async () =>
-            {
-                await UseAsInputAsync(file,
-                    NativeJson.Str(result, "result_id") ?? NativeJson.Str(result, "history_id"));
-                if (_input?.OutputFile != file) return;   // cancelled, or a job is running
-                await SelectTaskAsync("upscale");
-                _applying = true;
-                try { SelectKey(_upscaleScale, NativeUpscale.Ultrawide7680); }
-                finally { _applying = false; }
-                _upscaleChoice.MarkExplicit(UpscaleContext());
-                UpdateToolUi();
-                await RefreshRouteAsync();
-                Status("Ready to upscale this ultrawide to exactly 7680x2160 — press Generate.");
-            });
+        // An empty-string id is no id: it must not block the record id.
+        string? resultId = NativeJson.Str(result, "result_id") is { Length: > 0 } rid
+            ? rid : NativeJson.Str(result, "history_id");
+        Make("Use as next input", () => UseAsInputAsync(file, resultId));
+        Make("Upscale", () => UpscaleChoiceAsync(file, resultId, NativeJson.Size(result["final_file_resolution"])));
         if (before != null && kind != "create")
         {
             Make("Before / after", () => CompareAsync(result, before));
-            picture.Click += async (_, _) => await CompareAsync(result, before);
         }
         Make("Set as wallpaper", () => SetWallpaperAsync(file));
         Make("Open output folder", () => OpenOutputAsync(NativeJson.Str(result, "output_dir")));
@@ -3469,7 +4158,7 @@ public sealed class NativeMainForm : Form
         // another transparent version -- the card's own PNG is that.
         if (kind == "logo" && NativeJson.Str(result, "intermediate_file") is { Length: > 0 } intermediate)
             Make(NativeEditModel.IntermediateLabel(result) + "…", () => SaveCopyAsync(intermediate));
-        else if (NativeJson.Str(result, "transparent_file") is { } transparent)
+        else if (NativeJson.Str(result, "transparent_file") is { Length: > 0 } transparent)
             Make("Transparent (best-effort)…", () => SaveCopyAsync(transparent));
         // Quiet, last, and red only in its text: history entry and
         // the actual PNG, one confirmation (panhead2016, 2026-12-14).
@@ -3480,43 +4169,317 @@ public sealed class NativeMainForm : Form
                     && NativeJson.Str(result, "intermediate_file") is { Length: > 0 }),
                 danger: true);
 
+        if (actions.Tag is List<(string, Func<Task>, bool)> recorded) card.Actions = recorded;
+        card.TitleText = cardTitle; card.MetaText = fullMeta; card.FileName = file;
+        // E1 card words: "Ultrawide wallpaper" over "3754 × 1056 · Qwen".
+        // The full record stays in TitleText/MetaText for the full-size view.
+        string outputKey = NativeJson.Str(result, "output") ?? NativeJson.Str(result, "preset") ?? "";
+        title.Text = kind == "extend" ? outputKey switch
+        {
+            "iphone" => "iPhone wallpaper", "ipad" => "iPad wallpaper",
+            "ultrawide" => "Ultrawide wallpaper", "mac" => "Mac wallpaper",
+            "3840" => "3840 × 2160 wallpaper", "2560" => "2560 × 1440 wallpaper",
+            "1920" => "1920 × 1080 wallpaper", _ => "Wallpaper",
+        } : cardTitle.Split('·')[0].Trim();
+        string model = NativeJson.Str(result, "model") ?? "";
+        string shortModel = model.Contains("Qwen") ? "Qwen"
+            : model.Contains("Klein") ? "Klein"
+            : model.Contains("FLUX") ? "FLUX Fill"
+            : model.Contains("RealESRGAN") ? "RealESRGAN"
+            : model.Contains("Remacri") ? "Remacri"
+            : model.Contains("BiRefNet") ? "BiRefNet" : model;
+        meta.Text = string.Join(" · ", new[] { final, shortModel }.Where(v => v != ""));
+        card.DisplayTitle = title.Text;
+        card.Kind = kind; card.Result = result; card.Before = before; card.Picture = picture;
+        card.Favorite = _favorites.Contains(file) || (resultId != null && _favorites.Contains(resultId));
+        // F1b: five main buttons on the tile, plus ···.  Every one is
+        // the same recorded work the old inspector and right-click
+        // menu ran; Before/after is simply not built when there is no
+        // before picture, and LayoutCard reflows the two rows.
+        var tile = new List<(string Label, Func<Task>? Work)>();
+        Func<Task>? Recorded(string text) =>
+            card.Actions.FirstOrDefault(a => a.Text == text).Work;
+        tile.Add(("Upscale", Recorded("Upscale")));
+        if (Recorded("Before / after") is { } compare) tile.Add(("Before/after", compare));
+        tile.Add(("Open folder", Recorded("Open output folder")));
+        tile.Add(("Save a copy", Recorded("Save a copy…")));
+        tile.Add(("Use as next input", Recorded("Use as next input")));
+        tile.Add(("···", null));
+        for (int i = 0; i < tile.Count; i++)
+        {
+            var (label, work) = tile[i];
+            var b = NativeUi.Button(label);
+            b.AutoSize = false;   // or WinForms snaps the row height back and rows overlap
+            b.Name = $"tile-{i}";
+            if (label == "Upscale") b.BackColor = Theme.Surface2;
+            if (work == null)
+                b.Click += (_, _) => { _selectedCard = card; ShowTileMenu(card, b); };
+            else
+                b.Click += async (_, _) =>
+                {
+                    _selectedCard = card;
+                    try { await work(); }
+                    catch (Exception e) { Status(e.Message); }
+                };
+            card.Controls.Add(b);
+        }
         card.Controls.Add(picture);
         card.Controls.Add(actions);
         card.Controls.Add(meta);
         card.Controls.Add(title);
-        _results.Controls.Add(card);
-        // The latest 60 cards stay on screen; every PNG and every
-        // history entry stays regardless.  A 2,000-photo batch must
-        // not become 2,000 live picture controls.
+        // The picture is the View button.  No inspector, no right-click
+        // menu: right-clicking a tile does nothing at all.
+        picture.Click += (_, _) => { _selectedCard = card; ShowFullSize(card); };
+        card.Click += (_, _) => _selectedCard = card;
+        title.Click += (_, _) => _selectedCard = card;
+        meta.Click += (_, _) => _selectedCard = card;
+        return new ResultCardParts(card, picture, meta, file);
+    }
+
+    private void AddResult(JsonObject result, BeforeSource? before, string routeKind)
+    {
+        _resultsEmpty.Visible = false;
+        // One result, one card: a file handed back again -- a
+        // resumed job returning what launch already restored, a
+        // poll racing the restore -- replaces the card it finds
+        // instead of doubling it, so the fresh card (with this
+        // session's before picture) stands under its own run.
+        var keys = NativeHistoryRestore.IdentityKeys(result);
+        if (keys.Length > 0)
+            foreach (var same in _results.Controls.OfType<NativeCard>()
+                         .Where(c => NativeHistoryRestore.SameResult(c.Identity, keys)).ToList())
+            {
+                _results.Controls.Remove(same);
+                same.Dispose();
+            }
+        var parts = BuildResultCard(result, before, routeKind);
+        parts.Card.IsNew = true;
+        _selectedCard = parts.Card;
+        _results.Controls.Add(parts.Card);
+        _results.Controls.SetChildIndex(parts.Card, _results.Controls.GetChildIndex(_resultsEmpty) + 1);
+        RemoveProgressTile();
+        ShowComplete(parts.Card);
+        TrimResultCards();
+        // Add-one/trim-one leaves the control count unchanged, so
+        // the geometry key alone would wrongly skip restacking and
+        // leave the newest card unplaced.
+        _resultsLayoutKey = null;
+        LayoutRight();
+        _resultsScroll.SyncScrollbars(0);
+        _ = LoadCardThumbAsync(parts, fullFallback: true);
+    }
+
+    /// The latest 60 cards stay on screen; every PNG and every
+    /// history entry stays regardless.  A 2,000-photo batch must
+    /// not become 2,000 live picture controls.
+    private void TrimResultCards()
+    {
+        // Newest first, so the oldest cards are at the end.
         foreach (var old in _results.Controls.OfType<NativeCard>()
-                     .Take(NativeResultCard.CardsToTrim(
+                     .TakeLast(NativeResultCard.CardsToTrim(
                          _results.Controls.OfType<NativeCard>().Count())).ToList())
         {
             _results.Controls.Remove(old);
             old.Dispose();
         }
-        // Add-one/trim-one leaves the control count unchanged, so
-        // the geometry key alone would wrongly skip restacking and
-        // leave the newest card unplaced.
-        _resultsLayoutKey = null;
-        LayoutRight(); // sizes the card, stacks it, grows the scroll area
-        ScrollResults();
+        PruneRestoredHeading();
+    }
 
-        _ = Task.Run(async () =>
+    /// The Earlier results heading stands only while an earlier
+    /// result does: trimmed or deleted away, it must not be left
+    /// titling this session's own work.
+    private void PruneRestoredHeading()
+    {
+        if (_results.Controls.OfType<NativeCard>().Any(c => c.Restored)) return;
+        foreach (var heading in _results.Controls.Cast<Control>()
+                     .Where(c => (string?)c.Tag == "restored-title").ToList())
         {
-            var bytes = await _api.ThumbAsync(file) ?? await _api.OutputAsync(file);
-            if (bytes == null) return;
-            var bitmap = NativeImages.Decode(bytes);
-            if (bitmap == null) return;
-            bool transparent = NativeImages.HasTransparency(bitmap);
-            if (!IsDisposed)
-                BeginInvoke(() =>
-                {
-                    if (!picture.IsDisposed) picture.SetImage(bitmap, transparent);
-                    else bitmap.Dispose();
-                });
-            else bitmap.Dispose();
+            _results.Controls.Remove(heading);
+            heading.Dispose();
+        }
+    }
+
+    /// One card's preview, decoded and judged for real transparency
+    /// off the UI thread.  A session card may fall back to the
+    /// full-size file; a restored block never does -- 60 full-size
+    /// PNGs because a thumbnail failed is the hang launch must not
+    /// have.  No preview is said on the card itself, never left as
+    /// a silent blank well.
+    private async Task LoadCardThumbAsync(ResultCardParts parts, bool fullFallback)
+    {
+        var bytes = await _api.ThumbAsync(parts.File)
+            ?? (fullFallback ? await _api.OutputAsync(parts.File) : null);
+        var shown = bytes == null ? (Bitmap: (Bitmap?)null, Transparent: false)
+            : await Task.Run(() =>
+            {
+                var bitmap = NativeImages.Decode(bytes);
+                return (Bitmap: bitmap,
+                    Transparent: bitmap != null && NativeImages.HasTransparency(bitmap));
+            });
+        if (IsDisposed || !IsHandleCreated) { shown.Bitmap?.Dispose(); return; }
+        BeginInvoke(() =>
+        {
+            if (parts.Picture.IsDisposed) { shown.Bitmap?.Dispose(); return; }
+            if (shown.Bitmap != null)
+            {
+                parts.Picture.SetImage(shown.Bitmap, shown.Transparent);
+                return;
+            }
+            parts.Meta.Text += "  ·  Preview could not be loaded — the file may be corrupt or gone.";
+            _resultsLayoutKey = null;   // the card grew a line; restack once
+            LayoutRight();
         });
+    }
+
+    /// History back into the pane at launch (1.6.2), off the launch
+    /// path: one /history read (bounded retries for a backend still
+    /// settling, then a plain line and the empty pane History itself
+    /// can still fill), the selection judged off the UI thread, and
+    /// the whole block built and laid out in one pass -- never a
+    /// card, a relayout and a repaint per record.  Thumbnails follow
+    /// behind, newest first and three at a time, so the cards on
+    /// screen fill first and a cold thumbnail cache is not 60
+    /// full-size decodes at once.
+    private async Task RestoreResultsAsync()
+    {
+        if (_restoreStarted) return;
+        _restoreStarted = true;
+        // Fetch, parse and selection all off the UI thread: 5,000
+        // records are megabytes of JSON, and parsing them where the
+        // window paints is a launch hang however few cards follow.
+        var (plan, failure) = await Task.Run(async () =>
+        {
+            for (int attempt = 1; ; attempt++)
+            {
+                try
+                {
+                    var data = await _api.GetAsync("/history");
+                    return (Plan: (NativeRestorePlan?)NativeHistoryRestore.Select(
+                        (NativeJson.Arr(data, "history") ?? new JsonArray())
+                            .OfType<JsonObject>()), Failure: (string?)null);
+                }
+                catch (Exception e)
+                {
+                    _log.Write("History restore failed: " + e.Message);
+                    if (attempt >= 3) return (Plan: null, Failure: e.Message);
+                    await Task.Delay(750 * attempt);
+                }
+            }
+        });
+        if (IsDisposed) return;
+        if (plan == null)
+        {
+            if (!_results.Controls.OfType<NativeCard>().Any())
+                Status("Earlier results could not be put back in this pane — History still has them. "
+                    + failure);
+            return;
+        }
+        if (plan.Cards.Count == 0) return;
+
+        // Built a few at a time with the window breathing between
+        // chunks, and none of them on screen yet: 60 cards is
+        // hundreds of controls, and launch must stay usable while
+        // they are made, then see them land in one layout pass.
+        var built = new List<(JsonObject Card, ResultCardParts Parts)>();
+        int seen = 0;
+        foreach (var card in plan.Cards)
+        {
+            try
+            {
+                built.Add((card, BuildResultCard(card,
+                    NativeHistoryRestore.StoredOriginalId(card) is { } stored
+                        ? new BeforeSource { StoredResultId = stored } : null,
+                    NativeJson.Str(card, "kind") ?? "result",
+                    NativeHistoryRestore.MetaLine(card), restored: true)));
+            }
+            catch (Exception e)
+            {
+                // One damaged record costs its own card, never the pane.
+                _log.Write("History restore skipped a card: " + e.Message);
+            }
+            if (++seen % 10 == 0) await Task.Yield();
+            if (IsDisposed) return;
+        }
+        // Whatever this session made while History was loading or
+        // the cards were building outranks the restore: its cards
+        // stay, a restored twin of one is dropped, and the block is
+        // cut to the room the pane's own cap leaves, newest kept.
+        var existing = _results.Controls.OfType<NativeCard>().ToList();
+        var keep = _historyCleared ? new List<(JsonObject Card, ResultCardParts Parts)>()
+            : built.Where(b => !existing.Any(e => NativeHistoryRestore.SameResult(
+                  e.Identity, b.Parts.Card.Identity))
+              && !b.Parts.Card.Identity.Any(_removedResults.Contains)).ToList();
+        int room = NativeResultCard.MaxCards - existing.Count;
+        if (room > 0 && keep.Count > room) keep = keep.Take(room).ToList();   // newest kept
+        else if (room <= 0) keep.Clear();
+        foreach (var dropped in built.Except(keep)) dropped.Parts.Card.Dispose();
+        built = keep;
+        if (built.Count == 0) return;
+        plan = plan with { Cards = built.Select(b => b.Card).ToList() };
+        var parts = built.Select(b => b.Parts).ToList();
+
+        bool hadSession = _results.Controls.Cast<Control>()
+            .Any(c => !ReferenceEquals(c, _resultsEmpty) && c.Visible);
+        int scrollY = _resultsScroll.ScrollY;
+        _resultsEmpty.Visible = false;
+        // E1: no "Earlier results" heading in the grid -- the header
+        // already says latest 60 restored.  A skipped-missing count is
+        // the one fact worth surfacing, in that same subline.
+        if (plan.MissingSkipped > 0) _resultsSub.Text = plan.Note;
+        var block = new List<Control>();
+        block.AddRange(parts.Select(p => (Control)p.Card));
+        _results.SuspendLayout();
+        try
+        {
+            _results.Controls.AddRange(block.ToArray());
+            // Newest first overall: this session's cards (newest)
+            // stay on top, the restored block goes below them,
+            // itself newest first down to oldest at the bottom.
+            int at = _results.Controls.Cast<Control>()
+                .Where(c => !ReferenceEquals(c, _resultsEmpty) && !block.Contains(c))
+                .Select(c => _results.Controls.GetChildIndex(c))
+                .DefaultIfEmpty(_results.Controls.GetChildIndex(_resultsEmpty)).Max() + 1;
+            for (int i = 0; i < block.Count; i++)
+                _results.Controls.SetChildIndex(block[i], at + i);
+        }
+        finally { _results.ResumeLayout(false); }
+        _resultsLayoutKey = null;
+        LayoutRight();   // one pass for the whole block
+        // Restored block lands below session work, so the view
+        // does not move; with no session work the newest restored
+        // result is top-left and the pane starts at the top.
+        _resultsScroll.SyncScrollbars(hadSession ? scrollY : 0);
+
+        using var gate = new SemaphoreSlim(3);
+        await Task.WhenAll(parts.Select(async part =>   // newest thumbnails first
+        {
+            await gate.WaitAsync();
+            try { await LoadCardThumbAsync(part, fullFallback: false); }
+            finally { gate.Release(); }
+        }));
+    }
+
+    /// Remove record only / Clear history list, on the pane's side:
+    /// restored cards for records that are gone go (this session's
+    /// own cards stay -- they were never History's to title), and a
+    /// restore still loading is told, so it cannot put them back.
+    private void HistoryRecordRemoved(string? id)
+    {
+        if (id == null) _historyCleared = true;
+        else _removedResults.Add("id:" + id.Trim().ToLowerInvariant());
+        foreach (var card in _results.Controls.OfType<NativeCard>()
+                     .Where(c => c.Restored && (id == null
+                         || c.Identity.Any(_removedResults.Contains))).ToList())
+        {
+            _results.Controls.Remove(card);
+            card.Dispose();
+        }
+        PruneRestoredHeading();
+        if (!_results.Controls.Cast<Control>()
+                .Any(c => !ReferenceEquals(c, _resultsEmpty) && c.Visible))
+            _resultsEmpty.Visible = true;
+        _resultsLayoutKey = null;
+        LayoutRight();
     }
 
     /// Delete one finished result everywhere it lives, in one
@@ -3547,12 +4510,27 @@ public sealed class NativeMainForm : Form
             return false;
         }
         int scrollY = _resultsScroll.ScrollY;
-        foreach (var card in _results.Controls.OfType<NativeCard>()
-                     .Where(c => (string?)c.Tag == file).ToList())
+        _removedResults.Add(!string.IsNullOrWhiteSpace(historyId)
+            ? "id:" + historyId!.Trim().ToLowerInvariant()
+            : "file:" + file.Trim().ToLowerInvariant());
+        // This record's card, by id when one is known: a same-named
+        // card from another folder is a different result and stays.
+        // The name fallback is only for a card with no id at all --
+        // with an id known and no card matching it, the same-named
+        // card on screen is the other folder's (review, 2026-12-16).
+        var doomed = _results.Controls.OfType<NativeCard>()
+            .Where(c => !string.IsNullOrWhiteSpace(historyId)
+                && c.Identity.Contains("id:" + historyId!.Trim().ToLowerInvariant()))
+            .ToList();
+        if (doomed.Count == 0 && string.IsNullOrWhiteSpace(historyId))
+            doomed = _results.Controls.OfType<NativeCard>()
+                .Where(c => (string?)c.Tag == file).ToList();
+        foreach (var card in doomed)
         {
             _results.Controls.Remove(card);
             card.Dispose();
         }
+        PruneRestoredHeading();
         if (!_results.Controls.OfType<NativeCard>().Any()
             && !_results.Controls.Cast<Control>().Any(c => (string?)c.Tag == "failure"))
         {
@@ -3598,9 +4576,48 @@ public sealed class NativeMainForm : Form
     {
         var file = NativeJson.Str(result, "file") ?? "";
         Status("Loading the full-size result for before / after…");
+        var final = NativeJson.Size(result["final_file_resolution"]);
+        Rectangle? placement = null;
+        byte[]? storedBytes = null;
+        if (before.StoredResultId is { } storedId)
+        {
+            // A restored wallpaper (1.6.2): the stored original and
+            // the exact rectangle it sat in, both from the backend's
+            // verified manifest.  Either one unverifiable is a plain
+            // refusal -- a divider at a guessed rectangle would lie
+            // about the seam this dialog exists to judge.
+            JsonObject stored;
+            try { stored = await _api.GetAsync("/result-data/" + storedId + "/original"); }
+            catch (Exception e)
+            {
+                Status("The stored original could not be loaded, so before / after was not guessed. "
+                    + e.Message);
+                return;
+            }
+            if (NativeHistoryRestore.VerifiedPlacement(stored, final) is not { } rect)
+            {
+                Status("The stored original's exact rectangle could not be verified for this file, so before / after was not guessed.");
+                return;
+            }
+            placement = new Rectangle(rect.X, rect.Y, rect.W, rect.H);
+            try
+            {
+                storedBytes = NativeJson.Str(stored, "image_base64") is { } b64
+                    ? Convert.FromBase64String(b64) : null;
+            }
+            catch { storedBytes = null; }
+        }
         var bytes = await _api.OutputAsync(file);
         using var after = bytes == null ? null : NativeImages.Decode(bytes);
-        var beforeBytes = before.Bytes
+        if (before.StoredResultId != null && after != null && final is { } recorded
+            && (after.Width, after.Height) != (recorded.W, recorded.H))
+        {
+            // The file was resized or replaced in place since it was
+            // recorded: the stored rectangle no longer describes it.
+            Status("This file's size no longer matches its recorded frame, so before / after was not guessed.");
+            return;
+        }
+        var beforeBytes = storedBytes ?? before.Bytes
             ?? (before.Path != null && File.Exists(before.Path)
                 ? await File.ReadAllBytesAsync(before.Path) : null);
         // Exact size, WebP included, so the divider crosses the real seam.
@@ -3610,12 +4627,10 @@ public sealed class NativeMainForm : Form
             Status("Before / after needs both images decodable here — one of them is not (it may be corrupt, too large to preview, or the file moved).");
             return;
         }
-        Rectangle? placement = null;
-        if (NativeJson.Obj(result, "source_placement") is { } p)
+        if (placement == null && NativeJson.Obj(result, "source_placement") is { } p)
             placement = new Rectangle(
                 NativeJson.Int(p, "x") ?? 0, NativeJson.Int(p, "y") ?? 0,
                 NativeJson.Int(p, "width") ?? 0, NativeJson.Int(p, "height") ?? 0);
-        var final = NativeJson.Size(result["final_file_resolution"]);
         // Transparency from the full-size pictures themselves, off
         // the UI thread, once.  With an Extend placement the after
         // picture covers the whole frame, so only its transparency
@@ -3768,6 +4783,7 @@ public sealed class NativeMainForm : Form
         _status.ForeColor = status == "error" ? NativeUi.Bad : Theme.Text;
         _progressBar.Set(percent, indeterminate, status == "done",
             failed: status == "error");
+        _progressTile?.Set(indeterminate ? 0 : percent ?? 0, status == "error" ? "Failed" : headline);
         RelayoutRightIfGeometryChanged();
     }
 
@@ -3912,7 +4928,7 @@ public sealed class NativeMainForm : Form
         if (_steps.Text.Trim() != ""
             && (!int.TryParse(_steps.Text.Trim(), out var steps) || steps < 10 || steps > 60))
             return "Steps must be between 10 and 60, or blank for auto.";
-        if (SelectedKey(_upscaleScale) == "custom" && _tool == "upscale"
+        if (_upscaleScale == "custom" && _tool == "upscale"
             && (!int.TryParse(_upscaleWidth.Text.Trim(), out var w) || w < 16))
             return "Custom upscale width must be a whole number of pixels (16 or more).";
         return null;
@@ -3946,7 +4962,7 @@ public sealed class NativeMainForm : Form
         if (_routeError != null || _route == null) return;
         var routeKind = NativeJson.Str(_route, "route") ?? "";
         var prompt = _prompt.Text;
-        // Just the logo is not in RequiresPrompt: a blank box is the
+        // Cut out a logo is not in RequiresPrompt: a blank box is the
         // one-press run, and the route above already refused a
         // missing image or batch.
         if (NativeTasks.RequiresPrompt(routeKind) && prompt.Trim() == "")
@@ -3989,13 +5005,14 @@ public sealed class NativeMainForm : Form
             {
                 "mask_edit" => "Paint an area",
                 "upscale" => "Upscale",
-                "logo" => "Just the logo",
+                "logo" => "Cut out a logo",
                 "background" => "Remove background",
-                "extend" => "Make wallpaper",
-                "edit" => "Edit image",
-                "create" => "Create image",
+                "extend" => "Wallpaper",
+                "edit" => "Edit",
+                "create" => "Create",
                 var k => char.ToUpperInvariant(k[0]) + k[1..],
             };
+            AddProgressTile(label);
             AddRunTitle(label + "  ·  "
                 + (prompt.Trim() != "" ? ShortPrompt(prompt)
                     : routeKind == "extend" ? "(background only)"
@@ -4048,6 +5065,7 @@ public sealed class NativeMainForm : Form
                 : routeKind == "extend" ? "(background only)"
                 : routeKind == "logo" ? "(no extra instructions)" : "(no prompt needed)"));
 
+        AddProgressTile("Batch", plans.Count);
         _batchRunning = true;
         _cancelCurrent = false; _cancelAll = false; _pauseAfterCurrent = false;
         SetRunning(true, batch: true);
@@ -4287,6 +5305,7 @@ public sealed class NativeMainForm : Form
             _go.Enabled = _routeError == null;
             RenderQueue();
             PersistBatch();
+            RemoveProgressTile();
         }
         int waiting = _batch.Count(i => i.Status is "queued" or "running" or "cancelled");
         var message = $"Batch {(_cancelAll ? "stopped" : _pauseAfterCurrent ? "paused" : "finished")}: {done} photos done"
@@ -4316,6 +5335,271 @@ public sealed class NativeMainForm : Form
         _zipButton.Text = files > 0 ? $"Download all ZIP ({files} files)" : "Download all ZIP";
     }
 
+    // ---- PanGen 2.0 shell ---------------------------------------------------
+    private void ShowSettings()
+    {
+        using var d = new Form();
+        NativeUi.StyleDialog(d, "Settings", 520, 460);
+        var anim = new PanToggle("Animations") { On = PanMotion.Enabled };
+        var sound = new PanToggle("Completion sound") { On = PanMotion.Sound };
+        var note = NativeUi.Text("Animations: the Complete! banner fades out; hover and press change colour only, nothing moves. Sound: a little sizzle when an image finishes (on by default). Output folder is in the toolbar; models and storage are under Models.", 9.5f, muted: true);
+        var close = NativeUi.Button("Done", primary: true);
+        close.Click += (_, _) => d.Close();
+        d.Controls.AddRange(new Control[] { anim, sound, note, close });
+        void Layout()
+        {
+            // Measured at the real DPI: fixed 96-DPI boxes clipped
+            // this note and both toggles at 150/200%.
+            int m = Ui.Px(d, 24), w = Math.Max(Ui.Px(d, 220), d.ClientSize.Width - m * 2);
+            int y = m;
+            anim.SetBounds(m, y, Math.Min(w, Ui.Px(d, 420)), Ui.Px(d, 52));
+            y += Ui.Px(d, 64);
+            sound.SetBounds(m, y, Math.Min(w, Ui.Px(d, 420)), Ui.Px(d, 52));
+            y += Ui.Px(d, 68);
+            y += FitLabel(note, w, m, y) + Ui.Px(d, 16);
+            var closeSize = Ui.ButtonSize(close, w);
+            close.SetBounds(m, y, closeSize.Width, Math.Max(Ui.Px(d, 44), closeSize.Height));
+        }
+        d.Resize += (_, _) => Layout(); Layout();
+        anim.OnChanged += (_, _) => { PanMotion.Enabled = anim.On; ScheduleUiState(); };
+        sound.OnChanged += (_, _) => { PanMotion.Sound = sound.On; ScheduleUiState(); };
+        d.ShowDialog(this);
+    }
+
+    private void ApplyResultFilter()
+    {
+        // Favorites only. There is no results search state to clear:
+        // it was never persisted, and removing the bar removes the
+        // filter with it, so no tile can stay hidden by old text.
+        foreach (var card in _results.Controls.OfType<NativeCard>())
+            card.Visible = !_favoritesOnly.On || card.Favorite;
+        _resultsLayoutKey = null;
+        LayoutRight();
+    }
+
+    private void ToggleFavorite(NativeCard card)
+    {
+        card.Favorite = !card.Favorite;
+        if (card.Favorite) _favorites.Add(card.FileName); else _favorites.Remove(card.FileName);
+        PanFavorites.Save(_root, _favorites);
+        card.Invalidate();
+        ApplyResultFilter();
+    }
+
+    private void AddProgressTile(string label, int queued = 0)
+    {
+        RemoveProgressTile();
+        _resultsEmpty.Visible = false;
+        _progressTile = new PanProgressTile { Label = label + "…" };
+        _results.Controls.Add(_progressTile);
+        _results.Controls.SetChildIndex(_progressTile, _results.Controls.GetChildIndex(_resultsEmpty) + 1);
+        for (int i = 1; i < Math.Min(queued, 12); i++)
+        {
+            var q = new PanProgressTile { Queued = true, Label = "Waiting" };
+            _queuedTiles.Add(q); _results.Controls.Add(q);
+            _results.Controls.SetChildIndex(q, _results.Controls.GetChildIndex(_progressTile) + i);
+        }
+        _resultsLayoutKey = null; LayoutRight(); _resultsScroll.SyncScrollbars(0);
+    }
+
+    private void RemoveProgressTile()
+    {
+        if (_progressTile != null) { _results.Controls.Remove(_progressTile); _progressTile.Dispose(); _progressTile = null; }
+        foreach (var q in _queuedTiles) { _results.Controls.Remove(q); q.Dispose(); }
+        _queuedTiles.Clear();
+        _resultsLayoutKey = null;
+    }
+
+    /// The green Complete! banner.  Images landing in one burst (a
+    /// job's attempts, a batch's frames) share one banner that counts
+    /// them and names the latest, and the sizzle plays once a burst
+    /// rather than once a file; a photo finishing minutes later gets
+    /// its own.  The taskbar still flashes, the NEW badge stays, and
+    /// errors keep their own banner and progress line below.
+    private void ShowComplete(NativeCard card)
+    {
+        _completeCount = _complete.Visible ? _completeCount + 1 : 1;
+        _completeCard = card;
+        string size = NativeJson.SizeText(card.Result?["final_file_resolution"]).Replace("x", " × ");
+        string name = card.DisplayTitle != "" ? card.DisplayTitle
+            : card.TitleText.Split('·')[0].Trim();
+        _complete.Detail = (_completeCount > 1
+                ? $"{_completeCount} images finished  ·  latest {name}"
+                : $"{name} finished")
+            + (size != "" ? $"  ·  {size}" : "")
+            + "  ·  saved to your output folder";
+        _complete.Fade = 1.0;
+        _complete.Visible = true;
+        _completeFade.Stop();
+        _completeTimer.Stop(); _completeTimer.Start();
+        PanTaskbar.Flash(this);
+        long now = Environment.TickCount64;
+        if (now - _completeSoundAt > 2500) { _completeSoundAt = now; PanTaskbar.Sizzle(); }
+        _complete.Invalidate();
+        LayoutRight();
+    }
+
+    private void HideComplete()
+    {
+        _completeTimer.Stop(); _completeFade.Stop();
+        _complete.Visible = false;
+        _completeCount = 0;
+        LayoutRight();
+    }
+
+    private async Task UpscaleChoiceAsync(string file, string? resultId, (int W,int H)? size)
+    {
+        bool wide = size is { W: > 0, H: > 0 } s && s.W >= s.H * 2;
+        using var d = new Form();
+        NativeUi.StyleDialog(d, "Upscale", 420, wide ? 330 : 280);
+        var title = NativeUi.Text("How big?", 13f, bold: true);
+        d.Controls.Add(title);
+        string? pick = null;
+        int y = 0;
+        foreach (var (key,label) in wide
+            ? new[] { (NativeUpscale.Ultrawide7680,"7680 × 2160 (exact ultrawide)"), ("2","2x"), ("4","4x") }
+            : new[] { ("2","2x"), ("4","4x") })
+        {
+            var b = NativeUi.Button(label, primary: key == (wide ? NativeUpscale.Ultrawide7680 : "2"));
+            b.Click += (_, _) => { pick = key; d.Close(); };
+            d.Controls.Add(b);
+        }
+        var note = NativeUi.Text("Uses the full-resolution original PanGen saved, when it has one; otherwise the finished pixels, said plainly before you run it.", 9f, muted:true);
+        d.Controls.Add(note);
+        void LayoutChoice()
+        {
+            int m = Ui.Px(d, 24);
+            int w = Math.Max(Ui.Px(d, 240), d.ClientSize.Width - m * 2);
+            y = m;
+            y += FitLabel(title, w, m, y) + Ui.Px(d, 14);
+            foreach (var b in d.Controls.OfType<Button>())
+            {
+                int bh = Math.Max(Ui.Px(d, 46), Ui.ButtonSize(b, w).Height);
+                b.SetBounds(m, y, Math.Min(w, Ui.Px(d, 360)), bh);
+                y += bh + Ui.Px(d, 10);
+            }
+            FitLabel(note, w, m, y + Ui.Px(d, 4));
+        }
+        d.Resize += (_, _) => LayoutChoice();
+        LayoutChoice();
+        d.ShowDialog(this);
+        if (pick == null) return;
+        await UseAsInputAsync(file, resultId);
+        if (_input?.OutputFile != file) return;
+        await SelectTaskAsync("upscale");
+        _applying = true;
+        try { _upscaleScale = ValidPill(_upscaleScaleButtons, pick, "2"); } finally { _applying = false; }
+        _upscaleChoice.MarkExplicit(UpscaleContext());
+        UpdateToolUi(); await RefreshRouteAsync();
+        Status("Ready to upscale — press Generate.");
+    }
+
+    /// The ··· menu: everything the old inspector and right-click
+    /// menu held that is not already a tile button, in the mockup's
+    /// order.  The logo intermediate / best-effort transparent save
+    /// is there only when that file really exists for this result,
+    /// and Delete sits under its own line.
+    private void ShowTileMenu(NativeCard card, Control anchor)
+    {
+        _selectedCard = card;
+        string file = card.FileName;
+        string? rid = NativeJson.Str(card.Result, "result_id") is { Length: > 0 } r
+            ? r : NativeJson.Str(card.Result, "history_id");
+        var items = new List<PanMenuItem>
+        {
+            new("Make another size", async () =>
+            {
+                await UseAsInputAsync(file, rid);
+                if (_input?.OutputFile == file)
+                { await SelectTaskAsync("wallpaper"); Status("Pick a size, then press Generate."); }
+            }),
+            new("Edit this", async () =>
+            {
+                await UseAsInputAsync(file, rid);
+                if (_input?.OutputFile == file) await SelectTaskAsync("edit");
+            }),
+            new(card.Favorite ? "Unfavorite" : "Favorite",
+                () => { ToggleFavorite(card); return Task.CompletedTask; }),
+        };
+        if (card.Actions.FirstOrDefault(a => a.Text == "Set as wallpaper").Work is { } wallpaper)
+            items.Add(new PanMenuItem("Set as wallpaper", wallpaper));
+        items.Add(new PanMenuItem("Copy image", async () =>
+        {
+            var bytes = await _api.OutputAsync(file);
+            var bmp = bytes == null ? null : NativeImages.Decode(bytes);
+            if (bmp != null) Clipboard.SetImage(bmp);
+            Status(bmp != null ? "Copied." : "Could not copy that image.");
+        }));
+        // Conditional, exactly as recorded when the tile was built:
+        // a logo's opaque intermediate, or a best-effort transparent
+        // companion.  Neither exists for an ordinary result.
+        foreach (var (text, work, _) in card.Actions.Where(a =>
+                     a.Text is not ("Use as next input" or "Upscale" or "Before / after"
+                         or "Set as wallpaper" or "Open output folder" or "Save a copy…" or "Delete")))
+            items.Add(new PanMenuItem(text, work));
+        items.Add(new PanMenuItem("Details",
+            () => { ShowFullSize(card); return Task.CompletedTask; }));
+        var del = card.Actions.FirstOrDefault(a => a.Text == "Delete");
+        if (del.Text != null)
+            items.Add(new PanMenuItem("Delete", del.Work, Danger: true, SeparatorBefore: true));
+        PanTileMenu.Show(this, anchor, items, e => Status(e.Message));
+    }
+
+    /// Clicking the picture (or Spacebar, or Details): the image as
+    /// big as the window allows, its details underneath, and no
+    /// duplicate action buttons -- the tile behind it holds those.
+    private void ShowFullSize(NativeCard card)
+    {
+        _selectedCard = card;
+        using var d = new Form();
+        Theme.Style(d);
+        d.Text = card.DisplayTitle != "" ? card.DisplayTitle : "Result";
+        d.StartPosition = FormStartPosition.CenterParent;
+        d.ShowInTaskbar = false;
+        d.KeyPreview = true;
+        d.KeyDown += (_, e) =>
+        { if (e.KeyCode is Keys.Escape or Keys.Space) { e.Handled = true; d.Close(); } };
+        var work = Screen.FromControl(this).WorkingArea;
+        d.ClientSize = new Size(
+            Math.Clamp(ClientSize.Width * 88 / 100, D(700), work.Width - D(60)),
+            Math.Clamp(ClientSize.Height * 92 / 100, D(560), work.Height - D(60)));
+        var title = new PanLineLabel(card.TitleText) { Fill = Theme.Bg, Font = DF(34, bold: true) };
+        var meta = NativeUi.Text(card.MetaText, muted: true);
+        meta.Font = DF(25);
+        meta.TextAlign = ContentAlignment.TopLeft;
+        var pic = new NativeImagePreview { BackColor = E1.PictureWell };
+        var close = NativeUi.Button("Close");
+        close.Font = DF(27, semibold: true);
+        close.Click += (_, _) => d.Close();
+        d.Controls.AddRange(new Control[] { title, pic, meta, close });
+        void Layout()
+        {
+            int m = D(44), w = Math.Max(D(360), d.ClientSize.Width - m * 2);
+            title.SetBounds(m, D(30), w - D(200), D(50));
+            close.SetBounds(m + w - D(180), D(24), D(180), D(66));
+            int metaH = Ui.MeasureHeight(meta, meta.Text, w);
+            int picY = D(104);
+            int picH = Math.Max(D(200), d.ClientSize.Height - picY - metaH - D(70));
+            pic.SetBounds(m, picY, w, picH);
+            meta.SetBounds(m, picY + picH + D(24), w, metaH);
+        }
+        d.Resize += (_, _) => Layout();
+        Layout();
+        string file = card.FileName;
+        d.Shown += (_, _) => _ = Task.Run(async () =>
+        {
+            // The finished file itself, not the thumbnail: this is the
+            // full-size view.  A file that is gone falls back to
+            // whatever thumbnail the backend still has.
+            var bytes = await _api.OutputAsync(file) ?? await _api.ThumbAsync(file);
+            var bmp = bytes == null ? null : NativeImages.Decode(bytes);
+            if (bmp != null && !d.IsDisposed && d.IsHandleCreated)
+                d.BeginInvoke(() => { if (!pic.IsDisposed) pic.SetImage(bmp); });
+            else bmp?.Dispose();
+        });
+        d.ShowDialog(this);
+    }
+
     // ---- drop panel ---------------------------------------------------------------
 
     private sealed class DropPanel : Control
@@ -4341,7 +5625,7 @@ public sealed class NativeMainForm : Form
         public void Show(Bitmap? bitmap, string? title, string? small)
         {
             _preview?.Dispose();
-            _preview = bitmap == null ? null : NativeImages.Scaled(bitmap, 520, 150);
+            _preview = bitmap == null ? null : NativeImages.Scaled(bitmap, 900, 300);
             // The scaled preview is what is shown, so it is what is
             // judged: a transparent pixel the downscale swallowed
             // could not have shown a checkerboard anyway.
@@ -4352,26 +5636,32 @@ public sealed class NativeMainForm : Form
 
         protected override void OnPaint(PaintEventArgs e)
         {
+            // E1 drop box: tidy dashed amber, image glyph, two lines.
             var g = e.Graphics;
             g.SmoothingMode = SmoothingMode.AntiAlias;
-            int Px(int v) => Ui.Px(this, v);
-            using (var bg = new SolidBrush(_dragging ? Theme.AccentSoft : Theme.Panel))
-                g.FillRoundedRectangle(bg, 0, 0, Width, Height, Px(18));
-            using (var pen = new Pen(_dragging ? Theme.Accent
-                       : _preview == null ? Color.FromArgb(92, 82, 128) : NativeUi.Line,
-                       Math.Max(1f, DeviceDpi / 72f))
-                   { DashStyle = _preview == null ? DashStyle.Dash : DashStyle.Solid })
-                g.DrawRoundedRectangle(pen, 1, 1, Width - 3, Height - 3, Px(18));
+            int Px(int v) => Ui.Px(this, v);   // logical = design / 2 here
+            double u = E1.Unit(this) ?? 1.0;
+            PanPaint.FillBackdrop(g, this);
+            PanPaint.Surface(g, ClientRectangle, PanPaint.Scale(this, 9f),
+                _dragging ? Theme.AccentSoft : E1.Inset, null);
+            using (var pen = new Pen(_preview == null || _dragging ? Theme.Accent : Theme.Line,
+                       Math.Max(1f, PanPaint.Scale(this, 1.5f))))
+            {
+                if (_preview == null) pen.DashPattern = new[] { 5.3f, 5.3f };
+                using var path = PanPaint.Path(
+                    new RectangleF(1, 1, Width - 2, Height - 2), PanPaint.Scale(this, 9f));
+                g.DrawPath(pen, path);
+            }
             if (_preview != null)
             {
-                using var font = Theme.Font(9f);
-                int caption = TextRenderer.MeasureText(g, "Ag", font).Height + Px(16);
-                int h = Math.Max(Px(40), Height - caption - Px(12));
-                var scale = Math.Min((double)(Width - Px(20)) / _preview.Width, (double)h / _preview.Height);
+                using var font = Theme.FontPx((float)(12.5 * u));
+                int caption = Px(30);
+                int h = Math.Max(Px(40), Height - caption - Px(14));
+                var scale = Math.Min((double)(Width - Px(24)) / _preview.Width, (double)h / _preview.Height);
                 int w = (int)(_preview.Width * scale), ph = (int)(_preview.Height * scale);
-                var rect = new Rectangle((Width - w) / 2, Px(7) + (h - ph) / 2, w, ph);
+                var rect = new Rectangle((Width - w) / 2, Px(10) + (h - ph) / 2, w, ph);
                 var oldClip = g.Clip;
-                using (var path = NativeProgressBar.Rounded(rect.X, rect.Y, rect.Width, rect.Height, Px(10)))
+                using (var path = NativeProgressBar.Rounded(rect.X, rect.Y, rect.Width, rect.Height, Px(6)))
                     g.SetClip(path);
                 if (_transparent) NativeImages.DrawCheckerboard(g, rect, Px(10));
                 g.InterpolationMode = InterpolationMode.HighQualityBicubic;
@@ -4384,31 +5674,31 @@ public sealed class NativeMainForm : Form
                 return;
             }
             var title = _title ?? "Drop an image or a whole folder here";
-            var small = _small ?? "Photos, screenshots and logos. Your photo is never cropped.";
-            using var big = Theme.Font(12.5f, bold: true);
-            using var little = Theme.Font(9.5f);
-            int tw = Width - Px(36), sw = Width - Px(52);
-            int th = Math.Clamp(TextRenderer.MeasureText(g, title, big, new Size(tw, 8192),
-                TextFormatFlags.WordBreak | TextFormatFlags.NoPrefix).Height, 1, Height);
-            int sh = Math.Clamp(TextRenderer.MeasureText(g, small, little, new Size(sw, 8192),
-                TextFormatFlags.WordBreak | TextFormatFlags.NoPrefix).Height, 1, Height);
-            int icon = Height >= Px(118) ? Px(38) : Px(28);
-            // The short batch drop area must still hold both lines:
-            // the icon gives up room first (rendered 2026-12-14, the
-            // small line sat on the dashed border).
-            icon = Math.Min(icon, Math.Max(Px(16), Height - Px(10) - th - Px(7) - sh - Px(10)));
-            int total = icon + Px(10) + th + Px(7) + sh;
-            int y = Math.Max(Px(4), (Height - total) / 2);
-            using (var soft = new SolidBrush(Theme.AccentSoft))
-                g.FillEllipse(soft, (Width - icon) / 2, y, icon, icon);
-            PanIcons.Draw(g, _title == null ? "drop" : "folder",
-                new Rectangle((Width - icon) / 2 + Px(8), y + Px(8), icon - Px(16), icon - Px(16)),
-                Theme.AccentText, Math.Max(1.4f, DeviceDpi / 64f));
-            y += icon + Px(10);
-            TextRenderer.DrawText(g, title, big, new Rectangle(Px(18), y, tw, th),
-                Theme.Text, TextFormatFlags.HorizontalCenter | TextFormatFlags.WordBreak | TextFormatFlags.NoPrefix);
-            TextRenderer.DrawText(g, small, little, new Rectangle(Px(26), y + th + Px(7), sw, sh),
-                Theme.Muted, TextFormatFlags.HorizontalCenter | TextFormatFlags.WordBreak | TextFormatFlags.NoPrefix);
+            var small = _small ?? "Your photo is never cropped.";
+            using var big = Theme.FontPx((float)(16.5 * u), semibold: true);
+            using var little = Theme.FontPx((float)(12.5 * u));
+            float cx = Width / 2f, cy = Height / 2f;
+            // The mockup's image glyph: 68x56 design, centred above the words.
+            using (var pen = new Pen(Theme.AccentText, Math.Max(1.2f, PanPaint.Scale(this, 2f)))
+                   { StartCap = LineCap.Round, EndCap = LineCap.Round, LineJoin = LineJoin.Round })
+            {
+                var r = new RectangleF(cx - Px(17), cy - Px(43), Px(34), Px(28));
+                using (var path = PanPaint.Path(r, PanPaint.Scale(this, 4f))) g.DrawPath(pen, path);
+                using (var dot = new SolidBrush(Theme.AccentText))
+                    g.FillEllipse(dot, cx - Px(11), cy - Px(38), Px(7), Px(7));
+                g.DrawLines(pen, new[]
+                {
+                    new PointF(cx - Px(15), cy - Px(17)), new PointF(cx - Px(3), cy - Px(29)),
+                    new PointF(cx + Px(4), cy - Px(23)), new PointF(cx + Px(9), cy - Px(28)),
+                    new PointF(cx + Px(15), cy - Px(17)),
+                });
+            }
+            TextRenderer.DrawText(g, title, big,
+                new Rectangle(Px(16), (int)cy - Px(4), Width - Px(32), Px(30)), Theme.Text,
+                TextFormatFlags.HorizontalCenter | TextFormatFlags.WordBreak | TextFormatFlags.NoPrefix);
+            TextRenderer.DrawText(g, small, little,
+                new Rectangle(Px(16), (int)cy + Px(22), Width - Px(32), Px(30)), Theme.Muted,
+                TextFormatFlags.HorizontalCenter | TextFormatFlags.WordBreak | TextFormatFlags.NoPrefix);
         }
     }
 }

@@ -17,41 +17,37 @@ using Microsoft.Win32;
 
 namespace LocalGenerator;
 
-/// PanGen's one visual language: deep charcoal-navy, panels lifted a
-/// step at a time, one quiet 1px line, and violet spent only where it
-/// means something (the primary action, the thing you picked, focus,
-/// progress).  Flat and calm on purpose -- no gradients, no glass, no
-/// decoration that does not help panhead2016 find a control.  The controls
-/// painted from these tokens live at the bottom of NativeApi.cs.
-///
-/// Contrast, checked rather than eyeballed: Text is 11.7-15.9:1 on every
-/// dark surface, Muted 6.3-8.5:1, AccentText 7.9:1 on AccentSoft, and
-/// even disabled button text stays around 6:1, so a greyed-out control
-/// reads as "not now", never as invisible.
+/// PanGen's one visual language (G1, chosen 2026-12-16): cast iron
+/// and amber, panels lifted a step at a time, one quiet 1px line, and
+/// amber spent only where it means something (the primary action, the
+/// thing you picked, focus, progress).  No other accent colour anywhere
+/// in the window, Setup, splash or dialogs.  Flat and calm on purpose.
+/// Exact G1 values: BG #171412, PANEL #1E1A17, CARD #26211D, CARD2
+/// #2E2822, BORDER #453B31, TEXT #F5F0E8, MUTED #BCAE9E, ACCENT #D98E32.
 public static class Theme
 {
     /// The window itself.
-    public static readonly Color Bg = Color.FromArgb(19, 21, 29);
+    public static readonly Color Bg = Color.FromArgb(23, 20, 18);
     /// Cards and large panels, one step off the window.
-    public static readonly Color Panel = Color.FromArgb(26, 29, 39);
+    public static readonly Color Panel = Color.FromArgb(30, 26, 23);
     /// Controls sitting on the window or on a panel: buttons, task cards.
-    public static readonly Color Surface = Color.FromArgb(33, 36, 50);
+    public static readonly Color Surface = Color.FromArgb(38, 33, 29);
     /// Hover, icon tiles, the progress track: one step above Surface.
-    public static readonly Color Surface2 = Color.FromArgb(42, 46, 62);
+    public static readonly Color Surface2 = Color.FromArgb(46, 40, 34);
     /// Text/combo fields and picture wells, inset rather than lifted.
-    public static readonly Color Field = Color.FromArgb(22, 24, 34);
+    public static readonly Color Field = Color.FromArgb(34, 29, 25);
     /// The one border colour.  Subtle, but a real edge on every surface.
-    public static readonly Color Line = Color.FromArgb(53, 58, 77);
-    public static readonly Color Text = Color.FromArgb(238, 239, 246);
-    public static readonly Color Muted = Color.FromArgb(172, 177, 195);
-    /// Violet for borders, icons, focus and progress.  The solid
-    /// primary-button violet is a shade deeper (NativeApi.cs), because
-    /// this one is tuned to be read ON dark, not to carry white text.
-    public static readonly Color Accent = Color.FromArgb(151, 116, 240);
-    /// Selected cards, chips and notes: a violet tint, not a purple block.
-    public static readonly Color AccentSoft = Color.FromArgb(48, 40, 76);
-    /// Text and icons on AccentSoft, and violet text anywhere dark.
-    public static readonly Color AccentText = Color.FromArgb(203, 187, 255);
+    public static readonly Color Line = Color.FromArgb(69, 59, 49);
+    public static readonly Color Text = Color.FromArgb(245, 240, 232);
+    public static readonly Color Muted = Color.FromArgb(188, 174, 158);
+    /// Amber for borders, icons, focus and progress.  The solid
+    /// primary-button amber is a shade deeper (NativeApi.cs), because
+    /// this one is tuned to be read ON dark, not to carry dark text.
+    public static readonly Color Accent = Color.FromArgb(217, 142, 50);
+    /// Selected cards, chips and notes: an amber tint, not an amber block.
+    public static readonly Color AccentSoft = Color.FromArgb(61, 42, 23);
+    /// Text and icons on AccentSoft, and amber text anywhere dark.
+    public static readonly Color AccentText = Color.FromArgb(240, 181, 107);
 
     // Segoe UI Variable where Windows really has it, Segoe UI otherwise.
     // Probed once against the installed families, per style: GDI+ sees
@@ -82,6 +78,36 @@ public static class Theme
     {
         try { return new Font(bold ? BoldFamily : RegularFamily, size, bold ? FontStyle.Bold : FontStyle.Regular); }
         catch { return new Font("Segoe UI", size, bold ? FontStyle.Bold : FontStyle.Regular); }
+    }
+
+    private static readonly string? SemiboldFamily = PickNamed("Segoe UI Semibold", "Segoe UI Variable Text Semibold");
+    private static string? PickNamed(params string[] wanted)
+    {
+        try
+        {
+            using var installed = new InstalledFontCollection();
+            foreach (var name in wanted)
+                foreach (var family in installed.Families)
+                    if (family.Name.Equals(name, StringComparison.OrdinalIgnoreCase)
+                        && family.IsStyleAvailable(FontStyle.Regular))
+                        return family.Name;
+        }
+        catch { }
+        return null;
+    }
+
+    /// Exact pixel size (E1 main window, NativeE1.cs).  Semibold where
+    /// Windows has it, bold otherwise -- the mockup's 600-weight labels.
+    public static Font FontPx(float px, bool bold = false, bool semibold = false)
+    {
+        try
+        {
+            if (semibold && SemiboldFamily != null)
+                return new Font(SemiboldFamily, px, FontStyle.Regular, GraphicsUnit.Pixel);
+            return new Font(bold || semibold ? BoldFamily : RegularFamily, px,
+                bold || semibold ? FontStyle.Bold : FontStyle.Regular, GraphicsUnit.Pixel);
+        }
+        catch { return new Font("Segoe UI", px, bold || semibold ? FontStyle.Bold : FontStyle.Regular, GraphicsUnit.Pixel); }
     }
 
     // The two pieces of window chrome WinForms will not theme for us:

@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # BETA-ONLY build, packages under packages/ in this beta tree: "PanGen.exe" (program + GUI installer + uninstaller
 # in one self-contained binary), copied out as
-# PanGen-Setup-1.7-beta.1.exe, plus PanGen-1.7-beta.1.zip.  This script
+# PanGen-Setup-2.0-beta.1.exe, plus PanGen-2.0-beta.1.zip.  This script
 # deliberately never writes the canonical PanGen-Setup.exe or
 # PanGen.zip -- stable stays stable.
 # VERSION here must match Logic.Version in Logic.cs; the C# tests pin it.
@@ -10,7 +10,7 @@
 # whatever app/wallpaper_app.py, *.bat, *.ps1 and README.md exist right now.
 #   ~/workspace/local-wallpaper-generator-amd-beta/windows/build.sh
 set -euo pipefail
-VERSION="1.7-beta.1"
+VERSION="2.0-beta.1"
 
 WIN="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 PROJECT="$(dirname "$WIN")"
@@ -67,7 +67,8 @@ files += sorted(project.glob("*.bat")) + sorted(project.glob("*.ps1"))
 files += sorted((project / "tests").glob("*.py"))
 win = project / "windows"
 files += sorted(win.glob("*.cs")) + sorted(win.glob("*.csproj"))
-files += [win / "build.sh", win / "icon.ico", win / "icon.png", win / "make_icon.py"]
+files += [win / "build.sh", win / "icon.ico", win / "icon.png", win / "make_icon.py",
+          win / "pangen-complete-sizzle.wav"]
 files += sorted((win / "tests").glob("*.cs")) + sorted((win / "tests").glob("*.csproj"))
 missing = [f for f in files if not f.exists()]
 if missing:

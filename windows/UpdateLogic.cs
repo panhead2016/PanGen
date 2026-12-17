@@ -142,9 +142,9 @@ public enum UpdateCheckKind { UpToDate, Available, Failed, BetaManual }
 /// worth a popup.  Failed is the network or GitHub itself -- silent
 /// on startup, said plainly when the check was asked for by hand.
 /// BetaManual is a newer stable release seen by a running beta:
-/// real news, never an in-place update.  1.7-beta.1 is already
-/// newer than stable 1.6/1.6.1, so those are UpToDate; a future
-/// stable 1.7/1.8 lands here instead of being downloaded over an
+/// real news, never an in-place update.  Stable releases older
+/// than 2.0-beta.1 are UpToDate; stable 2.0 itself and anything
+/// newer lands here instead of being downloaded over an
 /// AMD (or Nvidia beta) folder.
 public sealed record UpdateCheckResult(
     UpdateCheckKind Kind, UpdateRelease? Release = null, string? Error = null)

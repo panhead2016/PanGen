@@ -58,9 +58,11 @@ public sealed class InstallerForm : Form
     private readonly CheckBox _startMenu = Theme.Check("Start Menu shortcuts (including Uninstall)");
     private readonly Label _status = Theme.Label("", 12f, bold: true);
     private readonly Label _detail = Theme.Label("", 9.5f, muted: true);
-    private readonly ProgressBar _bar = new() { Minimum = 0, Maximum = 1000 };
+    private readonly NativeProgressBar _bar = new();
+    private readonly Button _logsButton = Theme.Button("Show logs");
+    private bool _logsShown;
     private readonly TextBox _logBox = new();
-    private readonly Button _primary = Theme.Button("Install", primary: true);
+    private readonly Button _primary = new PanPlayButton("Install", "skillet") { Primary = true };
     private readonly Button _secondary = Theme.Button("Close");
     private readonly System.Windows.Forms.Timer _folderTimer = new() { Interval = 500 };
 
@@ -77,6 +79,9 @@ public sealed class InstallerForm : Form
     private string? _progressGeometry;
     private string? _profileRestoredFor;
     private bool _packsTouched;
+    private string? _installedTickedFor;
+    private readonly Button _allModels = Theme.Button("All models");
+    private Panel _allRow = null!;
     // The install Setup registered last time (1.5.1), read once.
     // Its version is only ever claimed for that exact folder.
     private readonly RegisteredInstall? _registered = Install.Registered();
@@ -85,7 +90,7 @@ public sealed class InstallerForm : Form
     public InstallerForm()
     {
         Theme.Style(this);
-        Text = Logic.DisplayName + " Setup";
+        Text = Logic.AppName + " Setup";
         Ui.Window(this, 880, 800, 560, 480);
 
         _gpu = Install.DetectGpu();
@@ -176,6 +181,12 @@ public sealed class InstallerForm : Form
                         _browse.SetBounds(width - browseSize.Width, 0, browseSize.Width, height);
                         _folder.SetBounds(0, 0, Math.Max(S(160), width - browseSize.Width - S(12)), height);
                     }
+                    else if (c == _allRow)
+                    {
+                        var size = Ui.ButtonSize(_allModels, width);
+                        height = size.Height;
+                        _allModels.SetBounds(0, 0, Math.Min(size.Width, width), height);
+                    }
                     else if (c == _fluxRow)
                     {
                         var size = Ui.ButtonSize(_fluxPage, Math.Max(1, width - S(26)));
@@ -197,7 +208,12 @@ public sealed class InstallerForm : Form
             }
             var (tops, total) = LayoutLogic.Stack(stackRows, S(18), S(18));
             for (int i = 0; i < _rows.Count; i++)
-                _rows[i].Control.SetBounds(x, tops[i], width, heights[i]);
+                // The graphics-card select is capped and left-aligned;
+                // text rows and the folder path may use the column.
+                _rows[i].Control.SetBounds(x, tops[i],
+                    _rows[i].Control is ComboBox
+                        ? Math.Min(S(660), width) : width,
+                    heights[i]);
             _options.AutoScrollMinSize = new Size(0, total);
             _options.AutoScrollPosition = new Point(0,
                 Math.Clamp(scrollY, 0, Math.Max(0, total - _options.ClientSize.Height)));
@@ -218,8 +234,16 @@ public sealed class InstallerForm : Form
         _bar.SetBounds(x, y, width, S(20)); y += S(32);
         _detail.Width = width; ((ResponsiveLabel)_detail).FitHeight();
         _detail.SetBounds(x, y, width, _detail.Height); y += _detail.Height + S(12);
-        _logBox.SetBounds(x, y, width,
-            Math.Max(S(100), _progressPanel.ClientSize.Height - y - S(20)));
+        // Clean progress by default: status, bar and the byte line.
+        // The log itself lives behind Show logs (2026-12-16), and a
+        // failure opens it without being asked.
+        var logsSize = Ui.ButtonSize(_logsButton, width);
+        _logsButton.SetBounds(x, y, logsSize.Width, logsSize.Height);
+        y += logsSize.Height + S(12);
+        _logBox.Visible = _logsShown;
+        if (_logsShown)
+            _logBox.SetBounds(x, y, width,
+                Math.Max(S(100), _progressPanel.ClientSize.Height - y - S(20)));
         _progressGeometry = ProgressGeometry();
         Ui.Repaint(_progressPanel);   // host background only, never the log box
     }
@@ -234,7 +258,7 @@ public sealed class InstallerForm : Form
         return string.Join("|", _progressPanel.ClientSize.Width,
             _progressPanel.ClientSize.Height, DeviceDpi,
             Ui.MeasureHeight(_status, _status.Text, width),
-            Ui.MeasureHeight(_detail, _detail.Text, width));
+            Ui.MeasureHeight(_detail, _detail.Text, width), _logsShown);
     }
 
     private void LayoutProgressIfGeometryChanged()
@@ -244,16 +268,18 @@ public sealed class InstallerForm : Form
 
     private void BuildOptions()
     {
-        Add(Theme.Label(Logic.DisplayName, 22f, bold: true));
+        Add(Theme.Label("🍳  Welcome to " + Logic.AppName, 22f, bold: true));
+        Add(Theme.Label("Version " + Logic.Version, 9.5f, muted: true));
         Add(Theme.Label("Wallpapers, logo editing and image creation that run entirely on this PC. " +
                         "Nothing is uploaded anywhere. You need a current graphics driver.", 10f, muted: true));
-        Add(Theme.Label("AMD beta — untested on real AMD hardware. The Nvidia profiles match stable 1.6.1; " +
+        Add(Theme.Label("●  Where it lives      ●  Graphics card      ●  Models", 10f, bold: true));
+        Add(Theme.Label("AMD beta — untested on real AMD hardware. The Nvidia profiles match PanGen 2.0; " +
                         "the AMD profiles are a test build for Windows 11 with the latest AMD Adrenalin driver " +
                         "(reboot after installing it) and 32 GB of system RAM recommended. RX 7600/XT and RDNA2 " +
                         "or older are not supported by this beta. Betas are manual; this beta never " +
                         "installs stable over its own folder.", 9.5f, muted: true));
 
-        Add(Theme.Label("Install folder", 11f, bold: true));
+        Add(Theme.Label("1 — Where it lives", 13f, bold: true));
         _folderRow = new BufferedPanel();
         var row = _folderRow;
         _folder.BackColor = Theme.Panel; _folder.ForeColor = Theme.Text;
@@ -271,7 +297,7 @@ public sealed class InstallerForm : Form
         Add(row);
         Add(_folderNote);
 
-        Add(Theme.Label("Graphics card", 11f, bold: true));
+        Add(Theme.Label("2 — Graphics card (auto-detected)", 13f, bold: true));
         _gpuNote.Text = Logic.GpuProfileNote(_gpu.Name, _gpu.VramMib, _gpu.Profile)
             + " All six profiles can be picked by hand."
             + (_gpu.Warning == null ? "" : " " + _gpu.Warning);
@@ -281,9 +307,30 @@ public sealed class InstallerForm : Form
         _profile.SelectedIndexChanged += (_, _) => { if (!_applying) { ApplyProfileDefaults(Profile); RefreshFolder(); } };
         Add(_profile);
 
-        Add(Theme.Label("Models", 11f, bold: true));
+        Add(Theme.Label("3 — Models (only what you need)", 13f, bold: true));
         Add(Theme.Label("Only what you tick is downloaded. Run Setup again any time to add more — finished files are skipped.",
             9.5f, muted: true));
+        _allModels.Click += (_, _) =>
+        {
+            // Every pack in one click, all FLUX.1 quantizations
+            // included -- even ones this profile would not offer by
+            // default. Licences are never ticked for you: the licence
+            // boxes below are shown and the first unticked one is
+            // scrolled to and focused.
+            _packsTouched = true;
+            foreach (var c in _packs.Values) { c.Enabled = true; c.Checked = true; }
+            RefreshTotal();
+            var licence = new[] { _fluxLicence, _qwenLicence, _upscaleLicence }
+                .FirstOrDefault(c => c.Visible && !c.Checked);
+            if (licence != null)
+            {
+                _options.ScrollControlIntoView(_licenceHead);
+                licence.Focus();
+            }
+        };
+        _allRow = new BufferedPanel { Name = "allModelsRow" };
+        _allRow.Controls.Add(_allModels);
+        Add(_allRow);
 
         void PackBox(Pack p, string text)
         {
@@ -296,9 +343,9 @@ public sealed class InstallerForm : Form
             _packs[p] = c; Add(c, 4);
         }
         PackBox(Pack.Qwen, "Qwen 2.1 Outpaint — wallpapers + smarter Edit, Nvidia 16 GB / AMD 16 GB beta only   ·   ~17.6 GB\r\n" +
-                           "Edit and Just the logo from the base model, plus Qwen v2 wallpapers by default, the Qwen v2 · Original fallback and Qwen v1 · Big zoom-out (test). AMD 16 GB is experimental and untested on real AMD hardware. Qwen Research License (non-commercial).");
+                           "Edit and Cut out a logo from the base model, plus Qwen v2 wallpapers by default, the Qwen v2 · Original fallback and Qwen v1 · Big zoom-out (test). AMD 16 GB is experimental and untested on real AMD hardware. Qwen Research License (non-commercial).");
         PackBox(Pack.QwenEdit, "Qwen 2.1 Edit (12GB) — Nvidia 12 GB only, optional, unticked   ·   17.29 GB\r\n" +
-                               "Smarter Edit and Just the logo only, about 1 MP and slow; no Qwen wallpaper. Measured on real RTX 3060 12 GB cards with 32 GB RAM (16 GB RAM untested), not yet run in PanGen on a real GPU. Not offered on AMD 12 GB: CUDA evidence does not prove Windows ROCm INT8. Qwen Research License (non-commercial).");
+                               "Smarter Edit and Cut out a logo only, about 1 MP and slow; no Qwen wallpaper. Measured on real RTX 3060 12 GB cards with 32 GB RAM (16 GB RAM untested), not yet run in PanGen on a real GPU. Not offered on AMD 12 GB: CUDA evidence does not prove Windows ROCm INT8. Qwen Research License (non-commercial).");
         PackBox(Pack.Klein, "FLUX.2 Klein 4B — fast Edit + Create, recommended   ·   ~12.5 GB\r\n" +
                             "Fast edits, screenshots and logos, and Create. Apache 2.0, no licence gate.");
         PackBox(Pack.FillQ6, "FLUX.1 Fill Q6_K — masked/brush edits (Nvidia 16 GB; AMD 16 GB experimental, unticked)   ·   9.9 GB + shared ~5.7 GB\r\n" +
@@ -345,8 +392,19 @@ public sealed class InstallerForm : Form
     {
         _logBox.Multiline = true; _logBox.ReadOnly = true; _logBox.ScrollBars = ScrollBars.Vertical;
         _logBox.BackColor = Theme.Panel; _logBox.ForeColor = Theme.Muted;
-        _logBox.BorderStyle = BorderStyle.FixedSingle; _logBox.Font = new Font("Consolas", 9f);
-        _progressPanel.Controls.AddRange(new Control[] { _status, _bar, _detail, _logBox });
+        _logBox.BorderStyle = BorderStyle.None; _logBox.Font = new Font("Consolas", 9f);
+        Theme.DarkScrollbars(_logBox);
+        _logBox.Visible = false;
+        _logsButton.Click += (_, _) => SetLogs(!_logsShown);
+        _progressPanel.Controls.AddRange(new Control[] { _status, _bar, _detail, _logsButton, _logBox });
+    }
+
+    private void SetLogs(bool shown)
+    {
+        _logsShown = shown;
+        _logsButton.Text = shown ? "Hide logs" : "Show logs";
+        LayoutProgress();
+        if (shown) { _logBox.SelectionStart = _logBox.TextLength; _logBox.ScrollToCaret(); }
     }
 
     private string Profile => _profile.SelectedIndex >= 0
@@ -418,8 +476,25 @@ public sealed class InstallerForm : Form
             root != "" && File.Exists(Path.Combine(root, "install.json")),
             Install.Str(savedCfg, "comfy_build"),
             Install.Str(savedCfg, "detected_vendor"));
+        // Remember his ticks: packs already installed in this folder
+        // start ticked, once per folder, so an update never asks him
+        // to re-tick Q6/Q8/Q3 one by one. Union only -- defaults and
+        // anything ticked by hand stay ticked.
+        if (comfy != null && root != "" && _installedTickedFor != root)
+        {
+            _installedTickedFor = root;
+            try
+            {
+                foreach (var pack in UpdateModels.Detected(comfy))
+                    if (_packs.TryGetValue(pack, out var box))
+                    { box.Enabled = true; box.Checked = true; }
+            }
+            catch { /* detection is a courtesy, never a gate */ }
+        }
         _folderRefused = verdict.Refused;
-        _folderNote.Text = verdict.Text;
+        _folderNote.Text = verdict.Text + (comfy != null || savedProfile != null
+            ? " Existing install found — your models, history, output and settings stay exactly where they are."
+            : " New install — pick a folder with room for the models you tick.");
         if (restored != null)
             _folderNote.Text += $" Profile restored from this install ({Logic.ProfileDisplayName(restored)}).";
         if (VendorError(root) is { } vendorError)
@@ -478,8 +553,8 @@ public sealed class InstallerForm : Form
             _status.Text = status;
             _detail.Text = "";
             _speedSamples.Clear(); // speed/ETA are per phase, from its own first sample
-            _bar.Style = marquee ? ProgressBarStyle.Marquee : ProgressBarStyle.Continuous;
-            if (marquee) _bar.MarqueeAnimationSpeed = 30; else _bar.Value = 0;
+            if (marquee) _bar.Set(null, indeterminate: true);
+            else _bar.Set(0, indeterminate: false);
             LayoutProgressIfGeometryChanged();
         });
     }
@@ -490,8 +565,7 @@ public sealed class InstallerForm : Form
         BeginInvoke(() =>
         {
             if (!_gate.Live(run)) return; // stale: a terminal state already won
-            _bar.Style = ProgressBarStyle.Continuous;
-            _bar.Value = (int)Math.Clamp(1000.0 * done / Math.Max(1, total), 0, 1000);
+            _bar.Set(100.0 * done / Math.Max(1, total), indeterminate: false);
             string speed = SpeedText(done, total);
             string text = $"{Logic.FormatSize(done)} of {Logic.FormatSize(total)}  ·  {100.0 * done / Math.Max(1, total):0.0}%"
                 + (speed == "" ? "" : $"  ·  {speed}") + $"  ·  {detail}";
@@ -623,6 +697,7 @@ public sealed class InstallerForm : Form
         _gate.Begin();
         AcceptButton = null; // Enter must not press anything mid-install
         _cts = new CancellationTokenSource();
+        _logsShown = false; _logsButton.Text = "Show logs";
         _options.Visible = false; _progressPanel.Visible = true;
         _primary.Enabled = false; _primary.Text = "Installing…";
         _secondary.Text = "Cancel"; _secondary.Enabled = true;
@@ -635,10 +710,10 @@ public sealed class InstallerForm : Form
             // stale and cannot touch the window.  Done has to look done.
             _gate.Finish();
             _state = State.Finished;
-            _status.Text = Logic.DisplayName + " is ready.";
+            _status.Text = "🍳 " + Logic.DisplayName + " is ready.";
             _detail.Text = $"Done — everything is installed. Press Launch {Logic.AppName} below (or Enter) to open it. First generation loads the model, so give it a few minutes. Closing the app window stops PanGen's backend and ComfyUI and frees the VRAM, so each launch starts them again.";
-            _bar.Style = ProgressBarStyle.Continuous; _bar.Value = 1000;
-            _primary.Text = "Launch " + Logic.AppName; _primary.Enabled = true;
+            _bar.Set(100, indeterminate: false, done: true);
+            _primary.Text = "Launch " + Logic.AppName; _primary.Enabled = true; _primary.Font = Theme.Font(13f, bold: true);
             _secondary.Text = "Close"; _secondary.Enabled = true;
             AcceptButton = _primary;
             LayoutProgress();
@@ -652,7 +727,8 @@ public sealed class InstallerForm : Form
             _state = State.Failed;
             _status.Text = cancelled ? "Cancelled — nothing was deleted." : "Setup hit a problem.";
             _detail.Text = cancelled ? "Run Setup again and downloads resume where they stopped." : e.Message;
-            _bar.Style = ProgressBarStyle.Continuous; // stopped, never a marquee again
+            _bar.Freeze(failed: !cancelled); // stopped, never a marquee again
+            if (!cancelled) { _logsShown = true; _logsButton.Text = "Hide logs"; }
             _primary.Text = "Back to options"; _primary.Enabled = true;
             _secondary.Text = "Close"; _secondary.Enabled = true;
             AcceptButton = _primary;
@@ -941,6 +1017,8 @@ public sealed class UpdateSetupForm : Form
     private readonly NativeProgressBar _bar = new();
     private readonly Label _detail = Theme.Label("", 9.5f, muted: true);
     private readonly TextBox _logBox = new();
+    private readonly Button _logsButton = Theme.Button("Show logs");
+    private bool _logsShown;
     private readonly RowPanel _buttons = new() { AlignRight = true };
     private readonly Button _primary = Theme.Button("Launch " + Logic.AppName, primary: true);
     private readonly Button _secondary = Theme.Button("Cancel");
@@ -950,7 +1028,7 @@ public sealed class UpdateSetupForm : Form
     {
         _request = request;
         Theme.Style(this);
-        Text = Logic.DisplayName + " Setup";
+        Text = Logic.AppName + " Setup";
         Ui.Window(this, 680, 540, 480, 380);
         _folder = Theme.Label(
             string.IsNullOrWhiteSpace(request.InstallDir)
@@ -962,9 +1040,17 @@ public sealed class UpdateSetupForm : Form
         _logBox.Multiline = true; _logBox.ReadOnly = true;
         _logBox.ScrollBars = ScrollBars.Vertical;
         _logBox.BackColor = Theme.Panel; _logBox.ForeColor = Theme.Muted;
-        _logBox.BorderStyle = BorderStyle.FixedSingle;
+        _logBox.BorderStyle = BorderStyle.None;
         _logBox.Font = new Font("Consolas", 9f);
         Theme.DarkScrollbars(_logBox);
+        _logBox.Visible = false;
+        _logsButton.Click += (_, _) =>
+        {
+            _logsShown = !_logsShown;
+            _logsButton.Text = _logsShown ? "Hide logs" : "Show logs";
+            LayoutUpdate();
+            if (_logsShown) { _logBox.SelectionStart = _logBox.TextLength; _logBox.ScrollToCaret(); }
+        };
         _primary.Visible = false;
         _primary.Click += async (_, _) =>
         {
@@ -978,7 +1064,7 @@ public sealed class UpdateSetupForm : Form
         };
         _buttons.Controls.AddRange(new Control[] { _secondary, _primary });
         Controls.AddRange(new Control[]
-            { _mark, _title, _folder, _status, _bar, _detail, _logBox, _buttons });
+            { _mark, _title, _folder, _status, _bar, _detail, _logsButton, _logBox, _buttons });
         Resize += (_, _) => LayoutUpdate();
         DpiChanged += (_, _) => BeginInvoke(LayoutUpdate);
         FormClosing += (_, e) =>
@@ -1025,8 +1111,13 @@ public sealed class UpdateSetupForm : Form
             _detail.SetBounds(margin, y, width, _detail.Height);
             y += _detail.Height + S(12);
         }
-        _logBox.SetBounds(margin, y, width,
-            Math.Max(S(70), _buttons.Top - S(14) - y));
+        var logsSize = Ui.ButtonSize(_logsButton, width);
+        _logsButton.SetBounds(margin, y, logsSize.Width, logsSize.Height);
+        y += logsSize.Height + S(12);
+        _logBox.Visible = _logsShown;
+        if (_logsShown)
+            _logBox.SetBounds(margin, y, width,
+                Math.Max(S(70), _buttons.Top - S(14) - y));
         Ui.Repaint(this);
     }
 
@@ -1086,6 +1177,7 @@ public sealed class UpdateSetupForm : Form
                 ? "Nothing was deleted. Retry, or close this and start PanGen as it was."
                 : e.Message;
             _bar.Freeze(failed: !cancelled);   // terminal is terminal (1.4)
+            if (!cancelled) { _logsShown = true; _logsButton.Text = "Hide logs"; }
             _primary.Text = "Retry"; _primary.Visible = true;
             _secondary.Text = "Close"; _secondary.Enabled = true;
             AcceptButton = _primary;
@@ -1125,7 +1217,7 @@ public sealed class UpdateSetupForm : Form
         if (!File.Exists(Path.Combine(root, "install.json")))
             throw new IOException("That folder is not a PanGen install (no install.json), so "
                 + "update mode will not touch it. Run Setup normally to install there.");
-        // The beta guard (1.7-beta.1): update mode refuses a stable,
+        // The beta guard (2.0-beta.1): update mode refuses a stable,
         // unproven or newer folder before touching a file, exactly
         // as normal Setup does.  The beta updater never downloads a
         // stable Setup in the first place (UpdateLogic); this is

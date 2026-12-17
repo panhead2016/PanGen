@@ -606,6 +606,33 @@ Check(LayoutLogic.Stack(new List<(int, int, bool)> { (int.MaxValue, 6, true), (3
     Check(LayoutLogic.HeaderButtons(700, 20, 24, 300, 420) == (true, 20, 660)
           && LayoutLogic.HeaderButtons(420, 20, 24, 300, 500) == (true, 20, 380),
           "narrow header: buttons below the title block at full width, never over it");
+    // Boxes on screen (real Windows, 2026-12-17): the field grid,
+    // the tile menu and combo dropdowns, at every DPI-ish width and
+    // at every screen edge, negative-coordinate monitors included.
+    foreach (int width in new[] { 201, 420, 782, 783, 804, 1601 })
+        foreach (int gap in new[] { 0, 10, 20, 41 })
+        {
+            var (l, r) = LayoutLogic.TwoColumns(width, gap);
+            Check(l.X == 0 && l.W > 0 && r.X >= l.X + l.W && r.W > 0
+                  && r.X + r.W <= width,
+                  $"two columns inside {width}px (gap {gap}): no combo past the panel");
+        }
+    foreach (var (aRight, aBottom) in new[] { (3823, 2128), (3823, 120), (100, 2128),
+                                             (100, 100), (9999, 9999), (-500, -500) })
+    {
+        var (x, y) = LayoutLogic.PopupPlace(aRight, aBottom, 420, 560, 0, 0, 3823, 2128, 8);
+        Check(x >= 0 && y >= 0 && x + 420 <= 3823 && y + 560 <= 2128,
+              $"tile menu clamped on screen from anchor {aRight},{aBottom}");
+    }
+    Check(LayoutLogic.PopupPlace(3800, 2000, 420, 560, 0, 0, 3823, 2128, 8) == (3380, 1440)
+          && LayoutLogic.PopupPlace(3800, 300, 420, 560, 0, 0, 3823, 2128, 8) == (3380, 308)
+          && LayoutLogic.PopupPlace(-100, 1000, 420, 560, -1920, 0, 0, 1080, 8) == (-520, 440),
+          "menu opens up from the button, flips below near the top, negative monitors work");
+    Check(LayoutLogic.DropDownWidth(3000, 382, 452, 0, 3823) == 3000
+          && LayoutLogic.DropDownWidth(9000, 382, 452, 0, 3823) == 3371
+          && LayoutLogic.DropDownWidth(900, 382, 3600, 0, 3823) == 223
+          && LayoutLogic.DropDownWidth(100, 382, 452, 0, 3823) == 382,
+          "dropdown shows its longest item only while it fits right of the box");
 }
 
 // Setup terminal state (panhead2016, 2026-12-14): Phase/Bytes queue their UI
@@ -741,15 +768,28 @@ Check(Logic.ChooseInstallDir("exe", true, "old", true, "new", true) == "exe"
           && src.Contains("LayoutProgressIfGeometryChanged();")
           && src.Contains("if (_progress.Text != progressText)"),
           "geometry gates for generation and Setup ticks; changed text only; cards cached by width/DPI/count");
-    Check(src.Contains("Section(\"Model\")") && src.Contains("_modelLabel, _model,")
-          && !src.Contains("Field(\"Wallpaper model")
-          && src.Contains("FLUX.2 Klein 4B — fixed for Create."),
-          "model picker on the main screen, never in Advanced; fixed models named");
-    Check(src.Contains("7680x2160 ultrawide (exact)")
-          && src.Contains("4x (full native model pass)")
+    Check(src.Contains("_optionsLabel")
+          && src.Contains("fields.Add((_modelLabel, _model))")
+          && src.Contains("fields.Add((_editModelLabel, _editModel))")
+          && src.Contains("fields.Add((_modelLabel, _modelFixed))")
+          && !src.Contains("_bestQuality") && !src.Contains("ApplyBestQuality")
+          && !src.Contains("fixed for Create"),
+          "no quality toggle; the Model dropdown in Options is the only model choice");
+    Check(src.Contains("\"7680 wide\"") && src.Contains("7680 × 2160 exact")
+          && src.Contains("Full native pass")
           && src.Contains("Custom width") && src.Contains("ApplyUpscaleDefault();")
-          && src.Contains("_upscaleChoice.MarkExplicit(UpscaleContext())"),
-          "exact 7680 default in the dropdown beside 2x, the full 4x and Custom; manual picks settle the input");
+          && src.Contains("_upscaleChoice.MarkExplicit(UpscaleContext())")
+          && src.Contains("_upscaleScaleButtons")
+          && !src.Contains("ComboBox _upscaleScale"),
+          "exact 7680 default as a pill beside 2x, the full 4x and Custom; manual picks settle the input");
+    Check(!src.Contains("_bestCard") && !src.Contains("BestQualityApplies")
+          && !src.Contains("On = Qwen best") && !src.Contains("Off = Klein fast")
+          && !src.Contains("Off = FLUX Fill")
+          && src.Contains("Big amber Generate directly under Options")
+          && src.Contains("no leftover gap")
+          && src.Contains("D(900)") && src.Contains("D(132)") && src.Contains("D(797)")
+          && src.Contains("_toolbarButtons") && src.Contains("_outputFolderButton") && !src.Contains("_sidebarButtons"),
+          "E1 2.0: mockup measurements, left panel, Generate directly under Options with no card or gap");
     Check(src.Contains("RemoveOldLaunchers") && src.Contains("RemoveOldShortcuts")
           && src.Contains("OldUninstallKey") && src.Contains("Uninstall\\PanGen"),
           "Setup cleans its own old launcher, shortcuts and Apps entry");
@@ -762,14 +802,37 @@ Check(Logic.ChooseInstallDir("exe", true, "old", true, "new", true) == "exe"
     var composer = SourceSlice("private void LayoutComposerCore()", "private readonly List<(Label Label");
     var sizeDetail = SourceSlice("private void UpdateSizeDetail()", "// ---- input");
     Check(composer.Contains("var placed = new HashSet<Control>();")
-          && composer.Contains("if (!placed.Contains(c)) c.Visible = false;")
+          && composer.Contains("if (!placed.Contains(c) && !(_fieldHosts.TryGetValue(c, out var h) && placed.Contains(h)))")
           && !composer.Contains("{ b.Visible = false;")
-          && composer.IndexOf("if (!placed.Contains(c))", StringComparison.Ordinal)
-             > composer.IndexOf("_routeNote.Visible = true;", StringComparison.Ordinal)
+          && composer.IndexOf("if (!placed.Contains(c)", StringComparison.Ordinal)
+             > composer.IndexOf("int extra = LayoutAdvanced(width);", StringComparison.Ordinal)
           && composer.Contains("focused.Focus();")
           && composer.Contains("_leftScroll.ScrollTo(scrollY);")
           && composer.Contains("text.Select("),
           "composer hides only what it did not place, at the end; focus, caret and scroll restored");
+    // E1 QA, 2026-12-16: the hint under Generate already said "Add an
+    // image to generate", and a route bar under it said it again,
+    // with a middot tech chain and a half-clipped sentence at the
+    // panel bottom.  One immediate status now (a real problem whole
+    // and wrapped, never buried), then labelled ADVANCED controls
+    // and TECHNICAL DETAIL that never start in a bottom sliver.
+    var advanced = SourceSlice("private int LayoutAdvanced(int width)", "private bool _layingOutRight;");
+    Check(!src.Contains("Wrapped(_routeNote")
+          && src.Contains("private string GenerateHint()")
+          && src.Contains("_routeKind == NativeNoteKind.Error && _routeText != \"\"")
+          && composer.Contains("viewport - y < D(420)")
+          && composer.Contains("y = viewport + D(48);")
+          && src.Contains("Section(\"ADVANCED\")") && src.Contains("Section(\"TECHNICAL DETAIL\")")
+          && advanced.Contains("Header(_advancedLabel);") && advanced.Contains("Header(_technicalLabel);")
+          && advanced.Contains("Block(_routeCaption, (_routeNote, showRoute));")
+          && advanced.Contains("Block(_sizeCaption, (_sizeDetail, showSize));")
+          && advanced.Contains("Block(_backendCaption, (_routeDetail, showBackend));")
+          && advanced.IndexOf("Header(_advancedLabel);", StringComparison.Ordinal)
+             < advanced.IndexOf("Header(_technicalLabel);", StringComparison.Ordinal)
+          && src.Contains("private static string DetailLines(string text)")
+          && src.Contains("Klein model: {NativeJson.Str")
+          && !src.Contains("profile  ·  ComfyUI"),
+          "E1 below Generate: no duplicate route bar, labelled ADVANCED/TECHNICAL DETAIL, no clipped sliver, one fact per line");
     Check(sizeDetail.Contains("LayoutComposerIfGeometryChanged();")
           && !sizeDetail.Contains("\n        LayoutComposer();")
           && src.Contains("task == \"wallpaper\" && _prompt.Text != NativeTasks.BackgroundPrompt")
@@ -823,17 +886,18 @@ Check(Logic.ChooseInstallDir("exe", true, "old", true, "new", true) == "exe"
           "rerun controls: prompt and seed filled, Generate sticky and named, picker, batch warning, running and finished messages");
     // PanGen 1.5: one version, everywhere, and no development-build
     // name in user-facing copy.  Metadata and deliverables pinned.
-    Check(Logic.Version == "1.7-beta.1" && Logic.DisplayName == "PanGen 1.7-beta.1"
-          && Logic.SetupFileName == "PanGen-Setup-1.7-beta.1.exe"
-          && csproj.Contains("<AssemblyVersion>1.7.0.0</AssemblyVersion>")
-          && csproj.Contains("<FileVersion>1.7.0.0</FileVersion>")
-          && csproj.Contains("<InformationalVersion>1.7-beta.1</InformationalVersion>")
-          && src.Contains("Text = Logic.DisplayName;")
-          && src.Contains("Logic.DisplayName + \" Setup\"")
+    Check(Logic.Version == "2.0-beta.1" && Logic.DisplayName == "PanGen 2.0-beta.1"
+          && Logic.SetupFileName == "PanGen-Setup-2.0-beta.1.exe"
+          && csproj.Contains("<AssemblyVersion>2.0.0.0</AssemblyVersion>")
+          && csproj.Contains("<FileVersion>2.0.0.0</FileVersion>")
+          && csproj.Contains("<InformationalVersion>2.0-beta.1</InformationalVersion>")
+          && src.Contains("Text = Logic.AppName;")
+          && src.Contains("Logic.AppName + \" Setup\"")
+          && src.Contains("Version \" + Logic.Version")
           && src.Contains("\"Uninstall \" + Logic.DisplayName")
           && src.Contains("DisplayVersion\", Logic.Version")
           && !src.Contains("PanGen v8") && !src.Contains("v8 "),
-          "PanGen 1.7-beta.1 in window, Setup, uninstaller, Apps entry and exe metadata");
+          "PanGen 2.0-beta.1 in window, Setup, uninstaller, Apps entry and exe metadata");
     Check(src.Contains("Panhead Industries. All rights reserved, and several lefts too.")
           && src.Contains("No pans were harmed.")
           && src.Contains("third-party models and software stay their owners'")
@@ -900,14 +964,14 @@ Check(Logic.ChooseInstallDir("exe", true, "old", true, "new", true) == "exe"
           && src.Contains("Local\\PanGenSetup")
           && src.Contains("NativeJobLookup.Transient")
           && src.Contains("Pause after this photo")
-          && src.Contains("Upscale to 7680x2160")
-          && src.Contains("Image(); Sizes(); Model(); Prompt(78);")
+          && src.Contains("7680 × 2160 (exact ultrawide)")
+          && src.Contains("Image(); Sizes(); Prompt(); Options();")
           && src.Contains("RefreshPendingRerunBanner")
           && src.Contains("ui-state.json")
           && src.Contains("Clipboard.ContainsText()"),
-          "release guards: double Generate, running mutations, one Setup, transient resume, pause, model before prompt");
-    Check(src.Contains("Section(\"Output folder\")")
-          && src.Contains("FitLabel(_outputFolderLabel")
+          "release guards: double Generate, running mutations, one Setup, transient resume, pause, E1 panel order");
+    Check(src.Contains("_outputFolderButton")
+          && src.Contains("ShowOutputFolderDialog")
           && src.Contains("FolderBrowserDialog")
           && src.Contains("\"/output-folder\"")
           && src.Contains("Reset to default")
@@ -920,41 +984,49 @@ Check(Logic.ChooseInstallDir("exe", true, "old", true, "new", true) == "exe"
           && NativeOutputFolder.ResultFolder(@"E:\\recorded", @"D:\\current", @"C:\\PanGen") == @"E:\\recorded"
           && NativeOutputFolder.ResultFolder(null, @"D:\\current", @"C:\\PanGen") == @"D:\\current",
           "1.2 output folder: visible control, picker, recorded folders, uninstaller safety, display logic");
-    // Just the logo, the WinForms half the Linux tests cannot run:
+    // Cut out a logo, the WinForms half the Linux tests cannot run:
     // a 2x2 Edit grid with the mode second, an optional box, the
     // trim tick and caveat in the main flow, Advanced knobs that
     // apply and none that do not, and a card that keeps the opaque
     // intermediate beside the transparent final.
-    Check(src.Contains("(\"logo\", \"Just the logo\", \"Transparent PNG, one go\")")
-          && src.Contains("Grid(_editModeButtons, 2, 56, 14);")
+    Check(src.Contains("(\"logo\", \"Cut out a logo\", \"Transparent PNG, one go\")")
+          && src.Contains("modes as 2x2 cards")
           && !src.Contains("Grid(_editModeButtons, 3,")
           && src.Contains("Extra instructions (optional)")
           && src.Contains("Leave blank, or add anything specific…")
           && src.Contains("NativeUi.Check(\"Trim empty transparent margins\")")
           && src.Contains("{stage1} isolates the logo, then PanGen removes the background. {stage1} redraws the whole frame, so proofread spelling and colours.")
-          && src.Contains("else if (editMode == \"logo\") { EditModel(); Prompt(78); Logo(); }")
+          && src.Contains("else if (editMode == \"logo\") { Prompt(); Logo(); }")
           && src.Contains("((ResponsiveCheckBox)_trimLogo).FitHeight();"),
-          "Just the logo: 2x2 grid, optional instructions, trim tick and caveat measured in the main flow");
+          "Cut out a logo: edit-mode row, optional instructions, trim tick and caveat measured in the main flow");
     Check(src.Contains("kind is \"edit\" or \"create\" or \"extend\" or \"mask_edit\" or \"logo\"")
           && src.Contains("if (kind is \"edit\" or \"create\") checks.Add(_transparent);")
-          && src.Contains(", then background removal — picked above for Just the logo.")
-          && src.Contains("Just the logo  ·  transparent PNG  ·  ")
+          && src.Contains("EditModelContext() != null")
+          && src.Contains("Cut out a logo  ·  transparent PNG  ·  ")
           && src.Contains("NativeTasks.RequiresPrompt(routeKind)")
           && src.Contains("RememberPrompt();")
           && src.Contains("RestorePrompt(\"edit\", button.Key);"),
           "logo Advanced: candidates/seed/resolution in, companion out; displayed route is the executed one; blank box generates");
     Check(src.Contains("Make(NativeEditModel.IntermediateLabel(result) + \"…\", () => SaveCopyAsync(intermediate));")
-          && src.Contains("Make(\"Upscale…\", () => UpscaleResultAsync(file));")
+          && src.Contains("Make(\"Upscale\", () => UpscaleChoiceAsync(file,")
           && src.Contains("NativeDelete.DeletedNames(answer, file)")
           && src.Contains("g.DrawImage(_before, Contained(_before))")
-          && src.Contains("\"All results\", \"Wallpaper\", \"Edited\", \"Just the logo\", \"Created\"")
+          && src.Contains("\"All results\", \"Wallpaper\", \"Edited\", \"Cut out a logo\", \"Created\"")
           && src.Contains("3 => \"logo\"")
-          && src.Contains("Just the logo: Edit image, then Just the logo.")
+          && src.Contains("Cut out a logo: Edit, then Cut out a logo.")
           && src.Contains("proofread the result letter by letter at zoom"),
           "logo card, compare, History filter and Help: intermediate kept, no stretched before, drift caveat");
-    Check(src.Contains("class PanPromptHost") && src.Contains("Place(_promptHost,")
+    Check(src.Contains("class PanPromptHost") && src.Contains("Put(_promptHost,")
           && src.Contains("_box.BorderStyle = BorderStyle.None;"),
           "the prompt is a real TextBox in a rounded padded host, not a square frame");
+    Check(src.Contains("class PanCompleteBanner") && src.Contains("class PanTileMenu")
+          && src.Contains("ShowTileMenu") && src.Contains("ShowFullSize")
+          && src.Contains("ShowComplete") && src.Contains("PanTaskbar.Sizzle()")
+          && !src.Contains("_detailPanel") && !src.Contains("ContextMenuStrip")
+          && !src.Contains("(139, 92, 246)")
+          && src.Contains("(217, 142, 50)") && src.Contains("\"Show logs\"")
+          && src.Contains("if (!cancelled) { _logsShown = true;"),
+          "2.0 F1b+G1: tile buttons/menu/banner/sizzle, no inspector or right-click, cast iron + amber, Setup logs hidden");
 }
 
 // The native window's WinForms-free logic (NativeLogicTests.cs).
@@ -969,6 +1041,7 @@ BetaTests.Run(Check);
 InstallDetectionTests.Run(Check);
 QwenEditTests.Run(Check);
 Upscale161Tests.Run(Check);
+Restore162Tests.Run(Check);
 
 Console.WriteLine($"\n{passed} checks passed.");
 return 0;

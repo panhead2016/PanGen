@@ -85,7 +85,10 @@ class CleanModelNameTests(unittest.TestCase):
         self.assertIn('NativeJson.Str(m, "key") == key', native)
         self.assertIn('"qwen_v2_training_prompt"', native)
         app = (ROOT / "windows/NativeApp.cs").read_text()
-        self.assertNotIn("Training prompt", app)
+        # E1 prompt card says Default / Training prompt (the picked
+        # mockup); the model name stays clean Qwen v2.
+        self.assertNotIn("Qwen v2 · Training prompt", app)
+        self.assertIn(': isDefault ? "Training prompt"', app)  # F1b: open says Editing below
         self.assertNotIn("Training prompt",
                          (ROOT / "windows/NativeDialogs.cs").read_text())
 
