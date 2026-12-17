@@ -54,12 +54,14 @@ and are not the stable download.
    starts ComfyUI (minimised) and a small local backend, so the first
    launch and first generation are slower while models load. Closing
    the window stops both again and frees your VRAM.
-5. **Pick a job in the sidebar, then press Generate.** Wallpaper, Edit,
-   Create and Upscale live on the left; History, Models and Settings are
-   at the bottom. **Best quality** sits in the same group as the
-   **Generate** button, under the controls: on = Qwen best, off = Klein
-   fast for Edit/Create/Cut out a logo, and off = FLUX Fill for
-   Wallpaper (the switch says which, and hides where it cannot change
+5. **Pick a job in the top toolbar, then press Generate.** Wallpaper,
+   Edit, Create and Upscale are tabs across the top; History, Models
+   and Settings are on the right, with Saved prompts and Help & limits
+   in the **More** menu. **Best quality** is a checkbox in the same group
+   as the **Generate** button, under the controls: ticked = Qwen best,
+   unticked = Klein fast for Edit/Create/Cut out a logo, and unticked =
+   FLUX Fill for Wallpaper (the note under it says which, and it hides
+   where it cannot change
    the model — Upscale, Paint an area, Remove background, and profiles
    with no Qwen for that job). Forcing a specific model lives in
    **More options**. A missing model refuses plainly — nothing is
@@ -239,13 +241,16 @@ Profiles:
 
 ## Pick the job first
 
-Four tasks organise the sidebar: **Wallpaper**, **Edit**, **Create**,
-and **Upscale** (History / Models / Settings at the bottom). Only that
-job's controls appear. Wallpaper has iPhone / iPad / Ultrawide / Mac
-pills (the rest under More), the general background prompt filled in
-when the box is empty, and the **Best quality** switch beside Generate.
-Hovering a sidebar task animates its icon (Wallpaper expands, the Edit
-pencil scribbles, Create sparkles twinkle, Upscale arrows expand) unless
+Four tasks organise the top toolbar: **Wallpaper**, **Edit**,
+**Create**, and **Upscale** tabs, with History / Models / Settings on
+the right and Saved prompts / Help & limits in the **More** menu. There
+is no sidebar. Only that job's controls appear, in a denser controls
+row above a full-width results grid, with a status bar along the
+bottom (Ready, output folder, GPU profile). Wallpaper has iPhone /
+iPad / Ultrawide / Mac pills (the rest under More), the general
+background prompt filled in when the box is empty, and the **Best
+quality** checkbox beside Generate. Hovering a toolbar tab animates
+its icon (Wallpaper expands, the Edit pencil scribbles, Create sparkles twinkle, Upscale arrows expand) unless
 animations are off in Settings. Edit contains
 four modes in a 2x2 grid: Change something,
 **Cut out a logo** (transparent PNG, one go), Paint an area, and Remove

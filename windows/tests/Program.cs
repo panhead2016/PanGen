@@ -745,7 +745,7 @@ Check(Logic.ChooseInstallDir("exe", true, "old", true, "new", true) == "exe"
           && src.Contains("Specific model (Edit / Create / Cut out a logo)")
           && src.Contains("ApplyBestQuality")
           && !src.Contains("fixed for Create"),
-          "2.0 Best quality switch main screen, specific models in More options");
+          "2.0 Best quality checkbox main screen, specific models in More options");
     Check(src.Contains("\"7680 wide\"") && src.Contains("7680 × 2160 exact")
           && src.Contains("Full native pass")
           && src.Contains("Custom width") && src.Contains("ApplyUpscaleDefault();")
@@ -758,8 +758,8 @@ Check(Logic.ChooseInstallDir("exe", true, "old", true, "new", true) == "exe"
           && src.Contains("Off = FLUX Fill") && src.Contains("Qwen pack missing")
           && src.Contains("Math.Min(S(380), width)")
           && src.Contains("Math.Min(S(480),width)")
-          && src.Contains("Ui.MeasureHeight(_subtitle"),
-          "refined 2.0: capped selects, measured sidebar subtext, Best quality grouped with Generate and honest per task");
+          && src.Contains("_toolbarButtons") && src.Contains("_overflowButton") && !src.Contains("_sidebarButtons") && src.Contains("PanCheckBox _bestQuality"),
+          "D2 2.0: capped selects, top toolbar no sidebar, Best quality grouped with Generate and honest per task");
     Check(src.Contains("RemoveOldLaunchers") && src.Contains("RemoveOldShortcuts")
           && src.Contains("OldUninstallKey") && src.Contains("Uninstall\\PanGen"),
           "Setup cleans its own old launcher, shortcuts and Apps entry");
@@ -910,7 +910,7 @@ Check(Logic.ChooseInstallDir("exe", true, "old", true, "new", true) == "exe"
           && src.Contains("NativeJobLookup.Transient")
           && src.Contains("Pause after this photo")
           && src.Contains("7680 × 2160 (exact ultrawide)")
-          && src.Contains("Image(); Sizes(); Model(); Prompt(58);")
+          && src.Contains("Image(); Sizes(); Model(); Prompt(46);")
           && src.Contains("RefreshPendingRerunBanner")
           && src.Contains("ui-state.json")
           && src.Contains("Clipboard.ContainsText()"),
@@ -935,13 +935,13 @@ Check(Logic.ChooseInstallDir("exe", true, "old", true, "new", true) == "exe"
     // apply and none that do not, and a card that keeps the opaque
     // intermediate beside the transparent final.
     Check(src.Contains("(\"logo\", \"Cut out a logo\", \"Transparent PNG, one go\")")
-          && src.Contains("Grid(_editModeButtons, 4, 50, 10);")
+          && src.Contains("Grid(_editModeButtons, 4, 44, 8);")
           && !src.Contains("Grid(_editModeButtons, 3,")
           && src.Contains("Extra instructions (optional)")
           && src.Contains("Leave blank, or add anything specific…")
           && src.Contains("NativeUi.Check(\"Trim empty transparent margins\")")
           && src.Contains("{stage1} isolates the logo, then PanGen removes the background. {stage1} redraws the whole frame, so proofread spelling and colours.")
-          && src.Contains("else if (editMode == \"logo\") { EditModel(); Prompt(58); Logo(); }")
+          && src.Contains("else if (editMode == \"logo\") { EditModel(); Prompt(46); Logo(); }")
           && src.Contains("((ResponsiveCheckBox)_trimLogo).FitHeight();"),
           "Cut out a logo: edit-mode row, optional instructions, trim tick and caveat measured in the main flow");
     Check(src.Contains("kind is \"edit\" or \"create\" or \"extend\" or \"mask_edit\" or \"logo\"")

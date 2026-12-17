@@ -35,10 +35,15 @@ class PanGen20(unittest.TestCase):
             self.assertIn(cap, app)
         self.assertIn("Math.Min(S(660), width)", inst)
         self.assertNotIn("_output.SetBounds(x, y + more.Height + S(7), width", app)
-        # Sidebar subtext gets full width at measured height.
-        self.assertIn("Local image studio\\r\\nnothing is uploaded", app)
-        self.assertIn("Ui.MeasureHeight(_subtitle", app)
-        self.assertIn("S(232), S(252)", app)
+        # D2: top toolbar, no sidebar; version is small subtext.
+        self.assertIn("_toolbarButtons", app)
+        self.assertIn("_overflowButton", app)
+        self.assertIn("Saved prompts and Help & limits", app)
+        self.assertNotIn("_sidebarButtons", app)
+        self.assertIn("int toolbar = S(56)", app)
+        # Best quality is a desktop checkbox, not a phone switch.
+        self.assertIn('PanCheckBox _bestQuality', app)
+        self.assertIn("class PanCheckBox", self.read("windows/Native20.cs"))
         # Task icon hover animations, honouring the switch.
         for name in ["_animTimer", 'case "wallpaper":', 'case "edit":',
                      'case "create":', 'case "upscale":', "PanMotion.Enabled"]:

@@ -975,17 +975,22 @@ public sealed class PanTaskButton : Button
         if (!_active && Enabled && !_state.Hover && !_state.Pressed)
         { fill = Theme.Panel; line = Theme.Panel; }
         else if (!_active && Enabled) line = fill;
-        float radius = PanPaint.Scale(this, 13f);
+        float radius = PanPaint.Scale(this, 7f);
         PanPaint.Surface(g, new Rectangle(0, -lift, Width, Height), radius, fill, line,
             Math.Max(1f, PanPaint.Scale(this, _active ? 1.25f : 1f)));
 
-        int tile = Math.Max(Px(28), Math.Min(Px(42), Height - Px(20)));
-        var tileBounds = new Rectangle(Px(14), (Height - tile) / 2 - lift, tile, tile);
-        PanPaint.Surface(g, tileBounds, PanPaint.Scale(this, 11f),
+        // D2 top-toolbar tab: at tab height the detail line and dot
+        // drop away, the icon tile shrinks, and the label centres --
+        // same button, same hover animation, desktop proportions.
+        bool tab = Height < Px(52);
+        int tile = tab ? Math.Max(Px(24), Height - Px(12))
+            : Math.Max(Px(28), Math.Min(Px(42), Height - Px(20)));
+        var tileBounds = new Rectangle(Px(tab ? 8 : 14), (Height - tile) / 2 - lift, tile, tile);
+        PanPaint.Surface(g, tileBounds, PanPaint.Scale(this, 6f),
             !Enabled ? Color.FromArgb(36, 38, 52)
                 : _active ? Color.FromArgb(66, 54, 104)
                 : _state.Hover ? Color.FromArgb(51, 56, 75) : Theme.Panel);
-        int iconInset = Px(9);
+        int iconInset = Px(tab ? 5 : 9);
         var iconBounds = new Rectangle(tileBounds.X + iconInset,
             tileBounds.Y + iconInset, tile - iconInset * 2, tile - iconInset * 2);
         var iconState = g.Save();
@@ -1029,16 +1034,16 @@ public sealed class PanTaskButton : Button
             Math.Max(1.3f, PanPaint.Scale(this, 1.7f)));
         g.Restore(iconState);
 
-        int x = tileBounds.Right + Px(12);
-        int width = Math.Max(1, Width - Px(14) - x);
+        int x = tileBounds.Right + Px(tab ? 8 : 12);
+        int width = Math.Max(1, Width - Px(tab ? 8 : 14) - x);
         // The dot lives on the title line, so only the title gives up
         // room for it; the detail below keeps the full width, and
         // picking a card never reflows its text.
-        int titleWidth = Math.Max(1, width - Px(18));
+        int titleWidth = Math.Max(1, width - (tab ? 0 : Px(18)));
         int title = Math.Max(Px(14), PanPaint.TextHeight(g, Text, Font, titleWidth,
             TextFormatFlags.SingleLine | TextFormatFlags.EndEllipsis));
         using var detailFont = Theme.Font(9f);
-        int detail = PanPaint.TextHeight(g, _detail, detailFont, width, TextFormatFlags.WordBreak);
+        int detail = tab ? 0 : PanPaint.TextHeight(g, _detail, detailFont, width, TextFormatFlags.WordBreak);
         int gap = detail > 0 ? Px(2) : 0;
         // Even a compact 58px card must hold a title and two detail
         // lines; taller cards just get the air back, centred.
@@ -1054,7 +1059,7 @@ public sealed class PanTaskButton : Button
                 !Enabled ? Color.FromArgb(132, 137, 154)
                     : _active ? Color.FromArgb(190, 185, 212) : Theme.Muted,
                 TextFormatFlags.WordBreak | TextFormatFlags.EndEllipsis | TextFormatFlags.NoPrefix);
-        if (_active)
+        if (_active && !tab)
             PanPaint.Dot(g, this, Width - Px(15), y + title / 2f,
                 Enabled ? Theme.Accent : PanPaint.DisabledText);
         if (Focused && ShowFocusCues) PanPaint.FocusRing(g, this, radius, Theme.Accent);
@@ -1110,7 +1115,7 @@ public sealed class PanChoiceButton : Button
         PanPaint.FillBackdrop(g, this);
         int Px(int v) => PanPaint.Px(this, v);
         var (fill, line) = PanPaint.Selectable(_active, Enabled, _state);
-        float radius = PanPaint.Scale(this, 11f);
+        float radius = PanPaint.Scale(this, 7f);
         PanPaint.Surface(g, ClientRectangle, radius, fill, line,
             Math.Max(1f, PanPaint.Scale(this, _active ? 1.25f : 1f)));
 
@@ -1834,7 +1839,7 @@ public sealed class PanPromptHost : Panel
         var g = e.Graphics;
         g.SmoothingMode = SmoothingMode.AntiAlias;
         PanPaint.FillBackdrop(g, this);
-        PanPaint.Surface(g, ClientRectangle, PanPaint.Scale(this, 12f),
+        PanPaint.Surface(g, ClientRectangle, PanPaint.Scale(this, 7f),
             NativeUi.Field,
             _box.Focused ? PanPaint.AccentLine : Theme.Line,
             Math.Max(1f, PanPaint.Scale(this, _box.Focused ? 1.5f : 1f)));

@@ -119,12 +119,17 @@ public sealed class NativeMainForm : Form
     private readonly Label _title;
     private readonly Label _subtitle;
     private readonly RowPanel _headerButtons;
-    private readonly List<PanPlayButton> _sidebarButtons = new();
+    // D2 top toolbar: History/Models/Settings on the right, Saved
+    // prompts and Help & limits in the overflow menu. No sidebar.
+    private readonly List<PanPlayButton> _toolbarButtons = new();
     private PanPlayButton? _settingsButton;
-    private readonly PanToggle _bestQuality = new("Best quality");
+    private readonly PanPlayButton _overflowButton = new("More", "");
+    private Action? _openPresets;
+    private Action? _openLimits;
+    private readonly PanCheckBox _bestQuality = new("Best quality");
     private readonly Label _bestQualityNote;
     private readonly TextBox _resultSearch;
-    private readonly PanToggle _favoritesOnly = new("Favorites");
+    private readonly PanCheckBox _favoritesOnly = new("Favorites");
     private readonly BufferedPanel _detailPanel = new() { Visible = false, BackColor = Theme.Panel };
     private NativeCard? _selectedCard;
     private readonly Label _toast;
@@ -272,8 +277,8 @@ public sealed class NativeMainForm : Form
         KeyPreview = true;
 
         // ---- header -----------------------------------------------------
-        _title = NativeUi.Text(Logic.AppName, 20f, bold: true);
-        _subtitle = NativeUi.Text(Logic.Version + "  ·  Local image studio\r\nnothing is uploaded", 8.5f, muted: true);
+        _title = NativeUi.Text(Logic.AppName, 15f, bold: true);
+        _subtitle = NativeUi.Text(Logic.Version, 8f, muted: true);
         _header.Controls.AddRange(new Control[] { _mark, _title, _subtitle });
         var headerButtons = NativeUi.Row(alignRight: true);
         _headerButtons = headerButtons;
@@ -307,7 +312,7 @@ public sealed class NativeMainForm : Form
             }
         };
         var presets = new PanPlayButton("Saved prompts", "create");
-        presets.Click += (_, _) =>
+        _openPresets = () =>
         {
             using var d = new NativePresetsDialog(_api,
                 () => (_prompt!.Text, CaptureConcreteSettings()),
@@ -315,6 +320,7 @@ public sealed class NativeMainForm : Form
                 MutationBlock);
             d.ShowDialog(this);
         };
+        presets.Click += (_, _) => _openPresets();
         var models = new PanPlayButton("Models", "models");
         models.Click += (_, _) =>
         {
@@ -323,11 +329,23 @@ public sealed class NativeMainForm : Form
             d.ShowDialog(this);
         };
         var limits = new PanPlayButton("Help & limits", "info");
-        limits.Click += (_, _) => NativeLimits.Show(this, _info.ProfileNote, _root, _outputFolder, _updates);
+        _openLimits = () => NativeLimits.Show(this, _info.ProfileNote, _root, _outputFolder, _updates);
+        limits.Click += (_, _) => _openLimits();
         _settingsButton = new PanPlayButton("Settings", "settings");
         _settingsButton.Click += (_, _) => ShowSettings();
-        _sidebarButtons.AddRange(new[] { history, presets, models, limits, _settingsButton });
-        foreach (var b in _sidebarButtons) _header.Controls.Add(b);
+        _toolbarButtons.AddRange(new[] { history, models, _settingsButton });
+        foreach (var b in _toolbarButtons) _header.Controls.Add(b);
+        // Saved prompts / Help & limits stay one click away in the
+        // toolbar overflow menu instead of a sidebar.
+        _toolTip.SetToolTip(_overflowButton, "Saved prompts and Help & limits");
+        _overflowButton.Click += (_, _) =>
+        {
+            var menu = new ContextMenuStrip();
+            menu.Items.Add("Saved prompts", null, (_, _) => _openPresets?.Invoke());
+            menu.Items.Add("Help & limits", null, (_, _) => _openLimits?.Invoke());
+            menu.Show(_overflowButton, new Point(0, _overflowButton.Height));
+        };
+        _header.Controls.Add(_overflowButton);
         headerButtons.Visible = false;
         _header.Controls.Add(headerButtons);
 
@@ -717,7 +735,7 @@ public sealed class NativeMainForm : Form
             _cancelAllButton.Enabled = false;
             try { await CancelRunningAsync(); } finally { _cancelAllButton.Enabled = true; }
         };
-        _bestQuality.Padding = new Padding(14, 12, 76, 12);
+        _bestQuality.Padding = new Padding(34, 6, 10, 6);
         // One visual group, left-aligned with the controls above it:
         // the toggle and its subtext sit directly beside Generate,
         // inside the same card, so it can never read as a Results
@@ -771,7 +789,7 @@ public sealed class NativeMainForm : Form
         // LayoutRight gives the cards.
         _results = new BufferedPanel();
         _resultsEmpty = NativeUi.Text(
-            "🍳  Make your first wallpaper\r\n\r\nDrop a photo in above. PanGen extends it to fit your screen — or pick Create in the sidebar to make one from words.",
+            "🍳  Make your first wallpaper\r\n\r\nDrop a photo in above. PanGen extends it to fit your screen — or pick Create in the toolbar to make one from words.",
             10f, muted: true);
         _resultsEmpty.TextAlign = ContentAlignment.TopLeft;
         _resultsEmpty.Margin = new Padding(0);
@@ -1082,66 +1100,79 @@ public sealed class NativeMainForm : Form
         int health = Ui.MeasureHeight(_health, _health.Text, ClientSize.Width);
         _health.SetBounds(0, ClientSize.Height - health, ClientSize.Width, health);
         int bottom = ClientSize.Height - health;
-        // Wide enough that every sidebar label fits in full at any
-        // DPI (2026-12-16: the version subtext was squeezed beside
-        // the mark into ~120px, wrapped past its box and overlapped).
-        int sidebar = Math.Clamp(ClientSize.Width * 17 / 100, S(232), S(252));
-        _header.SetBounds(0, 0, sidebar, bottom);
+        // D2 desktop layout: one top toolbar, no sidebar. Brand
+        // left (skillet mark, PanGen, version as small subtext),
+        // task tabs next, History/Models/Settings and the overflow
+        // menu on the right. Every label is measured; tabs shrink
+        // together on a narrow window instead of clipping.
+        int toolbar = S(56);
+        _header.SetBounds(0, 0, ClientSize.Width, toolbar);
         _header.BackColor = Theme.Panel;
-        int y = S(16), x = S(14), w = sidebar - S(28);
-        int mark = S(42);
-        _mark.SetBounds(x, y, mark, mark);
-        // PanGen big beside the mark; the version subtext gets the
-        // full sidebar width underneath, at its measured height, so
-        // nothing clips and nothing overlaps the task buttons.
-        int titleW = Math.Max(S(60), w - mark - S(10));
+        int mark = S(34);
+        _mark.SetBounds(S(12), (toolbar - mark) / 2, mark, mark);
+        int titleW = Ui.MeasureText(_title, _title.Text).Width + S(6);
         int titleH = Ui.MeasureHeight(_title, _title.Text, titleW);
-        _title.SetBounds(x + mark + S(10),
-            y + Math.Max(0, (mark - titleH) / 2), titleW, titleH);
-        y += mark + S(8);
-        int subH = Ui.MeasureHeight(_subtitle, _subtitle.Text, w);
-        _subtitle.SetBounds(x, y, w, subH);
-        y += subH + S(18);
-        int by = bottom - S(12) - _sidebarButtons.Count * S(48);
-        // Task cards get real height (subtitle never clipped), and
-        // shrink together on a short window instead of overlapping
-        // the bottom buttons.
-        int cardH = Math.Clamp((by - S(16) - y - S(24)) / Math.Max(1, _taskButtons.Count),
-            S(48), S(62));
-        foreach (var b in _taskButtons)
+        int subH = Ui.MeasureHeight(_subtitle, _subtitle.Text, titleW);
+        int brandY = Math.Max(0, (toolbar - titleH - subH) / 2);
+        _title.SetBounds(S(12) + mark + S(8), brandY, titleW, titleH);
+        _subtitle.SetBounds(S(12) + mark + S(8), brandY + titleH, titleW, subH);
+        int brandW = S(12) + mark + S(8) + titleW + S(14);
+
+        int btnH = S(38), btnY = (toolbar - btnH) / 2;
+        var rightWidths = _toolbarButtons
+            .Select(b => Ui.MeasureText(b, b.Text).Width + S(52)).ToList();
+        int overflowW = Ui.MeasureText(_overflowButton, _overflowButton.Text).Width + S(24);
+        int rightW = rightWidths.Sum() + S(6) * _toolbarButtons.Count + overflowW;
+        var tabWidths = _taskButtons
+            .Select(b => Ui.MeasureText(b, b.Text).Width + S(62)).ToList();
+        int tabsAvail = Math.Max(S(200),
+            ClientSize.Width - brandW - rightW - S(16));
+        int tabsW = tabWidths.Sum() + S(6) * (_taskButtons.Count - 1);
+        if (tabsW > tabsAvail && tabsW > 0)
         {
+            double scale = (double)(tabsAvail - S(6) * (_taskButtons.Count - 1)) / tabWidths.Sum();
+            tabWidths = tabWidths.Select(w => Math.Max(S(64), (int)(w * scale))).ToList();
+        }
+        int tx = brandW;
+        for (int i = 0; i < _taskButtons.Count; i++)
+        {
+            var b = _taskButtons[i];
             b.Active = b.Key == CurrentTask();
-            b.SetBounds(x, y, w, cardH); y += cardH + S(8);
+            b.SetBounds(tx, btnY, tabWidths[i], btnH);
+            tx += tabWidths[i] + S(6);
         }
-        foreach (var b in _sidebarButtons)
+        int rx = ClientSize.Width - S(10) - overflowW;
+        _overflowButton.SetBounds(rx, btnY, overflowW, btnH);
+        for (int i = _toolbarButtons.Count - 1; i >= 0; i--)
         {
-            b.SetBounds(x, by, w, S(42)); by += S(48);
+            rx -= S(6) + rightWidths[i];
+            _toolbarButtons[i].SetBounds(rx, btnY, rightWidths[i], btnH);
         }
-        _headerButtons.SetBounds(0,0,1,1);
-        // Controls across the top of the main pane, the Generate
-        // group attached directly under them, then a clear gap and
-        // divider before Results -- the group belongs to the
-        // controls, never to the pictures below.
-        int main = Math.Max(S(320), ClientSize.Width - sidebar);
+        _headerButtons.SetBounds(0, 0, 1, 1);
+        // Controls row under the toolbar, Generate grouped with the
+        // controls, then the results grid at maximum width and the
+        // status bar (_health) along the bottom.
+        int main = Math.Max(S(320), ClientSize.Width);
+        int top = toolbar;
         UpdateBestQualityUi();
         int actionHeight = LayoutActions(main);
-        _leftScroll.SetBounds(sidebar, 0, main, Math.Max(S(160), bottom / 2));
+        _leftScroll.SetBounds(0, top, main, Math.Max(S(160), (bottom - top) / 2));
         LayoutComposer();
-        int gap = S(12);
+        int gap = S(8);
         int controlsH = Math.Clamp(_composer.Height,
-            S(180), Math.Max(S(180), Math.Min(bottom * 52 / 100,
-                bottom - actionHeight - gap - S(240))));
-        _leftScroll.SetBounds(sidebar, 0, main, controlsH);
-        _actions.SetBounds(sidebar, controlsH, main, actionHeight);
-        _right.SetBounds(sidebar, controlsH + actionHeight + gap, main,
-            Math.Max(S(160), bottom - controlsH - actionHeight - gap));
+            S(150), Math.Max(S(150), Math.Min((bottom - top) * 48 / 100,
+                bottom - top - actionHeight - gap - S(220))));
+        _leftScroll.SetBounds(0, top, main, controlsH);
+        _actions.SetBounds(0, top + controlsH, main, actionHeight);
+        _right.SetBounds(0, top + controlsH + actionHeight + gap, main,
+            Math.Max(S(140), bottom - top - controlsH - actionHeight - gap));
         if (_detailPanel.Visible)
         {
-            int dw = Math.Min(S(340), Math.Max(S(260), _right.Width * 45 / 100));
-            _detailPanel.SetBounds(ClientSize.Width - dw, 0, dw, bottom);
+            int dw = Math.Min(S(340), Math.Max(S(260), _right.Width * 32 / 100));
+            _detailPanel.SetBounds(ClientSize.Width - dw, toolbar, dw, bottom - toolbar);
             _detailPanel.BringToFront();
         }
-        if (_dragOver) { _dragOverlay.SetBounds(sidebar, S(16), ClientSize.Width - sidebar - S(32), S(72)); _dragOverlay.BringToFront(); }
+        if (_dragOver) { _dragOverlay.SetBounds(S(16), toolbar + S(10), ClientSize.Width - S(32), S(64)); _dragOverlay.BringToFront(); }
         LayoutRight();
         Ui.RepaintHosts(this, _header, _actions, _generateGroup);
     }
@@ -1153,16 +1184,16 @@ public sealed class NativeMainForm : Form
     /// Returns the actions bar height.
     private int LayoutActions(int main)
     {
-        int pad = S(12), gap = S(12);
+        int pad = S(10), gap = S(10);
         int available = Math.Max(S(260), main - S(44));
         var items = new List<(Control[] Controls, int W, int H)>();
         if (_bestQuality.Visible)
         {
-            int toggleW = Math.Min(S(238), available - pad * 2);
+            int toggleW = Math.Min(S(340), available - pad * 2);
             int noteH = Ui.MeasureHeight(_bestQualityNote,
                 _bestQualityNote.Text, toggleW);
             items.Add((new Control[] { _bestQuality, _bestQualityNote },
-                toggleW, S(46) + S(4) + noteH));
+                toggleW, S(30) + S(2) + noteH));
         }
         var goSize = Ui.ButtonSize(_go, available);
         items.Add((new Control[] { _go }, goSize.Width,
@@ -1203,9 +1234,9 @@ public sealed class NativeMainForm : Form
                 if (controls.Length == 2)
                 {
                     // Toggle on top, its subtext directly under it.
-                    controls[0].SetBounds(cx, iy, iw, S(46));
-                    controls[1].SetBounds(cx + S(4), iy + S(50),
-                        iw - S(4), ih - S(50));
+                    controls[0].SetBounds(cx, iy, iw, S(30));
+                    controls[1].SetBounds(cx + S(33), iy + S(32),
+                        iw - S(33), ih - S(32));
                 }
                 else controls[0].SetBounds(cx, iy, iw, ih);
                 cx += iw + gap;
@@ -1213,8 +1244,8 @@ public sealed class NativeMainForm : Form
             cy += rowH + gap;
         }
         int groupH = cy - gap + pad;
-        _generateGroup.SetBounds(S(22), S(10), groupW, groupH);
-        return groupH + S(20);
+        _generateGroup.SetBounds(S(16), S(6), groupW, groupH);
+        return groupH + S(12);
     }
 
     private static int FitLabel(Label label, int width, int x, int y)
@@ -1392,7 +1423,7 @@ public sealed class NativeMainForm : Form
             int g = S(8), h = S(logicalHeight);
             // Full-width main pane: pills stay pill-sized, left aligned,
             // instead of stretching across the whole window.
-            int w = Math.Min(S(190), (width - (columns - 1) * g) / columns);
+            int w = Math.Min(S(176), (width - (columns - 1) * g) / columns);
             for (int i = 0; i < list.Count; i++)
             {
                 placed.Add(list[i]);
@@ -1410,7 +1441,7 @@ public sealed class NativeMainForm : Form
         int PillRow(List<PanChoiceButton> pills, int[] logicalWidths,
             string activeKey, int py)
         {
-            int px = 0, rowH = S(46);
+            int px = 0, rowH = S(38);
             for (int i = 0; i < pills.Count; i++)
             {
                 var pill = pills[i];
@@ -1453,7 +1484,7 @@ public sealed class NativeMainForm : Form
         {
             _imageLabel.Text = _batch.Count > 0 ? $"Your images  ·  {_batch.Count} photos" : "Your image";
             PlaceLabel(_imageLabel, 7);
-            Place(_drop, S(_batch.Count > 0 ? 76 : 92), 7);
+            Place(_drop, S(_batch.Count > 0 ? 64 : 78), 6);
             DropButtons();
         }
         void Prompt(int logicalHeight = 82)
@@ -1512,7 +1543,7 @@ public sealed class NativeMainForm : Form
             var keys = task == "wallpaper"
                 ? new[] { "iphone", "ipad", "ultrawide", "mac" }
                 : new[] { "square", "landscape", "portrait", "iphone" };
-            Grid(keys.Select(k => (Control)_sizeButtons.First(b => b.Key == k)), 4, 46, 7);
+            Grid(keys.Select(k => (Control)_sizeButtons.First(b => b.Key == k)), 4, 38, 6);
             _moreSizes.Text = _moreSizesOpen ? "Fewer sizes" : "More sizes";
             var more = Ui.ButtonSize(_moreSizes, width);
             placed.Add(_moreSizes);
@@ -1651,13 +1682,13 @@ public sealed class NativeMainForm : Form
                 // Photo, size, model, then prompt: the model panhead2016
                 // is testing is chosen before the words, and the
                 // whole flow fits the authored window better.
-                Image(); Sizes(); Model(); Prompt(58);
+                Image(); Sizes(); Model(); Prompt(46);
                 break;
             case "create":
                 // Model before the prompt, like Edit: which model
                 // will run is chosen before the words, never hidden
                 // in Advanced or fixed behind the user's back.
-                EditModel(); Prompt(72); Sizes();
+                EditModel(); Prompt(56); Sizes();
                 if (_input != null || _batch.Count > 0)
                 {
                     // Create ignores images in the backend; say so and
@@ -1677,7 +1708,7 @@ public sealed class NativeMainForm : Form
                 // An Auto edit or create (or its plain refusal)
                 // shows the same picker before the prompt, serving
                 // that route's own pick; Extend keeps its own.
-                Image(); EditModel(); Prompt(64); Sizes(); Model();
+                Image(); EditModel(); Prompt(50); Sizes(); Model();
                 break;
             default: // Edit
                 Image();
@@ -1686,11 +1717,11 @@ public sealed class NativeMainForm : Form
                 // background" and its detail wrap less than they did
                 // in the old three-across grid, and the second row
                 // costs scroll, never clipping.
-                Grid(_editModeButtons, 4, 50, 10);
-                if (editMode == "mask_edit") { Mask(); Prompt(58); }
+                Grid(_editModeButtons, 4, 44, 8);
+                if (editMode == "mask_edit") { Mask(); Prompt(46); }
                 else if (editMode == "background") Background();
-                else if (editMode == "logo") { EditModel(); Prompt(58); Logo(); }
-                else { EditModel(); Prompt(64); }
+                else if (editMode == "logo") { EditModel(); Prompt(46); Logo(); }
+                else { EditModel(); Prompt(50); }
                 break;
         }
 
@@ -1912,7 +1943,7 @@ public sealed class NativeMainForm : Form
         // Results header: title, search, Favorites, and the output
         // folder tucked behind a link — not a big block up top.
         int searchW = Math.Max(S(140), Math.Min(S(320), width * 34 / 100));
-        int favW = Ui.MeasureText(_favoritesOnly, "Favorites").Width + S(96);
+        int favW = Ui.MeasureText(_favoritesOnly, "Favorites").Width + S(44);
         int linkW = Ui.MeasureText(_outputLink, "Output folder  ⌄").Width + S(14);
         _resultsTitle.SetBounds(x, y,
             Ui.MeasureText(_resultsTitle, _resultsTitle.Text).Width + S(10), S(30));
@@ -2098,7 +2129,7 @@ public sealed class NativeMainForm : Form
                 NativeJson.Str(health, "default_wallpaper_model"));
             SaveUiState();   // the one-time marker lands with the pick
             var modes = NativeJson.Obj(health, "installed_modes");
-            _health.Text = "Ready  ·  " + Logic.AppName + "  ·  running on this PC";
+            _health.Text = "Ready  ·  " + _outputFolder + "  ·  " + _profile + " profile";
             _healthDetail = $"{_profile} profile  ·  ComfyUI {NativeJson.Str(health, "comfyui")}"
                 + $"  ·  Klein model {NativeJson.Str(health, "klein_model")}"
                 + (_info.FromServer ? "" : "  ·  size labels built in");

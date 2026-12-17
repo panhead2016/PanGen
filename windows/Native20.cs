@@ -51,7 +51,53 @@ public sealed class PanToggle : Button
     }
 }
 
-/// Sidebar / playful button: icon animates on hover (gear spins, clock
+/// Desktop checkbox (D2): a real square tick box, not a phone
+/// switch. Same On/OnChanged surface as PanToggle so routing code
+/// is unchanged; only the affordance is desktop.
+public sealed class PanCheckBox : Button
+{
+    private bool _on;
+    public bool On { get => _on; set { if (_on != value) { _on = value; Invalidate(); OnChanged?.Invoke(this, EventArgs.Empty); } } }
+    public event EventHandler? OnChanged;
+    public PanCheckBox(string text)
+    {
+        Text = text; Font = Theme.Font(10f, bold: true); AutoSize = false;
+        BackColor = Theme.Surface; ForeColor = Theme.Text; Cursor = Cursors.Hand;
+        FlatStyle = FlatStyle.Flat; FlatAppearance.BorderSize = 0;
+        Padding = new Padding(34, 6, 10, 6);
+        SetStyle(ControlStyles.UserPaint | ControlStyles.AllPaintingInWmPaint | ControlStyles.OptimizedDoubleBuffer | ControlStyles.ResizeRedraw, true);
+        DoubleBuffered = true;
+        Click += (_, _) => On = !On;
+    }
+    protected override void OnPaint(PaintEventArgs e)
+    {
+        var g = e.Graphics; g.SmoothingMode = SmoothingMode.AntiAlias;
+        PanPaint.FillBackdrop(g, this);
+        int box = PanPaint.Px(this, 18);
+        var rect = new Rectangle(PanPaint.Px(this, 6), (Height - box) / 2, box, box);
+        PanPaint.Surface(g, rect, PanPaint.Scale(this, 4f),
+            _on ? PanPaint.Primary : Theme.Field,
+            _on ? PanPaint.PrimaryLine : Theme.Line, 1.2f);
+        if (_on)
+        {
+            using var pen = new Pen(Color.White, Math.Max(1.6f, PanPaint.Scale(this, 2f)));
+            pen.StartCap = pen.EndCap = LineCap.Round; pen.LineJoin = LineJoin.Round;
+            g.DrawLines(pen, new[]
+            {
+                new PointF(rect.X + box * 0.24f, rect.Y + box * 0.54f),
+                new PointF(rect.X + box * 0.43f, rect.Y + box * 0.72f),
+                new PointF(rect.X + box * 0.78f, rect.Y + box * 0.30f),
+            });
+        }
+        int x = rect.Right + PanPaint.Px(this, 9);
+        TextRenderer.DrawText(g, Text, Font,
+            new Rectangle(x, 0, Math.Max(1, Width - x - PanPaint.Px(this, 4)), Height),
+            Theme.Text, TextFormatFlags.VerticalCenter | TextFormatFlags.NoPrefix | TextFormatFlags.EndEllipsis);
+        if (Focused && ShowFocusCues) PanPaint.FocusRing(g, this, PanPaint.Scale(this, 6f), Theme.Accent);
+    }
+}
+
+/// Toolbar / playful button: icon animates on hover (gear spins, clock
 /// winds back, box bounces, skillet wiggles), whole button lifts.
 public sealed class PanPlayButton : Button
 {
@@ -70,7 +116,7 @@ public sealed class PanPlayButton : Button
         // Sizing only (Ui.ButtonSize): reserve the painted icon
         // (12 + 22 + 10) plus air, or a row measures text alone and
         // the label is squeezed/cut off (installer Install, 2.0).
-        Padding = new Padding(52, 12, 20, 12);
+        Padding = new Padding(44, 8, 14, 8);
         SetStyle(ControlStyles.UserPaint | ControlStyles.AllPaintingInWmPaint | ControlStyles.OptimizedDoubleBuffer | ControlStyles.ResizeRedraw, true);
         DoubleBuffered = true;
         _timer.Tick += (_, _) =>
@@ -94,7 +140,7 @@ public sealed class PanPlayButton : Button
         Color fill = !Enabled ? (Primary ? Color.FromArgb(54, 48, 82) : PanPaint.DisabledFill)
             : Primary ? (_pressed ? PanPaint.PrimaryPressed : _hover ? PanPaint.PrimaryHover : PanPaint.Primary)
             : Active ? Theme.AccentSoft : _hover ? Theme.Surface2 : Theme.Panel;
-        PanPaint.Surface(g, bounds, PanPaint.Scale(this, 11f), fill,
+        PanPaint.Surface(g, bounds, PanPaint.Scale(this, 7f), fill,
             Primary ? PanPaint.PrimaryLine : Active ? PanPaint.AccentLine : fill, 1f);
         int iconSize = PanPaint.Px(this, 22);
         var iconRect = new Rectangle(PanPaint.Px(this, 12), (Height - iconSize) / 2 - lift, iconSize, iconSize);
@@ -110,14 +156,22 @@ public sealed class PanPlayButton : Button
             case "skillet": g.RotateTransform(14f * (float)Math.Sin(2 * Math.PI * p)); break;
         }
         g.TranslateTransform(-cx, -cy);
-        PanIcons.Draw(g, _icon == "settings" ? "sliders" : _icon == "models" ? "model" : _icon,
+        if (_icon != "") PanIcons.Draw(g, _icon == "settings" ? "sliders" : _icon == "models" ? "model" : _icon,
             iconRect, Primary ? Color.White : Active ? Theme.AccentText : Theme.Text, Math.Max(1.4f, PanPaint.Scale(this, 1.7f)));
         g.Restore(state);
-        int x = iconRect.Right + PanPaint.Px(this, 10);
-        TextRenderer.DrawText(g, Text, Font, new Rectangle(x, -lift, Math.Max(1, Width - x - PanPaint.Px(this, 8)), Height),
-            !Enabled ? PanPaint.DisabledText : Primary ? Color.White : Theme.Text,
-            TextFormatFlags.VerticalCenter | TextFormatFlags.NoPrefix | TextFormatFlags.EndEllipsis);
-        if (Focused && ShowFocusCues) PanPaint.FocusRing(g, this, PanPaint.Scale(this, 11f), Theme.Accent);
+        if (_icon == "")
+        {
+            TextRenderer.DrawText(g, Text, Font, new Rectangle(0, -lift, Width, Height),
+                Theme.Text, TextFormatFlags.VerticalCenter | TextFormatFlags.HorizontalCenter | TextFormatFlags.NoPrefix);
+        }
+        else
+        {
+            int x = iconRect.Right + PanPaint.Px(this, 10);
+            TextRenderer.DrawText(g, Text, Font, new Rectangle(x, -lift, Math.Max(1, Width - x - PanPaint.Px(this, 8)), Height),
+                !Enabled ? PanPaint.DisabledText : Primary ? Color.White : Theme.Text,
+                TextFormatFlags.VerticalCenter | TextFormatFlags.NoPrefix | TextFormatFlags.EndEllipsis);
+        }
+        if (Focused && ShowFocusCues) PanPaint.FocusRing(g, this, PanPaint.Scale(this, 7f), Theme.Accent);
     }
 }
 
@@ -139,7 +193,7 @@ public sealed class PanProgressTile : Control
     {
         var g = e.Graphics; g.SmoothingMode = SmoothingMode.AntiAlias;
         PanPaint.FillBackdrop(g, this);
-        PanPaint.Surface(g, ClientRectangle, PanPaint.Scale(this, 12f), Theme.Surface, Queued ? Theme.Line : PanPaint.AccentLine, 1.5f);
+        PanPaint.Surface(g, ClientRectangle, PanPaint.Scale(this, 7f), Theme.Surface, Queued ? Theme.Line : PanPaint.AccentLine, 1.5f);
         using var big = Theme.Font(16f, bold: true);
         using var small = Theme.Font(9.5f);
         string head = Queued ? "Queued" : $"{Percent:0}%";
