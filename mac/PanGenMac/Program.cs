@@ -29,6 +29,8 @@ public sealed class App : Application
             var shot = Environment.GetEnvironmentVariable("PANGEN_QA_SHOT");
             if (!string.IsNullOrWhiteSpace(shot))
             {
+                if (int.TryParse(Environment.GetEnvironmentVariable("PANGEN_QA_W"), out var qw)) window.Width = qw;
+                if (int.TryParse(Environment.GetEnvironmentVariable("PANGEN_QA_H"), out var qh)) window.Height = qh;
                 if (int.TryParse(Environment.GetEnvironmentVariable("PANGEN_QA_TAB"), out var tab))
                     window.SelectTab(tab);
                 if (int.TryParse(Environment.GetEnvironmentVariable("PANGEN_QA_TASK"), out var task))

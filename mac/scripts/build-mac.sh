@@ -16,7 +16,7 @@
 #     it was cross-built on Linux and is UNTESTED ON REAL MAC HARDWARE.
 set -euo pipefail
 
-VERSION="${VERSION:-2.0-beta.2}"
+VERSION="${VERSION:-2.0-beta.3}"
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 DOTNET="${DOTNET:-dotnet}"
 OUT="${OUT:-$ROOT/dist}"
@@ -50,7 +50,7 @@ printf 'APPL????' > "$APP/Contents/PkgInfo"
 # blocked, instead of macOS refusing it with a generic dialog. Setup
 # enforces 26.2+ before any download. CFBundleShortVersionString stays
 # numeric (2.0); CFBundleVersion distinguishes the beta; the UI and release
-# name say 2.0-beta.2.
+# name say 2.0-beta.3.
 cat > "$APP/Contents/Info.plist" <<'PLIST'
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
@@ -71,7 +71,7 @@ cat > "$APP/Contents/Info.plist" <<'PLIST'
 	<key>CFBundleShortVersionString</key>
 	<string>2.0</string>
 	<key>CFBundleVersion</key>
-	<string>2.0.0-beta.2</string>
+	<string>2.0.0-beta.3</string>
 	<key>CFBundleInfoDictionaryVersion</key>
 	<string>6.0</string>
 	<key>LSMinimumSystemVersion</key>
@@ -81,7 +81,7 @@ cat > "$APP/Contents/Info.plist" <<'PLIST'
 	<key>NSPrincipalClass</key>
 	<string>NSApplication</string>
 	<key>NSHumanReadableCopyright</key>
-	<string>Panhead Industries. PanGen for Mac 2.0-beta.2 - beta, ad-hoc signed, not notarized.</string>
+	<string>Panhead Industries. PanGen for Mac 2.0-beta.3 - beta, ad-hoc signed, not notarized.</string>
 </dict>
 </plist>
 PLIST

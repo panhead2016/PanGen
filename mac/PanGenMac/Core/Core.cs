@@ -5,7 +5,7 @@ namespace PanGenMac.Core;
 
 public static class PanGenVersion
 {
-    public const string Version = "2.0-beta.2";
+    public const string Version = "2.0-beta.3";
     public const string Product = "PanGen for Mac";
     public const string Publisher = "Panhead Industries";
     public const string Untested = "UNTESTED ON REAL MAC HARDWARE";

@@ -5,13 +5,19 @@ namespace PanGenMac;
 public sealed record JobSettings(
     string Task, string PresetKey, string Mode, string PromptRoute, string Prompt,
     long Seed, int Attempts, bool Exact7680, Size2 CreateSize, int ResizeScale,
-    bool BestQuality);
+    string Model)
+{
+    /// The Model dropdown is the only model choice (2.0: no Best quality
+    /// toggle). "qwen" is Qwen best; "klein" is Klein fast. Wallpaper
+    /// always runs Qwen; its Standard/Safe canvas is Mode, not a model.
+    public bool Qwen => Model != "klein";
+}
 
 /// Edit/Create request shape, factored out so tests can pin it without an
-/// engine. BestQuality routes to Qwen-Image 2.1 WITHOUT the ausboss LoRA
+/// engine. The Qwen choice routes to Qwen-Image 2.1 WITHOUT the ausboss LoRA
 /// (no lora_paths/lora_scales at all), prompt verbatim trimmed, 25 steps,
 /// guidance 1.0; edit sends mode "edit" with the image, create sends no
-/// image and no mode. BestQuality=false is the existing Klein request
+/// image and no mode. The Klein choice is the existing Klein request
 /// exactly (4 steps). The caller owns model choice and size.
 public static class EditCreateRequests
 {
@@ -400,26 +406,26 @@ public sealed class Jobs(Engine engine)
         if (string.IsNullOrWhiteSpace(s.Prompt))
             throw new InvalidOperationException("Edit image needs an instruction in the prompt box.");
         var (photo, flattened) = Codec.Decode(file);
-        var size = s.BestQuality ? Geometry.QwenEditSize(photo.Size) : Geometry.KleinEditSize(photo.Size);
+        var size = s.Qwen ? Geometry.QwenEditSize(photo.Size) : Geometry.KleinEditSize(photo.Size);
         await engine.EnsureStarted(Say, ct);
-        var modelId = s.BestQuality
+        var modelId = s.Qwen
             ? await engine.EnsureModel(AppPaths.QwenDir, "Qwen-Image 2.1 4-bit", Say, ct)
             : await engine.EnsureModel(AppPaths.KleinDir, "FLUX.2 Klein 4B 4-bit", Say, ct);
         var name = Path.GetFileName(file);
-        var prefix = $"{name} — {(s.BestQuality ? "Qwen" : "Klein")} edit at {size}";
-        var request = EditCreateRequests.Build(s.BestQuality, modelId, s.Prompt, seed, size,
+        var prefix = $"{name} — {(s.Qwen ? "Qwen" : "Klein")} edit at {size}";
+        var request = EditCreateRequests.Build(s.Qwen, modelId, s.Prompt, seed, size,
             Convert.ToBase64String(Codec.EncodePng(photo.ResizeLanczos(size))));
         var result = await engine.Generate(request, size, (st, step, total) => Step(prefix, st, step, total), ct);
         Tracker?.PassCompleted(); ProgressChanged?.Invoke();
-        return SaveSimple(result, file, s.BestQuality ? "qwen-edit" : "klein-edit", s, seed, folder,
-            s.BestQuality ? new Dictionary<string, object?>
+        return SaveSimple(result, file, s.Qwen ? "qwen-edit" : "klein-edit", s, seed, folder,
+            s.Qwen ? new Dictionary<string, object?>
             {
                 ["kind"] = "edit", ["model"] = "ddalcu/Qwen-Image-2.1-MLX-Serve-4bit (no LoRA)",
                 ["model_label"] = "Qwen-Image 2.1 4-bit (no LoRA)",
                 ["model_key"] = "qwen-2.1-mlx-4bit-no-lora", ["best_quality"] = true,
                 ["steps"] = 25, ["guidance_scale"] = 1.0, ["ref_resolution"] = 1024,
                 ["native_generation_resolution"] = size.ToString(), ["final_file_resolution"] = size.ToString(),
-                ["native_resolution_note"] = "Best Quality Qwen edit without the ausboss LoRA, at most 1536 a side and about 1 MP " +
+                ["native_resolution_note"] = "Qwen edit without the ausboss LoRA, at most 1536 a side and about 1 MP " +
                     "(the engine conditions Qwen references at about 1024). No mask painting exists in this engine; " +
                     "the whole frame is regenerated from the instruction, so untouched areas are not pixel-preserved. " +
                     PanGenVersion.Untested + " when this build was made.",
@@ -443,18 +449,18 @@ public sealed class Jobs(Engine engine)
             throw new InvalidOperationException("Create image needs a prompt.");
         // Create size as given; validated against the chosen model's engine
         // limits (mlx-serve silently clamps/floors, so PanGen refuses first).
-        if (s.BestQuality) Geometry.ValidateQwenEditCanvas(s.CreateSize);
+        if (s.Qwen) Geometry.ValidateQwenEditCanvas(s.CreateSize);
         else Geometry.ValidateKleinCanvas(s.CreateSize);
         await engine.EnsureStarted(Say, ct);
-        var modelId = s.BestQuality
+        var modelId = s.Qwen
             ? await engine.EnsureModel(AppPaths.QwenDir, "Qwen-Image 2.1 4-bit", Say, ct)
             : await engine.EnsureModel(AppPaths.KleinDir, "FLUX.2 Klein 4B 4-bit", Say, ct);
-        var prefix = $"{(s.BestQuality ? "Qwen" : "Klein")} create at {s.CreateSize}";
-        var request = EditCreateRequests.Build(s.BestQuality, modelId, s.Prompt, seed, s.CreateSize, null);
+        var prefix = $"{(s.Qwen ? "Qwen" : "Klein")} create at {s.CreateSize}";
+        var request = EditCreateRequests.Build(s.Qwen, modelId, s.Prompt, seed, s.CreateSize, null);
         var result = await engine.Generate(request, s.CreateSize, (st, step, total) => Step(prefix, st, step, total), ct);
         Tracker?.PassCompleted(); ProgressChanged?.Invoke();
-        return SaveSimple(result, "created", s.BestQuality ? "qwen-create" : "klein-create", s, seed, folder,
-            s.BestQuality ? new Dictionary<string, object?>
+        return SaveSimple(result, "created", s.Qwen ? "qwen-create" : "klein-create", s, seed, folder,
+            s.Qwen ? new Dictionary<string, object?>
             {
                 ["kind"] = "create", ["model"] = "ddalcu/Qwen-Image-2.1-MLX-Serve-4bit (no LoRA)",
                 ["model_label"] = "Qwen-Image 2.1 4-bit (no LoRA)",
@@ -462,7 +468,7 @@ public sealed class Jobs(Engine engine)
                 ["steps"] = 25, ["guidance_scale"] = 1.0,
                 ["native_generation_resolution"] = s.CreateSize.ToString(),
                 ["final_file_resolution"] = s.CreateSize.ToString(),
-                ["native_resolution_note"] = "Best Quality Qwen text-to-image without the ausboss LoRA, at the size chosen. " +
+                ["native_resolution_note"] = "Qwen text-to-image without the ausboss LoRA, at the size chosen. " +
                     PanGenVersion.Untested + " when this build was made.",
                 ["licence"] = "Qwen Research License (non-commercial use only)", ["source_name"] = null,
             } : new Dictionary<string, object?>
@@ -541,7 +547,7 @@ public sealed class Jobs(Engine engine)
                     ["task"] = task, ["output"] = s.PresetKey, ["mode"] = s.Mode,
                     ["prompt_route"] = s.PromptRoute, ["attempts"] = s.Attempts,
                     ["size"] = s.CreateSize.ToString(), ["scale"] = s.ResizeScale,
-                    ["exact_7680"] = s.Exact7680, ["best_quality"] = s.BestQuality,
+                    ["exact_7680"] = s.Exact7680, ["best_quality"] = s.Qwen,
                 }),
                 ["native_generation_resolution"] = sidecar.GetValueOrDefault("native_generation_resolution"),
                 ["final_file_resolution"] = sidecar.GetValueOrDefault("final_file_resolution"),

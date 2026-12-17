@@ -86,6 +86,8 @@ public sealed class UpdateSettings
     private readonly string _path;
     public bool CheckOnStartup { get; set; } = true;
     public string? SkippedVersion { get; set; }
+    /// Completion sound (the steak sizzle), on by default like Windows.
+    public bool SoundOn { get; set; } = true;
 
     public UpdateSettings(string? path = null) =>
         _path = path ?? Path.Combine(AppPaths.DataDir, "update-settings.json");
@@ -104,6 +106,9 @@ public sealed class UpdateSettings
             if (root.TryGetProperty("skipped_version", out var skipped) &&
                 skipped.ValueKind == JsonValueKind.String)
                 settings.SkippedVersion = skipped.GetString();
+            if (root.TryGetProperty("completion_sound", out var sound) &&
+                sound.ValueKind is JsonValueKind.True or JsonValueKind.False)
+                settings.SoundOn = sound.GetBoolean();
         }
         catch { /* corrupt settings read as defaults; never lock the app out */ }
         return settings;
@@ -117,6 +122,7 @@ public sealed class UpdateSettings
             {
                 ["check_on_startup"] = CheckOnStartup,
                 ["skipped_version"] = SkippedVersion,
+                ["completion_sound"] = SoundOn,
             });
         }
         catch { /* a failed preference save must never break the app */ }

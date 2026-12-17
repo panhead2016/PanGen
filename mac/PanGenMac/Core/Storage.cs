@@ -174,7 +174,7 @@ public sealed class HistoryStore
     public HistoryStore(string? path = null) => _path = path ?? AppPaths.HistoryPath;
 
     private static readonly string[] SettingWhitelist =
-        { "task", "output", "mode", "prompt_route", "attempts", "size", "scale", "exact_7680", "best_quality" };
+        { "task", "output", "mode", "prompt_route", "attempts", "size", "scale", "exact_7680", "best_quality", "model" };
 
     public static Dictionary<string, object?> WhitelistSettings(IDictionary<string, object?> settings)
     {

@@ -448,7 +448,7 @@ Check("state size change restarts", !Downloader.StateMatches(new Downloader.Part
         qwenWide.W <= 1536 && Math.Abs((double)qwenWide.W / qwenWide.H - 6.0) < 0.6, qwenWide.ToString());
 }
 
-Eq("version", PanGenVersion.Version, "2.0-beta.2");
+Eq("version", PanGenVersion.Version, "2.0-beta.3");
 Check("untested label", PanGenVersion.Untested.Contains("UNTESTED ON REAL MAC HARDWARE"));
 
 // ---------- fake-engine end to end (Linux QA; NOT a real Mac or mlx-serve) ----------
@@ -519,7 +519,7 @@ if (Environment.GetEnvironmentVariable("PANGEN_FAKE_ENGINE") == "1" && File.Exis
     using var engine = new PanGenMac.Engine();
     var jobs = new PanGenMac.Jobs(engine);
     var settings = new PanGenMac.JobSettings("wallpaper", "ultrawide", "standard",
-        Prompts.TrainingRoute, Prompts.BackgroundPrompt, 42, 1, false, new Size2(1024, 1024), 2, false);
+        Prompts.TrainingRoute, Prompts.BackgroundPrompt, 42, 1, false, new Size2(1024, 1024), 2, "klein");
     var outcome = await jobs.Run(new[] { corrupt, photoPath }, settings, outFolder, CancellationToken.None);
     Eq("fake batch: one saved", outcome.Saved.Count, 1);
     Eq("fake batch: corrupt named and skipped", outcome.Failures.Count, 1);
@@ -544,8 +544,11 @@ if (Environment.GetEnvironmentVariable("PANGEN_FAKE_ENGINE") == "1" && File.Exis
         settings with { Task = "resize", ResizeScale = 2 }, outFolder, CancellationToken.None);
     Eq("lanczos resize saved", resize.Saved.Count, 1);
     Eq("resize size", PanGenMac.Codec.Decode(Path.Combine(outFolder, resize.Saved[0])).Image.Size, new Size2(1440, 1800));
+    Check("copy: no Best quality toggle talk remains",
+        !PanGenMac.Copy.Help.Contains("Best quality") && !PanGenMac.Copy.About.Contains("Best quality") &&
+        PanGenMac.Copy.Help.Contains("Model"));
     Check("help/about carry version, drop text, untested",
-        PanGenMac.Copy.About.Contains("2.0-beta.2") && PanGenMac.Copy.DropTitle == "Drop an image or a whole folder here" &&
+        PanGenMac.Copy.About.Contains("2.0-beta.3") && PanGenMac.Copy.DropTitle == "Drop an image or a whole folder here" &&
         PanGenMac.Copy.Help.Contains("UNTESTED ON REAL MAC HARDWARE") && PanGenMac.Copy.Help.Contains("not an AI upscale"));
     engine.Stop();
     Directory.Delete(root, true);
@@ -566,14 +569,17 @@ if (Environment.GetEnvironmentVariable("PANGEN_FAKE_ENGINE") == "1" && File.Exis
     using var engine = new PanGenMac.Engine();
     var jobs = new PanGenMac.Jobs(engine);
     var outcome = await jobs.Run(new[] { path }, new PanGenMac.JobSettings(
-        "resize", "mac", "standard", Prompts.TrainingRoute, "", 0, 1, false, new Size2(1024, 1024), 2, false),
+        "resize", "mac", "standard", Prompts.TrainingRoute, "", 0, 1, false, new Size2(1024, 1024), 2, "qwen"),
         root, CancellationToken.None);
     Eq("resize job saved", outcome.Saved.Count, 1);
     Check("resize sidecar says not AI",
         File.ReadAllText(Path.Combine(root, outcome.Saved[0] + ".json")).Contains("does not fake one"));
     Directory.Delete(root, true);
+    Check("history settings whitelist keeps model choice",
+        HistoryStore.WhitelistSettings(new Dictionary<string, object?>
+            { ["model"] = "klein", ["best_quality"] = false, ["junk"] = 1 }).ContainsKey("model"));
     Check("copy: version/drop/untested/no fake upscale",
-        PanGenMac.Copy.About.Contains("2.0-beta.2") &&
+        PanGenMac.Copy.About.Contains("2.0-beta.3") &&
         PanGenMac.Copy.DropTitle == "Drop an image or a whole folder here" &&
         PanGenMac.Copy.Help.Contains("UNTESTED ON REAL MAC HARDWARE") &&
         PanGenMac.Copy.Help.Contains("not an AI upscale") &&
@@ -811,6 +817,9 @@ if (Environment.GetEnvironmentVariable("PANGEN_FAKE_ENGINE") == "1" && File.Exis
     Eq("updater filter keeps only mac prereleases", releases.Count, 3);
     Check("updater never offers Windows",
         releases.All(r => r.Tag.StartsWith("mac-v")));
+    Eq("updater beta.2 -> beta.3 (the real beta.3 jump)",
+        Updater.SelectUpdate(releases, MacVersion.Parse("2.0-beta.2")!.Value, null)?.Version,
+        "2.0-beta.3");
     Eq("updater beta.1 -> newest beta.3",
         Updater.SelectUpdate(releases, MacVersion.Parse("2.0-beta.1")!.Value, null)?.Version,
         "2.0-beta.3");
@@ -844,10 +853,13 @@ if (Environment.GetEnvironmentVariable("PANGEN_FAKE_ENGINE") == "1" && File.Exis
         fresh.CheckOnStartup && fresh.SkippedVersion is null);
     fresh.CheckOnStartup = false;
     fresh.SkippedVersion = "2.0-beta.2";
+    fresh.SoundOn = false;
     fresh.Save();
     var reloaded = UpdateSettings.Load(settingsPath);
     Check("update settings persist skip + toggle",
         !reloaded.CheckOnStartup && reloaded.SkippedVersion == "2.0-beta.2");
+    Check("sound setting persists, defaults on",
+        !reloaded.SoundOn && UpdateSettings.Load(Path.Combine(dir, "none.json")).SoundOn);
     File.WriteAllText(settingsPath, "{corrupt");
     Check("update settings corrupt = defaults",
         UpdateSettings.Load(settingsPath).CheckOnStartup);

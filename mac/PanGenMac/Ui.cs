@@ -10,6 +10,7 @@ using Avalonia.Media;
 using Avalonia.Media.Imaging;
 using Avalonia.Media.Transformation;
 using Avalonia.Platform.Storage;
+using Avalonia.Styling;
 using Avalonia.Threading;
 using PanGenMac.Core;
 
@@ -20,29 +21,34 @@ namespace PanGenMac;
 public static class Palette
 {
     public static SolidColorBrush B(int r, int g, int b) => new(Color.FromRgb((byte)r, (byte)g, (byte)b));
-    public static readonly SolidColorBrush Bg = B(19, 21, 29);
-    public static readonly SolidColorBrush Panel = B(26, 29, 39);
-    public static readonly SolidColorBrush Surface = B(33, 36, 50);
-    public static readonly SolidColorBrush Surface2 = B(42, 46, 62);
-    public static readonly SolidColorBrush Field = B(22, 24, 34);
-    public static readonly SolidColorBrush Line = B(53, 58, 77);
-    public static readonly SolidColorBrush Text = B(238, 239, 246);
-    public static readonly SolidColorBrush Muted = B(172, 177, 195);
-    public static readonly SolidColorBrush Faint = B(147, 153, 173);
-    public static readonly SolidColorBrush Accent = B(151, 116, 240);
-    public static readonly SolidColorBrush AccentSoft = B(48, 40, 76);
-    public static readonly SolidColorBrush AccentText = B(203, 187, 255);
-    public static readonly SolidColorBrush Primary = B(117, 83, 207);
-    public static readonly SolidColorBrush Good = B(82, 201, 155);
-    public static readonly SolidColorBrush Bad = B(243, 133, 133);
-    public static readonly SolidColorBrush Gold = B(245, 197, 66);
-    public static readonly SolidColorBrush ToastGood = B(24, 52, 42);
-    public static readonly SolidColorBrush ToastBad = B(64, 30, 34);
+    public static readonly SolidColorBrush Bg = B(23, 20, 18);          // #171412
+    public static readonly SolidColorBrush Panel = B(30, 26, 23);       // #1E1A17
+    public static readonly SolidColorBrush Surface = B(38, 33, 29);     // #26211D card
+    public static readonly SolidColorBrush Surface2 = B(46, 40, 34);    // #2E2822 card 2
+    public static readonly SolidColorBrush Field = B(18, 16, 14);       // #12100E photo well
+    public static readonly SolidColorBrush PhotoHover = B(30, 25, 21);  // #1E1915
+    public static readonly SolidColorBrush Line = B(69, 59, 49);        // #453B31
+    public static readonly SolidColorBrush Text = B(245, 240, 232);     // #F5F0E8
+    public static readonly SolidColorBrush Muted = B(188, 174, 158);    // #BCAE9E
+    public static readonly SolidColorBrush Faint = B(157, 142, 125);    // #9D8E7D
+    public static readonly SolidColorBrush Accent = B(217, 142, 50);    // #D98E32
+    public static readonly SolidColorBrush AccentSoft = B(61, 42, 23);  // #3D2A17 selected
+    public static readonly SolidColorBrush AccentText = B(240, 181, 107); // #F0B56B
+    public static readonly SolidColorBrush Primary = B(201, 122, 36);   // #C97A24 Generate
+    public static readonly SolidColorBrush PrimaryText = B(32, 19, 7);  // #201307
+    public static readonly SolidColorBrush MenuBg = B(43, 37, 31);      // #2B251F
+    public static readonly SolidColorBrush MenuLine = B(102, 85, 68);   // #665544
+    public static readonly SolidColorBrush Good = B(74, 200, 140);      // #4AC88C
+    public static readonly SolidColorBrush Bad = B(238, 123, 114);      // #EE7B72
+    public static readonly SolidColorBrush Gold = B(240, 181, 107);
+    public static readonly SolidColorBrush ToastGood = B(26, 46, 36);
+    public static readonly SolidColorBrush ToastBad = B(58, 28, 26);
 }
 
-/// PanGen 2.0 D2 layout, matching Windows: top toolbar with task tabs,
-/// dense controls row, full-width results grid (newest first, restored from
-/// history, favorites), right-hand inspector, status bar. Code-only UI.
+/// PanGen 2.0 final layout, matching Windows E1/F1b/G1: top toolbar
+/// (Output folder first on the right), fixed left control panel, results
+/// right with F1b tile buttons + custom menu, full-size view instead of
+/// an inspector, Complete! banner, G1 cast iron + amber. Code-only UI.
 public sealed class MainWindow : Window
 {
     private readonly Engine _engine = new();
@@ -91,8 +97,14 @@ public sealed class MainWindow : Window
     private readonly ComboBox _createSize = new() { Width = 180 };
     private readonly ComboBox _resizeScale = new() { Width = 110 };
     private readonly CheckBox _exact7680 = new() { Content = "Exact 7680x2160 file (sized up, not native, not AI upscale)" };
-    private readonly CheckBox _bestQuality = new();
-    private readonly TextBlock _bestLabel = new() { TextWrapping = TextWrapping.Wrap, Foreground = Palette.Text };
+    private readonly ComboBox _model = new() { Width = 210 };
+    private readonly ComboBox _canvas = new() { Width = 252 };
+    private readonly StackPanel _modelRow = new();
+    private readonly StackPanel _canvasRow = new();
+    private readonly StackPanel _sizeSection = new();
+    private readonly StackPanel _promptSection = new();
+    private int _editModelIdx, _createModelIdx;
+    private bool _modelSyncing;
     private readonly TextBox _prompt = new() { AcceptsReturn = true, TextWrapping = TextWrapping.Wrap, Height = 58 };
     private readonly TextBlock _promptLabel = new() { Text = "Prompt", Foreground = Palette.Faint, FontSize = 12 };
     private readonly TextBox _seed = new() { Watermark = "Blank for random", Width = 150 };
@@ -120,7 +132,6 @@ public sealed class MainWindow : Window
         Foreground = Palette.Muted, FontSize = 11.5, MaxWidth = 430,
         TextTrimming = TextTrimming.CharacterEllipsis, VerticalAlignment = VerticalAlignment.Center,
     };
-    private Expander _moreOptions = new();
     private StackPanel _routeRow = new();
     private readonly Border _firstRunBanner = new() { IsVisible = false };
     private readonly TextBlock _firstRunText = Wrap("", Palette.Text, 13);
@@ -130,12 +141,15 @@ public sealed class MainWindow : Window
         VerticalAlignment = VerticalAlignment.Center, IsVisible = false,
     };
 
-    // Results grid + inspector.
+    // Results grid + tiles.
     private sealed class ResultItem
     {
         public required string Path;
         public string Route = "", Prompt = "", Timestamp = "", NativeRes = "", FinalRes = "";
         public bool IsNew;
+        public bool Hover;
+        public string BeforePath = "";
+        public Panel ImagePanel = new();
         public Bitmap? Thumb;
         public Border Root = new();
         public Image ImageControl = new();
@@ -162,13 +176,16 @@ public sealed class MainWindow : Window
         MaxLines = 3, TextTrimming = TextTrimming.CharacterEllipsis, TextAlignment = TextAlignment.Center,
     };
     private ResultItem? _selected;
-    private Border _inspector = new();
-    private readonly Image _inspImage = new() { Stretch = Stretch.Uniform, Height = 200 };
-    private Bitmap? _inspBitmap;
-    private readonly TextBlock _inspName = Wrap("", Palette.Text, 13);
-    private readonly TextBlock _inspMeta = Wrap("", Palette.Muted, 11.5);
-    private readonly TextBlock _inspPrompt = Wrap("", Palette.Muted, 11.5);
-    private Button _inspFavBtn = new();
+    private Window? _fullView;
+    private ResultItem? _fullViewItem;
+    private readonly Border _completeBanner = new() { IsVisible = false };
+    private readonly TextBlock _completeText = Wrap("", Palette.Text, 13.5);
+    private readonly DispatcherTimer _completeTimer = new() { Interval = TimeSpan.FromSeconds(6) };
+    private ResultItem? _completeItem;
+    private readonly CheckBox _soundCheck = new()
+    {
+        Content = "Completion sound — the steak sizzle (on by default)",
+    };
 
     // Toast.
     private readonly Border _toast = new() { IsVisible = false, CornerRadius = new CornerRadius(6), Padding = new Thickness(12, 8) };
@@ -222,6 +239,22 @@ public sealed class MainWindow : Window
         _jobs.Status = s => Dispatcher.UIThread.Post(() => _status.Text = s);
         _jobs.ProgressChanged = () => Dispatcher.UIThread.Post(RefreshProgress);
         _toastTimer.Tick += (_, _) => { _toastTimer.Stop(); _toast.IsVisible = false; };
+        _completeTimer.Tick += (_, _) => { _completeTimer.Stop(); _completeBanner.IsVisible = false; };
+        _editModelIdx = _createModelIdx = Engine.QwenInstalled ? 0 : 1;
+        // G1 colours for the tile ··· flyout menus.
+        Styles.Add(new Avalonia.Styling.Style(x => x.OfType<MenuFlyoutPresenter>())
+        {
+            Setters =
+            {
+                new Avalonia.Styling.Setter(BackgroundProperty, Palette.MenuBg),
+                new Avalonia.Styling.Setter(BorderBrushProperty, Palette.MenuLine),
+                new Avalonia.Styling.Setter(BorderThicknessProperty, new Thickness(1)),
+            },
+        });
+        Styles.Add(new Avalonia.Styling.Style(x => x.OfType<MenuItem>())
+        {
+            Setters = { new Avalonia.Styling.Setter(ForegroundProperty, Palette.Text) },
+        });
 
         // Drop anywhere on the window, with a whole-window glow.
         DragDrop.SetAllowDrop(this, true);
@@ -283,8 +316,9 @@ public sealed class MainWindow : Window
     /// QA screenshots: 0=Make, 1=Setup/Models, 2=History, 3=Help, 4=About (5=Settings).
     public void SelectTab(int i) => ShowView(Math.Clamp(i, 0, _views.Count - 1));
     public void SelectTask(int i) { SetTask(Math.Clamp(i, 0, 3)); ShowView(0); }
-    /// QA screenshots only: open the inspector on the newest result.
-    public void QaInspectFirst() { if (_results.Count > 0) { ShowView(0); SelectItem(_results[0], openInspector: true); } }
+    /// QA screenshots only: select the newest result (the full-size view
+    /// is a separate window and is not part of the main-window render).
+    public void QaInspectFirst() { if (_results.Count > 0) { ShowView(0); SelectItem(_results[0]); } }
 
     private void ShowView(int i)
     {
@@ -309,25 +343,24 @@ public sealed class MainWindow : Window
     private static Button Btn(string text, Action onClick, bool primary = false)
     {
         var b = new Button { Content = text, Padding = new Thickness(12, 6), CornerRadius = new CornerRadius(6) };
-        if (primary) { b.Background = Palette.Primary; b.Foreground = Palette.Text; }
+        if (primary) { b.Background = Palette.Primary; b.Foreground = Palette.PrimaryText; b.FontWeight = FontWeight.SemiBold; }
         b.Click += (_, _) => onClick();
+        AddHoverPaint(b);
         return b;
     }
 
-    /// Playful hover: a subtle scale/lift, animated. Layout never moves.
-    private static void AddHoverLift(Control c, string hover = "scale(1.04) translateY(-1px)")
+    /// Hover is colour only — no lift, no scale, no layout movement
+    /// (the Windows H1 rule: movement read as jumpy). Buttons warm their
+    /// background; tiles light their whole frame (see RefreshTileChrome).
+    private static void AddHoverPaint(Button b)
     {
-        c.RenderTransformOrigin = RelativePoint.Center;
-        c.Transitions = new Transitions
+        IBrush? normal = null;
+        b.PointerEntered += (_, _) =>
         {
-            new TransformOperationsTransition
-            {
-                Property = Visual.RenderTransformProperty,
-                Duration = TimeSpan.FromMilliseconds(130),
-            },
+            normal = b.Background;
+            b.Background = b.Background == Palette.Primary ? Palette.Accent : Palette.Surface2;
         };
-        c.PointerEntered += (_, _) => c.RenderTransform = TransformOperations.Parse(hover);
-        c.PointerExited += (_, _) => c.RenderTransform = TransformOperations.Identity;
+        b.PointerExited += (_, _) => { if (normal is not null) b.Background = normal; };
     }
 
     private static void OpenPath(string path)
@@ -359,12 +392,11 @@ public sealed class MainWindow : Window
     {
         var b = new Button
         {
-            Content = text, Padding = new Thickness(14, 7), CornerRadius = new CornerRadius(6),
+            Content = text, Padding = new Thickness(10, 6), CornerRadius = new CornerRadius(6),
             Background = Brushes.Transparent, BorderThickness = new Thickness(1),
             BorderBrush = Brushes.Transparent, Foreground = Palette.Text, FontSize = 13.5,
         };
         b.Click += (_, _) => onClick();
-        AddHoverLift(b);
         return b;
     }
 
@@ -408,15 +440,15 @@ public sealed class MainWindow : Window
 
         var tasks = new StackPanel
         {
-            Orientation = Orientation.Horizontal, Spacing = 6,
+            Orientation = Orientation.Horizontal, Spacing = 4,
             HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center,
         };
         for (var i = 0; i < 4; i++)
         {
             var idx = i;
             _taskButtons[i] = NavButton(TaskNames[i], () => { SetTask(idx); ShowView(0); });
-            _taskButtons[i].Padding = new Thickness(18, 9);
-            _taskButtons[i].FontSize = 14.5;
+            _taskButtons[i].Padding = new Thickness(13, 8);
+            _taskButtons[i].FontSize = 14;
             tasks.Children.Add(_taskButtons[i]);
         }
 
@@ -462,6 +494,20 @@ public sealed class MainWindow : Window
         aboutItem.Click += (_, _) => ShowView(4);
         _moreBtn.Flyout = new MenuFlyout { Items = { helpItem, aboutItem } };
 
+        var outputBtn = new Button
+        {
+            Content = "Output folder", Padding = new Thickness(10, 6), CornerRadius = new CornerRadius(6),
+            Background = Brushes.Transparent, BorderThickness = new Thickness(1),
+            BorderBrush = Palette.Accent, Foreground = Palette.AccentText, FontSize = 13.5,
+        };
+        ToolTip.SetTip(outputBtn, "Open the folder new images go to");
+        outputBtn.Click += (_, _) =>
+        {
+            if (Directory.Exists(_output.Current)) OpenPath(_output.Current);
+            else _status.Text = $"The output folder {_output.Current} is not there right now. Change it or reset it in Settings.";
+        };
+        AddHoverPaint(outputBtn);
+        right.Children.Add(outputBtn);
         right.Children.Add(_historyBtn);
         right.Children.Add(_modelsBtn);
         right.Children.Add(_settingsBtn);
@@ -521,6 +567,24 @@ public sealed class MainWindow : Window
     }
 
     // ---------- Make view ----------
+    private static TextBlock SectionLabel(string text) => new()
+    {
+        Text = text, FontSize = 11, FontWeight = FontWeight.Bold,
+        Foreground = Palette.Faint, Margin = new Thickness(0, 4, 0, 0),
+    };
+
+    private static StackPanel OptionRow(string label, Control control)
+    {
+        var row = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8 };
+        row.Children.Add(new TextBlock
+        {
+            Text = label, Foreground = Palette.Faint, FontSize = 12, Width = 74,
+            VerticalAlignment = VerticalAlignment.Center,
+        });
+        row.Children.Add(control);
+        return row;
+    }
+
     private Control BuildMakeView()
     {
         _preset.ItemsSource = Presets.All.Select(p => p.Label).ToArray();
@@ -533,14 +597,21 @@ public sealed class MainWindow : Window
         _createSize.SelectedIndex = 0;
         _resizeScale.ItemsSource = new[] { "2x", "3x", "4x" };
         _resizeScale.SelectedIndex = 0;
+        _canvas.ItemsSource = new[] { "Standard — about 1 MP a stage", "Safe — about 0.6 MP, less memory" };
+        _canvas.SelectedIndex = 0;
         _prompt.Text = Prompts.BackgroundPrompt;
-        foreach (var c in new[] { _preset, _route, _createSize, _resizeScale })
+        foreach (var c in new[] { _preset, _route, _createSize, _resizeScale, _canvas })
             c.SelectionChanged += (_, _) => RefreshTask();
         _exact7680.IsCheckedChanged += (_, _) => RefreshTask();
-        _bestQuality.Content = _bestLabel;
-        _bestQuality.IsCheckedChanged += (_, _) => RefreshTask();
+        _model.SelectionChanged += (_, _) =>
+        {
+            if (_modelSyncing) return;
+            if (_taskIndex == 1) _editModelIdx = _model.SelectedIndex;
+            if (_taskIndex == 2) _createModelIdx = _model.SelectedIndex;
+            RefreshTask();
+        };
 
-        // Compact drop area (dropping works anywhere on the window too).
+        // YOUR IMAGE: the drop box (dropping works anywhere on the window).
         var dropContent = new StackPanel { Spacing = 6, HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center };
         dropContent.Children.Add(new TextBlock
         {
@@ -571,9 +642,14 @@ public sealed class MainWindow : Window
             if (path is not null) AddPaths(new[] { path });
         }));
         dropContent.Children.Add(pickRow);
-        var queueRow = new WrapPanel { Orientation = Orientation.Horizontal, HorizontalAlignment = HorizontalAlignment.Center };
-        _queueText.Margin = new Thickness(0, 0, 8, 6);
-        queueRow.Children.Add(_queueText);
+        var dropPanel = new Border
+        {
+            Background = Palette.Field, BorderBrush = Palette.Accent, BorderThickness = new Thickness(1),
+            CornerRadius = new CornerRadius(6), Padding = new Thickness(12, 10), Child = dropContent,
+        };
+        var queueRow = new WrapPanel { Orientation = Orientation.Horizontal };
+        _queueText.MaxWidth = 360;
+        _queueText.Margin = new Thickness(0, 2, 0, 0);
         queueRow.Children.Add(Btn("Paste", async () => await TryPasteAsync(typingInTextBox: false)));
         _pauseBtn = Btn("Pause", () =>
         {
@@ -600,32 +676,55 @@ public sealed class MainWindow : Window
         queueRow.Children.Add(_retryFailedBtn);
         queueRow.Children.Add(Btn("Clear", () => { _queue.Clear(); RefreshQueue(); }));
         foreach (var b in queueRow.Children.OfType<Button>()) b.Margin = new Thickness(0, 0, 6, 6);
-        dropContent.Children.Add(queueRow);
-        var dropPanel = new Border
-        {
-            Background = Palette.Field, BorderBrush = Palette.Accent, BorderThickness = new Thickness(1),
-            CornerRadius = new CornerRadius(6), Padding = new Thickness(12, 10), Child = dropContent,
-        };
 
-        // Middle: task info, size combo, size info.
+        // SIZE section: one labelled combo per task + the size explainer.
         var sizeRow = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8 };
         sizeRow.Children.Add(_sizeLabel);
         sizeRow.Children.Add(_preset);
         sizeRow.Children.Add(_createSize);
         sizeRow.Children.Add(_resizeScale);
-        var middle = new StackPanel { Spacing = 6, VerticalAlignment = VerticalAlignment.Center };
-        middle.Children.Add(_taskInfo);
-        middle.Children.Add(sizeRow);
-        middle.Children.Add(_sizeInfo);
+        _sizeSection.Spacing = 6;
+        _sizeSection.Children.Add(SectionLabel("SIZE"));
+        _sizeSection.Children.Add(sizeRow);
+        _sizeSection.Children.Add(_sizeInfo);
 
-        // Right: Best quality grouped directly with Generate/Cancel + progress.
+        // Prompt section (label is per task, set in RefreshTask).
+        _prompt.Height = 52;
+        _promptSection.Spacing = 4;
+        _promptLabel.TextWrapping = TextWrapping.Wrap;
+        _promptSection.Children.Add(_promptLabel);
+        _promptSection.Children.Add(_prompt);
+
+        // OPTIONS: attempts, seed, prompt route (wallpaper), model, canvas.
+        _routeRow = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8 };
+        _routeRow.Children.Add(new TextBlock
+        {
+            Text = "Prompt route", Foreground = Palette.Faint, FontSize = 12, Width = 74,
+            VerticalAlignment = VerticalAlignment.Center,
+        });
+        _routeRow.Children.Add(_route);
+        _modelRow.Children.Clear();
+        _modelRow.Children.Add(OptionRow("Model", _model));
+        _canvasRow.Children.Clear();
+        _canvasRow.Children.Add(OptionRow("Canvas", _canvas));
+        var options = new StackPanel { Spacing = 7 };
+        options.Children.Add(SectionLabel("OPTIONS"));
+        options.Children.Add(OptionRow("Attempts", _attempts));
+        options.Children.Add(OptionRow("Seed", _seed));
+        options.Children.Add(_routeRow);
+        options.Children.Add(_modelRow);
+        options.Children.Add(_canvasRow);
+        options.Children.Add(_exact7680);
+
+        // Generate block: big amber Generate + Cancel, progress under.
         _generate.Background = Palette.Primary;
-        _generate.Foreground = Palette.Text;
+        _generate.Foreground = Palette.PrimaryText;
+        _generate.FontWeight = FontWeight.SemiBold;
         _generate.Padding = new Thickness(26, 9);
         _generate.FontSize = 15;
         _generate.CornerRadius = new CornerRadius(6);
         _generate.Click += async (_, _) => await GenerateAsync();
-        AddHoverLift(_generate, "scale(1.03) translateY(-1px)");
+        AddHoverPaint(_generate);
         _cancel.Padding = new Thickness(16, 9);
         _cancel.CornerRadius = new CornerRadius(6);
         _cancel.Click += (_, _) => _cts?.Cancel();
@@ -634,56 +733,58 @@ public sealed class MainWindow : Window
         var actionRow = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8 };
         actionRow.Children.Add(_generate);
         actionRow.Children.Add(_cancel);
-        var generateBlock = new StackPanel { Spacing = 7, VerticalAlignment = VerticalAlignment.Center };
-        generateBlock.Children.Add(_bestQuality);
+        var generateBlock = new StackPanel { Spacing = 7 };
         generateBlock.Children.Add(actionRow);
         generateBlock.Children.Add(_bar);
         generateBlock.Children.Add(_progressDetail);
 
-        var controlsGrid = new Grid { ColumnDefinitions = new ColumnDefinitions("340,*,360") };
-        middle.Margin = new Thickness(14, 0);
-        Grid.SetColumn(dropPanel, 0); Grid.SetColumn(middle, 1); Grid.SetColumn(generateBlock, 2);
-        controlsGrid.Children.Add(dropPanel);
-        controlsGrid.Children.Add(middle);
-        controlsGrid.Children.Add(generateBlock);
-
-        // More options: prompt, attempts, seed, prompt route, exact 7680.
-        _routeRow = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8 };
-        _routeRow.Children.Add(Label("Prompt route"));
-        _routeRow.Children.Add(_route);
-        var attemptsRow = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8 };
-        attemptsRow.Children.Add(Label("Attempts"));
-        attemptsRow.Children.Add(_attempts);
-        var seedRow = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8 };
-        seedRow.Children.Add(Label("Seed"));
-        seedRow.Children.Add(_seed);
-        var optionsRight = new StackPanel { Spacing = 7 };
-        optionsRight.Children.Add(attemptsRow);
-        optionsRight.Children.Add(seedRow);
-        optionsRight.Children.Add(_routeRow);
-        optionsRight.Children.Add(_exact7680);
-        var promptBlock = new StackPanel { Spacing = 4, Margin = new Thickness(0, 0, 14, 0) };
-        promptBlock.Children.Add(_promptLabel);
-        promptBlock.Children.Add(_prompt);
-        var optionsGrid = new Grid { ColumnDefinitions = new ColumnDefinitions("*,Auto") };
-        Grid.SetColumn(promptBlock, 0); Grid.SetColumn(optionsRight, 1);
-        optionsGrid.Children.Add(promptBlock);
-        optionsGrid.Children.Add(optionsRight);
-        _moreOptions = new Expander
+        // The left panel, E1: YOUR IMAGE / SIZE / prompt / OPTIONS / Generate.
+        var panelStack = new StackPanel { Spacing = 8 };
+        panelStack.Children.Add(SectionLabel("YOUR IMAGE"));
+        panelStack.Children.Add(dropPanel);
+        panelStack.Children.Add(_queueText);
+        panelStack.Children.Add(queueRow);
+        panelStack.Children.Add(_sizeSection);
+        panelStack.Children.Add(_promptSection);
+        panelStack.Children.Add(options);
+        panelStack.Children.Add(generateBlock);
+        panelStack.Children.Add(_taskInfo);
+        var panelScroll = new ScrollViewer
         {
-            Header = "More options", IsExpanded = false,
-            HorizontalAlignment = HorizontalAlignment.Stretch,
-            Background = Palette.Surface, BorderBrush = Palette.Line,
-            Content = optionsGrid,
+            Content = panelStack, Width = 392,
+            HorizontalScrollBarVisibility = Avalonia.Controls.Primitives.ScrollBarVisibility.Disabled,
+        };
+        var leftPanel = new Border
+        {
+            Background = Palette.Panel, BorderBrush = Palette.Line,
+            BorderThickness = new Thickness(0, 0, 1, 0), Padding = new Thickness(14, 12),
+            Child = panelScroll,
         };
 
-        var controlsStack = new StackPanel { Spacing = 8 };
-        controlsStack.Children.Add(controlsGrid);
-        controlsStack.Children.Add(_moreOptions);
-        var controlsCard = Card(controlsStack);
-        controlsCard.Padding = new Thickness(10);
+        // Complete! banner: green, directly above Results, ~6 s, View + x.
+        var completeGrid = new Grid { ColumnDefinitions = new ColumnDefinitions("*,Auto,Auto") };
+        _completeText.VerticalAlignment = VerticalAlignment.Center;
+        var viewBtn = Btn("View", () =>
+        {
+            _completeTimer.Stop();
+            _completeBanner.IsVisible = false;
+            _completeItem?.Root.BringIntoView();
+        });
+        viewBtn.Background = Brushes.Transparent;
+        var completeClose = Btn("✕", () => { _completeTimer.Stop(); _completeBanner.IsVisible = false; });
+        completeClose.Background = Brushes.Transparent;
+        completeClose.BorderThickness = new Thickness(0);
+        Grid.SetColumn(_completeText, 0); Grid.SetColumn(viewBtn, 1); Grid.SetColumn(completeClose, 2);
+        completeGrid.Children.Add(_completeText); completeGrid.Children.Add(viewBtn); completeGrid.Children.Add(completeClose);
+        _completeBanner.Background = Palette.ToastGood;
+        _completeBanner.BorderBrush = Palette.Good;
+        _completeBanner.BorderThickness = new Thickness(1);
+        _completeBanner.CornerRadius = new CornerRadius(6);
+        _completeBanner.Padding = new Thickness(12, 7);
+        _completeBanner.Margin = new Thickness(0, 0, 0, 8);
+        _completeBanner.Child = completeGrid;
 
-        // Toast banner.
+        // Toast (failures and cancels only; success uses the banner).
         var toastGrid = new Grid { ColumnDefinitions = new ColumnDefinitions("*,Auto") };
         var toastClose = Btn("✕", () => { _toastTimer.Stop(); _toast.IsVisible = false; });
         toastClose.Background = Brushes.Transparent;
@@ -691,29 +792,25 @@ public sealed class MainWindow : Window
         Grid.SetColumn(_toastText, 0); Grid.SetColumn(toastClose, 1);
         toastGrid.Children.Add(_toastText); toastGrid.Children.Add(toastClose);
         _toast.Child = toastGrid;
+        _toast.Margin = new Thickness(0, 0, 0, 8);
 
         // Results header (no search bar, ever).
         var resultsHeader = new DockPanel { Margin = new Thickness(2, 2, 2, 6) };
-        var headerRight = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8 };
-        headerRight.Children.Add(Btn("Output folder ›", () =>
-        {
-            if (Directory.Exists(_output.Current)) OpenPath(_output.Current);
-            else _status.Text = $"The output folder {_output.Current} is not there right now. Change it or reset it in Settings.";
-        }));
-        headerRight.Children.Add(Btn("Change", async () => await ChangeOutputFolderAsync()));
-        DockPanel.SetDock(headerRight, Dock.Right);
-        resultsHeader.Children.Add(headerRight);
         var headerLeft = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 16, VerticalAlignment = VerticalAlignment.Center };
         headerLeft.Children.Add(new TextBlock
         {
-            Text = "Results · newest first", FontSize = 15, FontWeight = FontWeight.SemiBold,
+            Text = "Results", FontSize = 16, FontWeight = FontWeight.SemiBold,
             Foreground = Palette.Text, VerticalAlignment = VerticalAlignment.Center,
+        });
+        headerLeft.Children.Add(new TextBlock
+        {
+            Text = "· newest first", FontSize = 12, Foreground = Palette.Faint,
+            VerticalAlignment = VerticalAlignment.Center,
         });
         _favFilter.IsCheckedChanged += (_, _) => RebuildGrid();
         headerLeft.Children.Add(_favFilter);
         resultsHeader.Children.Add(headerLeft);
 
-        // Results grid + inspector.
         var resultsScroll = new ScrollViewer
         {
             Content = _wrap,
@@ -724,11 +821,15 @@ public sealed class MainWindow : Window
         _emptyResults.Margin = new Thickness(4, 10);
         _emptyResults.VerticalAlignment = VerticalAlignment.Top;
         resultsPanel.Children.Add(_emptyResults);
-        _inspector = BuildInspector();
-        var resultsGrid = new Grid { ColumnDefinitions = new ColumnDefinitions("*,Auto") };
-        Grid.SetColumn(resultsPanel, 0); Grid.SetColumn(_inspector, 1);
-        resultsGrid.Children.Add(resultsPanel);
-        resultsGrid.Children.Add(_inspector);
+
+        var rightSide = new DockPanel();
+        DockPanel.SetDock(_completeBanner, Dock.Top);
+        rightSide.Children.Add(_completeBanner);
+        DockPanel.SetDock(_toast, Dock.Top);
+        rightSide.Children.Add(_toast);
+        DockPanel.SetDock(resultsHeader, Dock.Top);
+        rightSide.Children.Add(resultsHeader);
+        rightSide.Children.Add(resultsPanel);
 
         // First-run banner: with no Qwen model installed, say so right on the
         // Make screen and jump straight to the downloads. (1.0-beta.1
@@ -738,7 +839,6 @@ public sealed class MainWindow : Window
         var bannerButton = Btn("Download the model to start generating", () => ShowView(1), primary: true);
         bannerButton.Padding = new Thickness(18, 9);
         bannerButton.FontSize = 14;
-        AddHoverLift(bannerButton, "scale(1.03) translateY(-1px)");
         Grid.SetColumn(_firstRunText, 0); Grid.SetColumn(bannerButton, 1);
         bannerGrid.Children.Add(_firstRunText);
         bannerGrid.Children.Add(bannerButton);
@@ -750,33 +850,36 @@ public sealed class MainWindow : Window
         _firstRunBanner.Margin = new Thickness(0, 0, 0, 10);
         _firstRunBanner.Child = bannerGrid;
 
+        var columns = new Grid { ColumnDefinitions = new ColumnDefinitions("Auto,*") };
+        Grid.SetColumn(leftPanel, 0); Grid.SetColumn(rightSide, 1);
+        rightSide.Margin = new Thickness(14, 0, 0, 0);
+        columns.Children.Add(leftPanel);
+        columns.Children.Add(rightSide);
+
         var make = new DockPanel { Margin = new Thickness(14, 12, 14, 10) };
         DockPanel.SetDock(_firstRunBanner, Dock.Top);
         make.Children.Add(_firstRunBanner);
-        DockPanel.SetDock(controlsCard, Dock.Top);
-        make.Children.Add(controlsCard);
-        _toast.Margin = new Thickness(0, 8, 0, 0);
-        DockPanel.SetDock(_toast, Dock.Top);
-        make.Children.Add(_toast);
-        resultsHeader.Margin = new Thickness(2, 10, 2, 6);
-        DockPanel.SetDock(resultsHeader, Dock.Top);
-        make.Children.Add(resultsHeader);
-        make.Children.Add(resultsGrid);
+        make.Children.Add(columns);
         return make;
     }
 
     // ---------- task state ----------
     private string TaskKey => TaskKeys[_taskIndex];
-    private bool Best => _bestQuality.IsChecked == true;
-    private string Mode => TaskKey == "wallpaper" ? (Best ? "standard" : "safe") : "standard";
+
+    /// The Model dropdown is the only model choice. Wallpaper's model is
+    /// always Qwen v2; its Standard/Safe canvas is Mode, not a model.
+    private string ModelChoice => TaskKey switch
+    {
+        "edit" => _editModelIdx == 1 ? "klein" : "qwen",
+        "create" => _createModelIdx == 1 ? "klein" : "qwen",
+        _ => "qwen",
+    };
+    private string Mode => TaskKey == "wallpaper"
+        ? (_canvas.SelectedIndex == 1 ? "safe" : "standard") : "standard";
 
     private void SetTask(int i)
     {
         _taskIndex = i;
-        // Default Best quality: on for Wallpaper; for Edit/Create on only
-        // when the Qwen pack is actually installed.
-        _bestQuality.IsChecked = i == 0 || Engine.QwenInstalled;
-        _moreOptions.IsExpanded = i is 1 or 2; // Edit/Create live on their prompt
         RefreshTask();
         RefreshNav();
     }
@@ -787,6 +890,7 @@ public sealed class MainWindow : Window
         _preset.IsVisible = task == "wallpaper";
         _createSize.IsVisible = task == "create";
         _resizeScale.IsVisible = task == "resize";
+        _sizeSection.IsVisible = task != "edit";
         _sizeLabel.Text = task switch
         {
             "wallpaper" => "Output",
@@ -796,40 +900,49 @@ public sealed class MainWindow : Window
         };
         _sizeLabel.IsVisible = task != "edit";
         _routeRow.IsVisible = task == "wallpaper";
+        _canvasRow.IsVisible = task == "wallpaper";
+        _modelRow.IsVisible = task != "resize";
         _attempts.IsEnabled = task != "resize";
+        _promptSection.IsVisible = task != "resize";
         _prompt.IsEnabled = task != "resize";
         _promptLabel.Text = task switch
         {
-            "wallpaper" => "Prompt (blank, or the untouched prefill, sends the trigger alone)",
-            "edit" => Best ? "Instruction (sent to Qwen verbatim)" : "Instruction (sent to Klein verbatim)",
-            "create" => Best ? "Prompt (sent to Qwen verbatim)" : "Prompt (sent to Klein verbatim)",
+            "wallpaper" => "Background prompt (blank, or the untouched prefill, sends the trigger alone)",
+            "edit" => ModelChoice == "qwen" ? "What should change? (sent to Qwen verbatim)" : "What should change? (sent to Klein verbatim)",
+            "create" => ModelChoice == "qwen" ? "Prompt (sent to Qwen verbatim)" : "Prompt (sent to Klein verbatim)",
             _ => "Prompt (not used by Upscale)",
         };
         if (task == "wallpaper" && string.IsNullOrWhiteSpace(_prompt.Text)) _prompt.Text = Prompts.BackgroundPrompt;
         if (task != "wallpaper" && _prompt.Text == Prompts.BackgroundPrompt) _prompt.Text = "";
 
-        _bestQuality.IsVisible = task != "resize";
-        _bestLabel.Text = task switch
+        // Model dropdown contents per task; selection remembered per task
+        // for the session (Edit and Create choose independently).
+        _modelSyncing = true;
+        if (task == "wallpaper")
         {
-            "wallpaper" => "Best quality — On: Standard ~1 MP/stage · Off: Safe ~0.6 MP, less memory",
-            "edit" or "create" => "Best quality — On: Qwen best · Off: Klein fast" +
-                                   (Engine.QwenInstalled ? "" : " · Qwen pack missing"),
-            _ => "",
-        };
+            _model.ItemsSource = new[] { "Qwen v2" };
+            _model.SelectedIndex = 0;
+        }
+        else if (task is "edit" or "create")
+        {
+            _model.ItemsSource = new[] { "Qwen", "Klein (fast)" };
+            _model.SelectedIndex = task == "edit" ? _editModelIdx : _createModelIdx;
+        }
+        _modelSyncing = false;
 
         _taskInfo.Text = task switch
         {
             "wallpaper" => "Qwen-Image 2.1 4-bit + ausboss outpaint LoRA · 25 steps · guidance 1.0 · whole photo on plain gray, never cropped, original composited back." +
                            (Engine.QwenInstalled ? "" : " Not downloaded yet — see Models (11.21 GB + LoRA)."),
-            "edit" => Best
-                ? "Qwen-Image 2.1 instruction edit (Best quality on) · 25 steps · your instruction verbatim, no ausboss LoRA · whole frame regenerated, no mask painting." +
+            "edit" => ModelChoice == "qwen"
+                ? "Qwen-Image 2.1 instruction edit · 25 steps · your instruction verbatim, no ausboss LoRA · whole frame regenerated, no mask painting." +
                   (Engine.QwenInstalled ? "" : " Qwen pack missing — see Models.")
-                : "FLUX.2 Klein 4B instruction edit (Best quality off, fast) · 4 steps · whole frame regenerated, no mask painting." +
+                : "FLUX.2 Klein 4B instruction edit (fast) · 4 steps · whole frame regenerated, no mask painting." +
                   (Engine.KleinInstalled ? "" : " Klein is not downloaded yet — see Models (4.62 GB)."),
-            "create" => Best
-                ? "Qwen-Image 2.1 text-to-image (Best quality on) · 25 steps · your prompt verbatim, no ausboss LoRA." +
+            "create" => ModelChoice == "qwen"
+                ? "Qwen-Image 2.1 text-to-image · 25 steps · your prompt verbatim, no ausboss LoRA." +
                   (Engine.QwenInstalled ? "" : " Qwen pack missing — see Models.")
-                : "FLUX.2 Klein 4B text-to-image (Best quality off, fast) · 4 steps." +
+                : "FLUX.2 Klein 4B text-to-image (fast) · 4 steps." +
                   (Engine.KleinInstalled ? "" : " Klein is not downloaded yet — see Models (4.62 GB)."),
             _ => "Upscale here is plain high-quality Lanczos-3 resize — not AI. mlx-serve has no AI upscale endpoint, and PanGen does not fake one.",
         };
@@ -842,18 +955,18 @@ public sealed class MainWindow : Window
             _exact7680.IsVisible = preset.Key == "ultrawide";
             _sizeInfo.Text = native == final
                 ? $"Native {native} · final file {final} (final = native). Staging is automatic; minutes a pass is normal."
-                : $"Native {native} a stage (about {(Mode == "safe" ? "0.6" : "1")} MP — the engine conditions references at about 1024x1024) · final file {final}, sized up with the real photo composited back. Staging is automatic; minutes a pass is normal.";
+                : $"Native {native} a stage (about {(Mode == "safe" ? "0.6" : "1")} MP) · final file {final}, sized up with the real photo composited back. Staging is automatic; minutes a pass is normal.";
         }
         else
         {
             _exact7680.IsVisible = false;
             _sizeInfo.Text = task switch
             {
-                "edit" => Best
+                "edit" => ModelChoice == "qwen"
                     ? "Edit size follows the photo at about 1 MP native; the sidecar records the exact sizes."
                     : "Edit size follows the photo, capped at 1536 a side and about 1 MP.",
                 "create" => $"Native and final: {CreateSizes[Math.Clamp(_createSize.SelectedIndex, 0, CreateSizes.Length - 1)]}." +
-                            (Best ? " Qwen, 25 steps." : " Klein caps at 1536 a side."),
+                            (ModelChoice == "qwen" ? " Qwen, 25 steps." : " Klein caps at 1536 a side."),
                 _ => "No model needed. Works before any download.",
             };
         }
@@ -911,6 +1024,44 @@ public sealed class MainWindow : Window
         _toastTimer.Start();
     }
 
+    /// The green Complete! banner above Results (success only), with the
+    /// steak sizzle. Failures and cancels keep the toast + status text.
+    private void ShowComplete(string text, ResultItem? first)
+    {
+        _completeText.Text = text;
+        _completeItem = first;
+        _completeBanner.IsVisible = true;
+        _completeTimer.Stop();
+        _completeTimer.Start();
+        PlaySizzle();
+    }
+
+    private string? _sizzlePath;
+    /// Avalonia has no audio player; on macOS the system afplay plays the
+    /// embedded sizzle WAV (extracted once to app data). Anywhere else —
+    /// or if afplay is missing — completion is silent, never an error.
+    private void PlaySizzle()
+    {
+        try
+        {
+            if (!_updateSettings.SoundOn) return;
+            if (!OperatingSystem.IsMacOS() || !File.Exists("/usr/bin/afplay")) return;
+            if (_sizzlePath is null)
+            {
+                var dest = Path.Combine(AppPaths.DataDir, "pangen-complete-sizzle.wav");
+                using var src = typeof(MainWindow).Assembly
+                    .GetManifestResourceStream("pangen-complete-sizzle.wav");
+                if (src is null) return;
+                using var fs = File.Create(dest);
+                src.CopyTo(fs);
+                _sizzlePath = dest;
+            }
+            Process.Start(new ProcessStartInfo("/usr/bin/afplay", "\"" + _sizzlePath + "\"")
+            { UseShellExecute = false });
+        }
+        catch (Exception ex) { Log.Write("Sizzle failed (silent): " + ex.Message); }
+    }
+
     // ---------- running jobs ----------
     private async Task GenerateAsync()
     {
@@ -924,20 +1075,20 @@ public sealed class MainWindow : Window
                 _status.Text = "Qwen and the outpaint LoRA are not downloaded yet. Open Models — 11.21 GB + 159 MB, behind the Qwen Research License checkbox.";
                 ShowView(1); return;
             }
-            if (task is "edit" or "create" && Best && !Engine.QwenInstalled)
+            if (task is "edit" or "create" && ModelChoice == "qwen" && !Engine.QwenInstalled)
             {
-                _status.Text = "Best quality Edit/Create needs the Qwen pack, which is not downloaded. Open Models to download it, or turn Best quality off to use Klein fast. PanGen will not silently substitute Klein.";
+                _status.Text = "The Model you picked (Qwen) needs the Qwen pack, which is not downloaded. Open Models to download it, or pick Klein (fast) in Options. PanGen will not silently substitute Klein.";
                 ShowView(1); return;
             }
-            if (task is "edit" or "create" && !Best && !Engine.KleinInstalled)
+            if (task is "edit" or "create" && ModelChoice == "klein" && !Engine.KleinInstalled)
             {
-                _status.Text = "Klein (Best quality off) is not downloaded yet. Open Models if you want it (4.62 GB)" +
-                               (Engine.QwenInstalled ? " — or turn Best quality on to use Qwen." : ".");
+                _status.Text = "Klein is not downloaded yet. Open Models if you want it (4.62 GB)" +
+                               (Engine.QwenInstalled ? " — or pick Qwen in Options." : ".");
                 ShowView(1); return;
             }
             if (task != "create" && _queue.Count == 0) { _status.Text = "Drop a photo or a folder first."; return; }
-            if (task == "edit" && string.IsNullOrWhiteSpace(_prompt.Text)) { _status.Text = "Edit needs an instruction in the prompt box (More options)."; _moreOptions.IsExpanded = true; return; }
-            if (task == "create" && string.IsNullOrWhiteSpace(_prompt.Text)) { _status.Text = "Create needs a prompt (More options)."; _moreOptions.IsExpanded = true; return; }
+            if (task == "edit" && string.IsNullOrWhiteSpace(_prompt.Text)) { _status.Text = "Edit needs an instruction in the prompt box, in the left panel."; return; }
+            if (task == "create" && string.IsNullOrWhiteSpace(_prompt.Text)) { _status.Text = "Create needs a prompt, in the left panel."; return; }
             var seed = Seeds.Parse(_seed.Text);
             var folder = _output.ResolveForJob();
             var settings = new JobSettings(task,
@@ -945,7 +1096,7 @@ public sealed class MainWindow : Window
                 _route.SelectedIndex == 1 ? Prompts.OriginalRoute : Prompts.TrainingRoute,
                 _prompt.Text ?? "", seed, _attempts.SelectedIndex + 1, _exact7680.IsChecked == true,
                 CreateSizes[Math.Clamp(_createSize.SelectedIndex, 0, CreateSizes.Length - 1)],
-                _resizeScale.SelectedIndex + 2, Best);
+                _resizeScale.SelectedIndex + 2, ModelChoice);
             await RunJobAsync(_queue.ToList(), settings, folder);
         }
         catch (Exception ex)
@@ -956,9 +1107,10 @@ public sealed class MainWindow : Window
         }
     }
 
-    /// Inspector/context-menu "Upscale 2x": a Lanczos resize job on that one
-    /// file into the output folder. Honest label, same progress/results path.
-    private async Task UpscaleItemAsync(ResultItem item)
+    /// Tile "Upscale": a Lanczos resize job on that one file into the
+    /// output folder, at the scale the picker chose. Honest label, same
+    /// progress/results path.
+    private async Task UpscaleItemAsync(ResultItem item, int scale = 2)
     {
         try
         {
@@ -968,8 +1120,8 @@ public sealed class MainWindow : Window
             var settings = new JobSettings("resize",
                 Presets.All[Math.Clamp(_preset.SelectedIndex, 0, Presets.All.Count - 1)].Key, "standard",
                 Prompts.TrainingRoute, "", Seeds.Parse(null), 1, false,
-                CreateSizes[0], 2, false);
-            await RunJobAsync(new List<string> { item.Path }, settings, folder, " (Lanczos 2x, not AI)");
+                CreateSizes[0], scale, "qwen");
+            await RunJobAsync(new List<string> { item.Path }, settings, folder, $" (Lanczos {scale}x, not AI)");
         }
         catch (Exception ex)
         {
@@ -1006,6 +1158,7 @@ public sealed class MainWindow : Window
                 {
                     Path = path, Route = settings.Task, Prompt = settings.Prompt,
                     Timestamp = DateTimeOffset.Now.ToString("o"), IsNew = true,
+                    BeforePath = files.Count == 1 && settings.Task != "create" ? files[0] : "",
                 };
                 BuildTile(item);
                 _results.Insert(0, item);
@@ -1029,7 +1182,7 @@ public sealed class MainWindow : Window
                 tracker.Done();
                 _status.Text = $"Finished: {outcome.Saved.Count} saved to {folder}" +
                                (outcome.Failures.Count > 0 ? $", {outcome.Failures.Count} failed or skipped: " + string.Join(" ", outcome.Failures) : ".");
-                ShowToast($"Finished — saved to {folder}{toastSuffix}", good: true);
+                ShowComplete($"Complete! {outcome.Saved.Count} saved to {folder}{toastSuffix}", newItems.FirstOrDefault());
             }
             _status.Foreground = outcome.Failures.Count > 0 && outcome.Saved.Count == 0 ? Palette.Bad : Palette.Text;
             _lastFailedFiles = outcome.FailedFiles ?? new List<string>();
@@ -1074,7 +1227,7 @@ public sealed class MainWindow : Window
         stack.Children.Add(_progressTilePhase);
         return new Border
         {
-            Width = 150, Height = 178, Margin = new Thickness(0, 0, 10, 10),
+            Width = 302, Height = 278, Margin = new Thickness(0, 0, 12, 12),
             Background = Palette.AccentSoft, BorderBrush = Palette.Accent, BorderThickness = new Thickness(1),
             CornerRadius = new CornerRadius(6), Child = stack,
         };
@@ -1146,6 +1299,34 @@ public sealed class MainWindow : Window
         });
     }
 
+    private static Button TileBtn(string text)
+    {
+        var b = new Button
+        {
+            Content = text, Padding = new Thickness(8, 4), FontSize = 11.5,
+            CornerRadius = new CornerRadius(5),
+        };
+        AddHoverPaint(b);
+        return b;
+    }
+
+    private void RefreshTileChrome(ResultItem item)
+    {
+        var selected = _selected == item;
+        item.Root.BorderBrush = selected || item.Hover ? Palette.Accent : Palette.Line;
+        item.Root.BorderThickness = new Thickness(selected ? 2 : 1);
+        item.Root.Background = selected || item.Hover ? Palette.Surface2 : Palette.Surface;
+        item.ImagePanel.Background = item.Hover ? Palette.PhotoHover : Palette.Field;
+    }
+
+    private void SelectItem(ResultItem item)
+    {
+        var old = _selected;
+        _selected = item;
+        if (old is not null && old != item) RefreshTileChrome(old);
+        RefreshTileChrome(item);
+    }
+
     private void BuildTile(ResultItem item)
     {
         item.ImageControl = new Image { Stretch = Stretch.UniformToFill };
@@ -1160,7 +1341,7 @@ public sealed class MainWindow : Window
             Padding = new Thickness(5, 1), IsVisible = item.IsNew,
             HorizontalAlignment = HorizontalAlignment.Left, VerticalAlignment = VerticalAlignment.Top,
             Margin = new Thickness(6),
-            Child = new TextBlock { Text = "NEW", FontSize = 9, FontWeight = FontWeight.Bold, Foreground = Palette.Text },
+            Child = new TextBlock { Text = "NEW", FontSize = 9, FontWeight = FontWeight.Bold, Foreground = Palette.PrimaryText },
         };
         item.Star = new TextBlock
         {
@@ -1168,44 +1349,347 @@ public sealed class MainWindow : Window
             HorizontalAlignment = HorizontalAlignment.Right, VerticalAlignment = VerticalAlignment.Top,
             Margin = new Thickness(6, 2), IsVisible = _favorites.Contains(item.Path),
         };
-        var imagePanel = new Panel { Height = 128, Background = Palette.Field };
+        var imagePanel = new Panel { Height = 168, Background = Palette.Field };
         imagePanel.Children.Add(placeholder);
         imagePanel.Children.Add(item.ImageControl);
         imagePanel.Children.Add(item.NewBadge);
         imagePanel.Children.Add(item.Star);
+        item.ImagePanel = imagePanel;
+        // The picture is the View button: full-size view, no inspector.
+        imagePanel.PointerPressed += (_, e) =>
+        {
+            if (e.GetCurrentPoint(imagePanel).Properties.IsLeftButtonPressed)
+            {
+                SelectItem(item);
+                OpenFullView(item);
+            }
+        };
 
         var name = new TextBlock
         {
-            Text = item.FileName, FontSize = 11, Foreground = Palette.Text,
+            Text = item.FileName, FontSize = 11.5, Foreground = Palette.Text,
             TextTrimming = TextTrimming.CharacterEllipsis,
         };
         var sub = new TextBlock
         {
             Text = string.Join(" · ", new[] { RouteLabel(item.Route), item.FinalRes }.Where(s => s.Length > 0)),
-            FontSize = 10, Foreground = Palette.Faint, TextTrimming = TextTrimming.CharacterEllipsis,
+            FontSize = 10.5, Foreground = Palette.Faint, TextTrimming = TextTrimming.CharacterEllipsis,
         };
-        var bottom = new StackPanel { Spacing = 1, Margin = new Thickness(7, 5, 7, 5) };
-        bottom.Children.Add(name);
-        bottom.Children.Add(sub);
+        var titleStack = new StackPanel { Spacing = 1, Margin = new Thickness(8, 6, 8, 2) };
+        titleStack.Children.Add(name);
+        titleStack.Children.Add(sub);
 
-        var grid = new Grid { RowDefinitions = new RowDefinitions("128,*") };
-        Grid.SetRow(imagePanel, 0); Grid.SetRow(bottom, 1);
+        // F1b: five main buttons on the tile + a ··· menu with the rest.
+        var row1 = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 5, Margin = new Thickness(8, 2) };
+        var upscaleBtn = TileBtn("Upscale");
+        upscaleBtn.Background = Palette.Surface2;
+        upscaleBtn.Click += (_, _) => ShowScalePicker(item);
+        row1.Children.Add(upscaleBtn);
+        if (item.BeforePath.Length > 0 && File.Exists(item.BeforePath))
+        {
+            var beforeBtn = TileBtn("Before/after");
+            beforeBtn.Click += (_, _) => ShowBeforeAfter(item);
+            row1.Children.Add(beforeBtn);
+        }
+        var folderBtn = TileBtn("Open folder");
+        folderBtn.Click += (_, _) =>
+        {
+            var dir = Path.GetDirectoryName(item.Path);
+            if (dir is not null && Directory.Exists(dir)) OpenPath(dir);
+        };
+        row1.Children.Add(folderBtn);
+
+        var row2 = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 5, Margin = new Thickness(8, 0, 8, 7) };
+        var saveBtn = TileBtn("Save a copy");
+        saveBtn.Click += async (_, _) => await SaveCopyAsync(item);
+        row2.Children.Add(saveBtn);
+        var nextBtn = TileBtn("Use as next input");
+        nextBtn.Click += (_, _) => UseAsNextInput(item);
+        row2.Children.Add(nextBtn);
+        var dotsBtn = TileBtn("···");
+        dotsBtn.Flyout = BuildTileFlyout(item);
+        row2.Children.Add(dotsBtn);
+
+        var grid = new Grid { RowDefinitions = new RowDefinitions("168,Auto,Auto,Auto") };
+        Grid.SetRow(imagePanel, 0); Grid.SetRow(titleStack, 1);
+        Grid.SetRow(row1, 2); Grid.SetRow(row2, 3);
         grid.Children.Add(imagePanel);
-        grid.Children.Add(bottom);
+        grid.Children.Add(titleStack);
+        grid.Children.Add(row1);
+        grid.Children.Add(row2);
 
         item.Root = new Border
         {
-            Width = 150, Height = 178, Margin = new Thickness(0, 0, 10, 10),
-            Background = Palette.Panel, BorderBrush = Palette.Line, BorderThickness = new Thickness(1),
+            Width = 302, Height = 278, Margin = new Thickness(0, 0, 12, 12),
+            Background = Palette.Surface, BorderBrush = Palette.Line, BorderThickness = new Thickness(1),
             CornerRadius = new CornerRadius(6), ClipToBounds = true, Child = grid,
             Cursor = new Cursor(StandardCursorType.Hand),
         };
         ToolTip.SetTip(item.Root, item.FileName);
+        // H1: the WHOLE tile lights on hover — picture, letterbox, title
+        // and buttons all count; colour/border only, nothing moves.
+        item.Root.PointerEntered += (_, _) => { item.Hover = true; RefreshTileChrome(item); };
+        item.Root.PointerExited += (_, _) => { item.Hover = false; RefreshTileChrome(item); };
         item.Root.PointerPressed += (_, e) =>
         {
-            if (e.GetCurrentPoint(item.Root).Properties.IsLeftButtonPressed) SelectItem(item, openInspector: true);
+            if (e.GetCurrentPoint(item.Root).Properties.IsLeftButtonPressed) SelectItem(item);
         };
-        item.Root.ContextMenu = BuildTileMenu(item);
+    }
+
+    /// The custom ··· menu: everything that is not a main tile button.
+    private MenuFlyout BuildTileFlyout(ResultItem item)
+    {
+        var flyout = new MenuFlyout();
+        var sizeItem = new MenuItem { Header = "Make another size…" };
+        sizeItem.Click += (_, _) => ShowSizePicker(item);
+        var editItem = new MenuItem { Header = "Edit this" };
+        editItem.Click += (_, _) =>
+        {
+            UseAsNextInput(item, quiet: true);
+            SetTask(1);
+            ShowView(0);
+            _status.Text = $"{item.FileName} is loaded for Edit. Type the instruction and press Generate.";
+        };
+        var favItem = new MenuItem { Header = "Favorite" };
+        favItem.Click += (_, _) => ToggleFavorite(item);
+        var wallpaperItem = new MenuItem { Header = "Set as wallpaper" };
+        wallpaperItem.Click += (_, _) => SetAsWallpaper(item);
+        var copyItem = new MenuItem { Header = "Copy image" };
+        copyItem.Click += (_, _) => CopyImage(item);
+        var detailsItem = new MenuItem { Header = "Details" };
+        detailsItem.Click += (_, _) => OpenFullView(item);
+        var deleteItem = new MenuItem { Header = "Delete", Foreground = Palette.Bad };
+        deleteItem.Click += (_, _) => DeleteItem(item);
+        flyout.Items.Add(sizeItem);
+        flyout.Items.Add(editItem);
+        flyout.Items.Add(favItem);
+        flyout.Items.Add(wallpaperItem);
+        flyout.Items.Add(copyItem);
+        flyout.Items.Add(detailsItem);
+        flyout.Items.Add(new Separator());
+        flyout.Items.Add(deleteItem);
+        flyout.Opening += (_, _) =>
+            favItem.Header = _favorites.Contains(item.Path) ? "Unfavorite" : "Favorite";
+        return flyout;
+    }
+
+    private void UseAsNextInput(ResultItem item, bool quiet = false)
+    {
+        if (!File.Exists(item.Path)) { _status.Text = $"{item.FileName} is not there anymore."; return; }
+        _queue.Clear();
+        _queue.Add(item.Path);
+        RefreshQueue();
+        ShowView(0);
+        if (!quiet) _status.Text = $"{item.FileName} is your next input. Pick a task and press Generate.";
+    }
+
+    private async Task SaveCopyAsync(ResultItem item)
+    {
+        try
+        {
+            if (!File.Exists(item.Path)) { _status.Text = $"{item.FileName} is not there anymore."; return; }
+            var file = await StorageProvider.SaveFilePickerAsync(new FilePickerSaveOptions
+            {
+                Title = "Save a copy",
+                SuggestedFileName = item.FileName,
+                FileTypeChoices = new[] { new FilePickerFileType("PNG image") { Patterns = new[] { "*.png" } } },
+            });
+            var dest = file?.TryGetLocalPath();
+            if (dest is null) return;
+            File.Copy(item.Path, dest, overwrite: true);
+            _status.Text = $"Saved a copy to {dest}.";
+        }
+        catch (Exception ex)
+        {
+            _status.Text = $"Save a copy failed: {ex.Message}";
+            _status.Foreground = Palette.Bad;
+        }
+    }
+
+    private void SetAsWallpaper(ResultItem item)
+    {
+        if (!OperatingSystem.IsMacOS())
+        {
+            _status.Text = "Set as wallpaper works on macOS (this is a development/QA run).";
+            return;
+        }
+        try
+        {
+            var script = $"tell application \"System Events\" to set picture of every desktop to \"{item.Path.Replace("\"", "\\\"")}\"";
+            var psi = new ProcessStartInfo("/usr/bin/osascript", $"-e \"{script.Replace("\"", "\\\"")}\"") { UseShellExecute = false };
+            Process.Start(psi);
+            _status.Text = $"Asked macOS to set {item.FileName} as the wallpaper.";
+        }
+        catch (Exception ex)
+        {
+            _status.Text = $"Set as wallpaper failed: {ex.Message}";
+            _status.Foreground = Palette.Bad;
+        }
+    }
+
+    private void CopyImage(ResultItem item)
+    {
+        if (!OperatingSystem.IsMacOS())
+        {
+            _status.Text = "Copy image works on macOS (this is a development/QA run).";
+            return;
+        }
+        try
+        {
+            // Results are always PNG; read the file onto the clipboard as
+            // image data, the way Finder would.
+            var script = $"set the clipboard to (read (POSIX file \"{item.Path}\") as «class PNGf»)";
+            var psi = new ProcessStartInfo("/usr/bin/osascript", $"-e \"{script.Replace("\"", "\\\"")}\"") { UseShellExecute = false };
+            Process.Start(psi);
+            _status.Text = $"Copied {item.FileName} as an image.";
+        }
+        catch (Exception ex)
+        {
+            _status.Text = $"Copy image failed: {ex.Message}";
+            _status.Foreground = Palette.Bad;
+        }
+    }
+
+    private Window Dialog(string title, double width, double height)
+    {
+        var w = new Window
+        {
+            Title = title, Width = width, Height = height,
+            Background = Palette.Bg, WindowStartupLocation = WindowStartupLocation.CenterOwner,
+        };
+        return w;
+    }
+
+    private void ShowScalePicker(ResultItem item)
+    {
+        var dlg = Dialog($"Upscale {item.FileName} (Lanczos, not AI)", 420, 210);
+        var stack = new StackPanel { Spacing = 10, Margin = new Thickness(18) };
+        stack.Children.Add(Wrap("Plain high-quality Lanczos resize — mlx-serve has no AI upscale, and PanGen does not fake one.", Palette.Muted, 12.5));
+        var row = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8 };
+        foreach (var scale in new[] { 2, 3, 4 })
+        {
+            var s = scale;
+            var b = Btn($"{s}x", async () => { dlg.Close(); await UpscaleItemAsync(item, s); }, primary: s == 2);
+            row.Children.Add(b);
+        }
+        row.Children.Add(Btn("Cancel", () => dlg.Close()));
+        stack.Children.Add(row);
+        dlg.Content = stack;
+        dlg.ShowDialog(this);
+    }
+
+    private void ShowSizePicker(ResultItem item)
+    {
+        var dlg = Dialog($"Make another size — {item.FileName}", 460, 420);
+        var stack = new StackPanel { Spacing = 8, Margin = new Thickness(18) };
+        stack.Children.Add(Wrap("Loads this picture as the Wallpaper input at the size you pick, ready to Generate. The picture itself is never cropped.", Palette.Muted, 12.5));
+        for (var i = 0; i < Presets.All.Count; i++)
+        {
+            var idx = i;
+            var b = Btn(Presets.All[i].Label, () =>
+            {
+                dlg.Close();
+                UseAsNextInput(item, quiet: true);
+                SetTask(0);
+                _preset.SelectedIndex = idx;
+                RefreshTask();
+                ShowView(0);
+                _status.Text = $"Loaded {item.FileName} for Wallpaper at {Presets.All[idx].Label}. Press Generate.";
+            });
+            b.HorizontalAlignment = HorizontalAlignment.Stretch;
+            stack.Children.Add(b);
+        }
+        stack.Children.Add(Btn("Cancel", () => dlg.Close()));
+        dlg.Content = new ScrollViewer { Content = stack };
+        dlg.ShowDialog(this);
+    }
+
+    private void ShowBeforeAfter(ResultItem item)
+    {
+        var dlg = Dialog($"Before / after — {item.FileName}", 1060, 640);
+        var grid = new Grid { ColumnDefinitions = new ColumnDefinitions("*,*"), Margin = new Thickness(14) };
+        Control Side(string path, string label)
+        {
+            var panel = new StackPanel { Spacing = 6, Margin = new Thickness(6) };
+            panel.Children.Add(new TextBlock
+            {
+                Text = label, FontWeight = FontWeight.SemiBold, Foreground = Palette.Text,
+                HorizontalAlignment = HorizontalAlignment.Center,
+            });
+            Bitmap? bmp = null;
+            try { using var fs = File.OpenRead(path); bmp = Bitmap.DecodeToWidth(fs, 500); } catch { }
+            panel.Children.Add(new Image
+            {
+                Source = bmp, Stretch = Stretch.Uniform, MaxHeight = 520,
+                HorizontalAlignment = HorizontalAlignment.Center,
+            });
+            panel.Children.Add(new TextBlock
+            {
+                Text = Path.GetFileName(path), FontSize = 11, Foreground = Palette.Faint,
+                HorizontalAlignment = HorizontalAlignment.Center,
+            });
+            return panel;
+        }
+        var before = Side(item.BeforePath, "Before");
+        var after = Side(item.Path, "After");
+        Grid.SetColumn(before, 0); Grid.SetColumn(after, 1);
+        grid.Children.Add(before); grid.Children.Add(after);
+        var closeRow = new StackPanel { Margin = new Thickness(14, 0, 14, 12) };
+        closeRow.Children.Add(Btn("Close", () => dlg.Close()));
+        var dock = new DockPanel();
+        DockPanel.SetDock(closeRow, Dock.Bottom);
+        dock.Children.Add(closeRow);
+        dock.Children.Add(grid);
+        dlg.Content = dock;
+        dlg.ShowDialog(this);
+    }
+
+    /// Full-size view: the picture big, its details underneath, Close
+    /// only — no duplicated action buttons (the tile has them all).
+    private void OpenFullView(ResultItem item)
+    {
+        SelectItem(item);
+        if (_fullView is not null && _fullViewItem == item)
+        {
+            _fullView.Close();
+            return;
+        }
+        _fullView?.Close();
+        var dlg = Dialog(item.FileName, 1020, 780);
+        _fullView = dlg;
+        _fullViewItem = item;
+        dlg.Closed += (_, _) =>
+        {
+            if (_fullView == dlg) { _fullView = null; _fullViewItem = null; }
+        };
+        var dims = Codec.TryDimensions(item.Path);
+        var dimText = dims is { } d ? d.ToString() : item.FinalRes;
+        var when = item.Timestamp.Length >= 16 ? item.Timestamp[..16].Replace('T', ' ') : item.Timestamp;
+        var details = string.Join("\n", new[]
+        {
+            dimText.Length > 0 ? $"Dimensions: {dimText}" : "",
+            item.NativeRes.Length > 0 && item.NativeRes != dimText ? $"Native generation: {item.NativeRes}" : "",
+            RouteLabel(item.Route).Length > 0 ? $"Task: {RouteLabel(item.Route)}" : "",
+            when.Length > 0 ? when : "",
+            item.Path,
+            string.IsNullOrWhiteSpace(item.Prompt) ? "" : "Prompt: " + item.Prompt,
+        }.Where(s => s.Length > 0));
+        Bitmap? bmp = null;
+        try { using var fs = File.OpenRead(item.Path); bmp = Bitmap.DecodeToWidth(fs, 1400); } catch { }
+        var image = new Image
+        {
+            Source = bmp ?? item.Thumb, Stretch = Stretch.Uniform,
+            HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center,
+        };
+        var bottom = new StackPanel { Spacing = 8, Margin = new Thickness(14, 10) };
+        bottom.Children.Add(Wrap(details, Palette.Muted, 12));
+        bottom.Children.Add(Btn("Close", () => dlg.Close()));
+        var dock = new DockPanel();
+        DockPanel.SetDock(bottom, Dock.Bottom);
+        dock.Children.Add(bottom);
+        dock.Children.Add(image);
+        dlg.Content = dock;
+        dlg.Show(this);
     }
 
     private static string RouteLabel(string route) => route switch
@@ -1217,23 +1701,6 @@ public sealed class MainWindow : Window
         "" => "",
         _ => route,
     };
-
-    private ContextMenu BuildTileMenu(ResultItem item)
-    {
-        var open = new MenuItem { Header = "Open" };
-        open.Click += (_, _) => OpenPath(item.Path);
-        var reveal = new MenuItem { Header = "Reveal in Finder" };
-        reveal.Click += (_, _) => RevealPath(item.Path);
-        var fav = new MenuItem { Header = "Favorite" };
-        fav.Click += (_, _) => ToggleFavorite(item);
-        var upscale = new MenuItem { Header = "Upscale 2x (Lanczos, not AI)" };
-        upscale.Click += async (_, _) => await UpscaleItemAsync(item);
-        var delete = new MenuItem { Header = "Delete" };
-        delete.Click += (_, _) => DeleteItem(item);
-        var menu = new ContextMenu { Items = { open, reveal, fav, upscale, delete } };
-        menu.Opening += (_, _) => fav.Header = _favorites.Contains(item.Path) ? "Unfavorite" : "Favorite";
-        return menu;
-    }
 
     private void RebuildGrid()
     {
@@ -1252,129 +1719,6 @@ public sealed class MainWindow : Window
             : "No results yet. Finished images land here, newest first — and the latest ones come back on relaunch.";
     }
 
-    // ---------- inspector ----------
-    private Border BuildInspector()
-    {
-        _inspName.FontWeight = FontWeight.SemiBold;
-        var close = Btn("✕", CloseInspector);
-        close.Background = Brushes.Transparent;
-        close.BorderThickness = new Thickness(0);
-        var header = new DockPanel();
-        DockPanel.SetDock(close, Dock.Right);
-        header.Children.Add(close);
-        header.Children.Add(new TextBlock
-        {
-            Text = "Inspector", FontSize = 14, FontWeight = FontWeight.SemiBold,
-            Foreground = Palette.Text, VerticalAlignment = VerticalAlignment.Center,
-        });
-
-        var previewPanel = new Border
-        {
-            Background = Palette.Field, BorderBrush = Palette.Line, BorderThickness = new Thickness(1),
-            CornerRadius = new CornerRadius(6), Padding = new Thickness(4), Child = _inspImage,
-        };
-
-        _inspFavBtn = Btn("☆ Favorite", () => { if (_selected is { } s) ToggleFavorite(s); });
-        var deleteBtn = Btn("Delete", () => { if (_selected is { } s) DeleteItem(s); });
-        deleteBtn.Foreground = Palette.Bad;
-        deleteBtn.BorderBrush = Palette.Bad;
-        var buttons = new StackPanel { Spacing = 6 };
-        buttons.Children.Add(Btn("Open", () => { if (_selected is { } s) OpenPath(s.Path); }));
-        buttons.Children.Add(Btn("Reveal in Finder", () => { if (_selected is { } s) RevealPath(s.Path); }));
-        buttons.Children.Add(_inspFavBtn);
-        buttons.Children.Add(Btn("Upscale 2x (Lanczos, not AI)", async () =>
-        {
-            if (_selected is { } s) await UpscaleItemAsync(s);
-        }));
-        buttons.Children.Add(deleteBtn);
-        foreach (var b in buttons.Children.OfType<Button>()) b.HorizontalAlignment = HorizontalAlignment.Stretch;
-
-        var stack = new StackPanel { Spacing = 8 };
-        stack.Children.Add(header);
-        stack.Children.Add(previewPanel);
-        stack.Children.Add(_inspName);
-        stack.Children.Add(_inspMeta);
-        stack.Children.Add(_inspPrompt);
-        stack.Children.Add(buttons);
-        return new Border
-        {
-            Width = 300, Margin = new Thickness(12, 0, 0, 0), IsVisible = false,
-            Background = Palette.Panel, BorderBrush = Palette.Line, BorderThickness = new Thickness(1),
-            CornerRadius = new CornerRadius(6), Padding = new Thickness(12),
-            Child = new ScrollViewer
-            {
-                Content = stack,
-                HorizontalScrollBarVisibility = Avalonia.Controls.Primitives.ScrollBarVisibility.Disabled,
-            },
-        };
-    }
-
-    private void SelectItem(ResultItem item, bool openInspector)
-    {
-        if (_selected is not null && _selected != item)
-        {
-            _selected.Root.BorderBrush = Palette.Line;
-            _selected.Root.BorderThickness = new Thickness(1);
-        }
-        _selected = item;
-        item.Root.BorderBrush = Palette.Accent;
-        item.Root.BorderThickness = new Thickness(2);
-        if (openInspector) OpenInspector(item);
-    }
-
-    private void OpenInspector(ResultItem item)
-    {
-        _inspName.Text = item.FileName;
-        var dims = Codec.TryDimensions(item.Path);
-        var dimText = dims is { } d ? d.ToString() : item.FinalRes;
-        var when = item.Timestamp.Length >= 16 ? item.Timestamp[..16].Replace('T', ' ') : item.Timestamp;
-        _inspMeta.Text = string.Join("\n", new[]
-        {
-            dimText.Length > 0 ? $"Dimensions: {dimText}" : "",
-            item.NativeRes.Length > 0 && item.NativeRes != dimText ? $"Native generation: {item.NativeRes}" : "",
-            RouteLabel(item.Route).Length > 0 ? $"Task: {RouteLabel(item.Route)}" : "",
-            when.Length > 0 ? when : "",
-            item.Path,
-        }.Where(s => s.Length > 0));
-        _inspPrompt.Text = string.IsNullOrWhiteSpace(item.Prompt) ? "" : "Prompt: " + item.Prompt;
-        _inspPrompt.IsVisible = _inspPrompt.Text.Length > 0;
-        _inspFavBtn.Content = _favorites.Contains(item.Path) ? "★ Favorited" : "☆ Favorite";
-
-        _inspBitmap?.Dispose();
-        _inspBitmap = null;
-        _inspImage.Source = item.Thumb;
-        var path = item.Path;
-        Task.Run(() =>
-        {
-            Bitmap? bmp = null;
-            try
-            {
-                using var fs = File.OpenRead(path);
-                bmp = Bitmap.DecodeToWidth(fs, 640);
-            }
-            catch { bmp = null; }
-            Dispatcher.UIThread.Post(() =>
-            {
-                if (_selected?.Path == path && bmp is not null)
-                {
-                    _inspBitmap?.Dispose();
-                    _inspBitmap = bmp;
-                    _inspImage.Source = bmp;
-                }
-                else bmp?.Dispose();
-            });
-        });
-        _inspector.IsVisible = true;
-    }
-
-    private void CloseInspector()
-    {
-        _inspector.IsVisible = false;
-        _inspBitmap?.Dispose();
-        _inspBitmap = null;
-        _inspImage.Source = _selected?.Thumb;
-    }
-
     private void DeleteItem(ResultItem item)
     {
         try
@@ -1385,7 +1729,8 @@ public sealed class MainWindow : Window
             if (_favorites.Remove(item.Path)) SaveFavorites();
             _results.Remove(item);
             item.Thumb?.Dispose();
-            if (_selected == item) { _selected = null; CloseInspector(); }
+            if (_selected == item) _selected = null;
+            if (_fullViewItem == item) _fullView?.Close();
             RebuildGrid();
             RefreshSettings();
             _status.Text = $"Deleted {item.FileName} and its sidecar.";
@@ -1427,8 +1772,6 @@ public sealed class MainWindow : Window
         if (!_favorites.Remove(item.Path)) _favorites.Add(item.Path);
         SaveFavorites();
         item.Star.IsVisible = _favorites.Contains(item.Path);
-        if (_selected == item)
-            _inspFavBtn.Content = _favorites.Contains(item.Path) ? "★ Favorited" : "☆ Favorite";
         if (_favFilter.IsChecked == true) RebuildGrid();
         RefreshSettings();
     }
@@ -1447,8 +1790,7 @@ public sealed class MainWindow : Window
         if (e.Key == Key.Space && _viewIndex == 0 && _selected is not null &&
             focused is not (TextBox or Button or ComboBox or CheckBox))
         {
-            if (_inspector.IsVisible) CloseInspector();
-            else OpenInspector(_selected);
+            OpenFullView(_selected);
             e.Handled = true;
         }
     }
@@ -1593,8 +1935,8 @@ public sealed class MainWindow : Window
         downloads.Children.Add(Wrap(
             $"Engine: mlx-serve {PanGenVersion.EngineVersion}, {Catalog.Human(Catalog.EngineTarball.Bytes)}, MIT with its notices kept. " +
             $"Qwen-Image 2.1 4-bit: {Catalog.Human(Catalog.Qwen.TotalBytes)} — yes, that big — plus the {Catalog.Human(Catalog.Ausboss.Bytes)} outpaint LoRA. " +
-            "Qwen powers Wallpaper and Best-quality Edit/Create. " +
-            $"Klein 4B: {Catalog.Human(Catalog.Klein.TotalBytes)}, Apache-2.0, optional (the fast Edit/Create when Best quality is off). " +
+            "Qwen powers Wallpaper and Qwen Edit/Create. " +
+            $"Klein 4B: {Catalog.Human(Catalog.Klein.TotalBytes)}, Apache-2.0, optional (the fast Edit/Create model). " +
             "Pinned revisions, checksum-verified, and downloaded in 64 MiB segments over up to 12 connections (one stream is throttled hard by the CDN). Partials resume — including a partial started by an older single-stream beta, whose bytes are kept as the prefix and never fetched again.", Palette.Muted));
         downloads.Children.Add(_licence);
         var links = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8 };
@@ -1673,7 +2015,7 @@ public sealed class MainWindow : Window
         if (qwenMissing)
             _firstRunText.Text = !Engine.EngineInstalled
                 ? "First run: PanGen needs its engine and the Qwen model before it can generate — about 11.5 GB, one time, behind the Qwen Research License checkbox. Nothing is bundled and nothing is uploaded. (Upscale works right now; it needs no model.)"
-                : "The Qwen model is not downloaded yet — Wallpaper and Best-quality Edit/Create need it (11.21 GB + LoRA, one time, behind the Qwen Research License checkbox).";
+                : "The Qwen model is not downloaded yet — Wallpaper and Qwen Edit/Create need it (11.21 GB + LoRA, one time, behind the Qwen Research License checkbox).";
         RefreshNav();
     }
 
@@ -1813,7 +2155,6 @@ public sealed class MainWindow : Window
             _favorites.Clear();
             SaveFavorites();
             foreach (var r in _results) r.Star.IsVisible = false;
-            if (_selected is not null) _inspFavBtn.Content = "☆ Favorite";
             RebuildGrid();
             RefreshSettings();
         }));
@@ -1856,6 +2197,18 @@ public sealed class MainWindow : Window
         updates.Children.Add(_updateStatus);
         panel.Children.Add(Card(updates));
 
+        var sound = new StackPanel { Spacing = 8 };
+        sound.Children.Add(new TextBlock { Text = "Completion sound", FontWeight = FontWeight.SemiBold, Foreground = Palette.Text });
+        sound.Children.Add(Wrap("When a job finishes, the Complete! banner lands over Results and PanGen plays the steak sizzle — the signature pan sound. Turn it off here if you would rather finish quietly. Playback uses macOS's built-in afplay; there is no sound anywhere else.", Palette.Muted));
+        _soundCheck.IsChecked = _updateSettings.SoundOn;
+        _soundCheck.IsCheckedChanged += (_, _) =>
+        {
+            _updateSettings.SoundOn = _soundCheck.IsChecked == true;
+            _updateSettings.Save();
+        };
+        sound.Children.Add(_soundCheck);
+        panel.Children.Add(Card(sound));
+
         var about = new StackPanel { Spacing = 8 };
         about.Children.Add(Wrap($"PanGen {PanGenVersion.Version} · {PanGenVersion.Untested}. No account, no telemetry.", Palette.Muted));
         about.Children.Add(Btn("About PanGen", () => ShowView(4)));
@@ -1868,13 +2221,14 @@ public sealed class MainWindow : Window
     {
         RefreshOutputStrip();
         _checkStartup.IsChecked = _updateSettings.CheckOnStartup;
+        _soundCheck.IsChecked = _updateSettings.SoundOn;
         if (string.IsNullOrEmpty(_updateStatus.Text))
             _updateStatus.Text = $"You are on {PanGenVersion.Version}." +
                 (_updateSettings.SkippedVersion is { } skipped
                     ? $" Version {skipped} is skipped; a newer Mac beta will still be offered, and Check now ignores the skip."
                     : "");
         _favCount.Text = _favorites.Count == 0
-            ? "No favorites yet. Star a result from its inspector or right-click menu; favorites are kept in favorites.json in PanGen's app-data folder."
+            ? "No favorites yet. Star a result from its tile's \u00b7\u00b7\u00b7 menu; favorites are kept in favorites.json in PanGen's app-data folder."
             : $"{_favorites.Count} favorite(s), kept in favorites.json in PanGen's app-data folder. The Favorites checkbox over the results grid filters to just these.";
     }
 
@@ -2120,7 +2474,8 @@ public sealed class MainWindow : Window
                 {
                     _results.Remove(item);
                     item.Thumb?.Dispose();
-                    if (_selected == item) { _selected = null; CloseInspector(); }
+                    if (_selected == item) _selected = null;
+                    if (_fullViewItem == item) _fullView?.Close();
                     RebuildGrid();
                 }
                 if (_favorites.Remove(path)) SaveFavorites();
@@ -2182,14 +2537,20 @@ public sealed class MainWindow : Window
         if (settings.TryGetValue("scale", out var scale) &&
             scale.ValueKind == JsonValueKind.Number && scale.TryGetInt32(out var sc))
             _resizeScale.SelectedIndex = Math.Clamp(sc - 2, 0, 2);
-        _bestQuality.IsChecked = task == "wallpaper"
-            ? SStr("mode") != "safe"
-            : settings.TryGetValue("best_quality", out var best) &&
-              best.ValueKind == JsonValueKind.True;
+        if (task == "wallpaper")
+            _canvas.SelectedIndex = SStr("mode") == "safe" ? 1 : 0;
+        else if (task is "edit" or "create")
+        {
+            var model = SStr("model");
+            var idx = model.Length > 0
+                ? (model == "klein" ? 1 : 0)
+                : settings.TryGetValue("best_quality", out var best) &&
+                  best.ValueKind == JsonValueKind.True ? 0 : 1;
+            if (task == "edit") _editModelIdx = idx; else _createModelIdx = idx;
+        }
         var prompt = HistStr(entry, "prompt");
         _prompt.Text = prompt.Length > 0 ? prompt
             : task == "wallpaper" ? Prompts.BackgroundPrompt : "";
-        _moreOptions.IsExpanded = task is "edit" or "create" || prompt.Length > 0;
         RefreshTask();
         ShowView(0);
         var source = HistStr(entry, "source_name");
