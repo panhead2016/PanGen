@@ -42,7 +42,11 @@ public sealed class PanLineLabel : Label
 
     protected override void OnPaint(PaintEventArgs e)
     {
-        PanPaint.FillExact(e.Graphics, ClientRectangle, Fill);
+        // On a hovered tile the label's own rectangle follows the
+        // card surface, or the title would sit in a resting-colour box.
+        PanPaint.FillExact(e.Graphics, ClientRectangle,
+            Parent is NativeCard { Hovered: true } && Fill == Theme.Surface
+                ? Theme.Surface2 : Fill);
         TextRenderer.DrawText(e.Graphics, Text, Font, ClientRectangle, ForeColor,
             TextFormatFlags.SingleLine | TextFormatFlags.EndEllipsis | TextFormatFlags.NoPrefix
                 | TextFormatFlags.VerticalCenter);

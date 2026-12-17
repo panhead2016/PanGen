@@ -24,6 +24,10 @@ public static class E1
     public static readonly Color Toolbar = Color.FromArgb(27, 23, 20);
     public static readonly Color Inset = Color.FromArgb(34, 29, 25);
     public static readonly Color PictureWell = Color.FromArgb(18, 16, 14);
+    /// The same well while its tile is hovered (H1): #12100E ->
+    /// #1E1915, a slight lift in the letterbox only -- the picture
+    /// itself is never tinted or washed.
+    public static readonly Color PictureWellHover = Color.FromArgb(30, 25, 21);
     public static readonly Color Faint = Color.FromArgb(157, 142, 125);
     public static readonly Color Green = Color.FromArgb(74, 200, 140);
     public static readonly Color GenerateOff = Color.FromArgb(201, 122, 36);

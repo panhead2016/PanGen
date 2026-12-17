@@ -186,10 +186,14 @@ public sealed class PanProgressTile : Control
     public double Percent;
     public string Label = "Generating…";
     public bool Queued;
+    private bool _hover;
     public PanProgressTile()
     {
         BackColor = Theme.Panel; DoubleBuffered = true;
         SetStyle(ControlStyles.UserPaint | ControlStyles.AllPaintingInWmPaint | ControlStyles.OptimizedDoubleBuffer | ControlStyles.ResizeRedraw, true);
+        // No children, so plain enter/leave is the whole tile here.
+        MouseEnter += (_, _) => { _hover = true; Invalidate(); };
+        MouseLeave += (_, _) => { _hover = false; Invalidate(); };
     }
     public void Set(double percent, string label)
     {
@@ -199,7 +203,10 @@ public sealed class PanProgressTile : Control
     {
         var g = e.Graphics; g.SmoothingMode = SmoothingMode.AntiAlias;
         PanPaint.FillBackdrop(g, this);
-        PanPaint.Surface(g, ClientRectangle, PanPaint.Scale(this, 9f), Theme.Surface, Queued ? Theme.Line : Theme.Accent, Math.Max(1f, PanPaint.Scale(this, 1.5f)));
+        // The result tiles' H1 hover (surface + amber border, colour
+        // only); the percent, bar and words are painted exactly as
+        // at rest, and a running tile already wore the amber border.
+        PanPaint.Surface(g, ClientRectangle, PanPaint.Scale(this, 9f), _hover ? Theme.Surface2 : Theme.Surface, _hover || !Queued ? Theme.Accent : Theme.Line, Math.Max(1f, PanPaint.Scale(this, 1.5f)));
         using var big = E1.Unit(this) is { } u ? Theme.FontPx((float)(20 * u), bold: true) : Theme.Font(16f, bold: true);
         using var small = E1.Unit(this) is { } u2 ? Theme.FontPx((float)(13 * u2)) : Theme.Font(9.5f);
         string head = Queued ? "Queued" : $"{Percent:0}%";

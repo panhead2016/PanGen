@@ -619,6 +619,8 @@ People were confused by the buttons, so the whole window was reworked around the
 
 - **Hover and boxes fix (same 2.0, replaced in place, December 17, 2026):** real Windows showed the hover lift clipping top borders and jumping labels, a leftover tab timer flickering, ghost border fringes, and field labels growing over Attempts/Seed/Resolution so their top borders vanished, with a pale native frame still on combos. Hover and press are now colour only everywhere (tabs, buttons, tiles, chips, menus, Setup and dialogs), labels stay in their slots, combos have no native frame, and the ··· menu and open dropdowns are clamped on screen. Nothing else changed.
 
+- **Whole-tile hover fix (same 2.0, replaced in place, December 17, 2026):** hovering a result tile only lit up its bottom half, because the picture is its own control and the card was told the pointer had left it. The whole tile now lights up wherever the pointer is on it — picture, title or buttons: the amber border all the way round, the card and the letterbox around the picture one step lighter, the picture itself untouched, and nothing moves. Progress and queued tiles match. Nothing else changed.
+
 ### QA and honest limits
 - QA counts and Wine renders are recorded in the release notes for this build; Wine is not real Windows. Hover feel, taskbar flash/sizzle, drag-over, tile menu and full-size view, grid scrolling with 60 restored cards, and the installer steps still need a real Windows check. No claim of perfect.
 

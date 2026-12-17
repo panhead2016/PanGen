@@ -380,8 +380,12 @@ public sealed class NativeImagePreview : Control
         var g = e.Graphics;
         g.SmoothingMode = SmoothingMode.AntiAlias;
         PanPaint.FillBackdrop(g, this);
+        // H1 whole-tile hover: only the letterbox around the picture
+        // lifts; the picture drawn over it below is untouched.
         PanPaint.Surface(g, ClientRectangle, PanPaint.Scale(this, 6f),
-            BackColor.A > 0 ? BackColor : Theme.Field, null);
+            Parent is NativeCard { Hovered: true } && BackColor == E1.PictureWell
+                ? E1.PictureWellHover
+                : BackColor.A > 0 ? BackColor : Theme.Field, null);
         if (_image != null && ClientSize.Width > 0 && ClientSize.Height > 0)
         {
             var scale = Math.Min((double)ClientSize.Width / _image.Width,
@@ -623,7 +627,13 @@ internal static class PanPaint
     internal static Color Backdrop(Control c)
     {
         for (var p = c.Parent; p != null; p = p.Parent)
+        {
+            // A hovered tile paints Surface2 whatever its BackColor
+            // says, so a child's rounded corners sit on the hover
+            // colour, not a stale rectangle of the resting one.
+            if (p is NativeCard { Hovered: true }) return Theme.Surface2;
             if (p.BackColor.A > 0) return p.BackColor;
+        }
         return Theme.Bg;
     }
 
@@ -1764,11 +1774,57 @@ public sealed class NativeCard : Panel
         SetStyle(ControlStyles.ResizeRedraw | ControlStyles.AllPaintingInWmPaint
             | ControlStyles.OptimizedDoubleBuffer, true);
         Padding = new Padding(16);
+        WireHover(this);
     }
 
     private bool _hover;
-    protected override void OnMouseEnter(EventArgs e) { _hover = true; Invalidate(); base.OnMouseEnter(e); }
-    protected override void OnMouseLeave(EventArgs e) { _hover = false; Invalidate(); base.OnMouseLeave(e); }
+    /// The pointer is somewhere on this tile -- picture, letterbox,
+    /// title, a button, or the card between them.
+    internal bool Hovered => _hover;
+
+    [DllImport("user32.dll")] private static extern IntPtr WindowFromPoint(Point p);
+    [DllImport("user32.dll")] private static extern IntPtr GetParent(IntPtr h);
+
+    /// WinForms mouse events belong to the topmost child, and the
+    /// card is told the pointer LEFT it the moment it crosses onto
+    /// the picture (real Windows, 2026-12-17: only the bottom half
+    /// of a tile ever lit up, because the picture is a child control
+    /// covering the top).  So the card listens to itself and every
+    /// descendant, present or added later, and each event asks
+    /// Windows which window is really under the pointer: this card
+    /// or a descendant means hovered, anything else -- the gap
+    /// between tiles, the tile menu over the card, another window --
+    /// means not.  Crossing child to child never changes the answer,
+    /// so there is no flicker, and leaving through an overlapping
+    /// menu cannot strand a ghost highlight the way a plain
+    /// bounds-contains-the-cursor check would.
+    private void WireHover(Control c)
+    {
+        c.MouseEnter += (_, _) => RefreshHover();
+        c.MouseLeave += (_, _) => RefreshHover();
+        c.MouseMove += (_, _) => RefreshHover();
+        c.ControlAdded += (_, e) => { if (e.Control != null) WireHover(e.Control); };
+        foreach (Control child in c.Controls) WireHover(child);
+    }
+
+    private void RefreshHover()
+    {
+        bool inside = false;
+        if (IsHandleCreated && ClientRectangle.Contains(PointToClient(Cursor.Position)))
+            for (IntPtr h = WindowFromPoint(Cursor.Position); h != IntPtr.Zero; h = GetParent(h))
+                if (h == Handle) { inside = true; break; }
+        if (_hover == inside) return;
+        _hover = inside;
+        // The tile's visible parts too (they are its direct
+        // children): the letterbox, labels and button corners follow
+        // the card.  Named one by one, never a recursive invalidate
+        // -- that erased result pictures once per progress poll
+        // (2026-12-14) and stays banned.  Paint only, once per real
+        // hover change: no bounds, no layout.
+        Invalidate();
+        foreach (Control child in Controls)
+            if (child.Visible) child.Invalidate();
+    }
     protected override void OnPaint(PaintEventArgs e)
     {
         var g = e.Graphics;
@@ -1776,10 +1832,14 @@ public sealed class NativeCard : Panel
         PanPaint.FillBackdrop(g, this);
         // Colour only: lifting the card paint moved it behind its
         // static children and clipped its top border (2026-12-17).
+        // H1 hover, the whole tile in exactly these bounds: surface
+        // one step lighter (#26211D -> #2E2822) and the amber border
+        // all the way round, picture half included, at the NEW
+        // border's width.  Unhovered is the resting tile, unchanged.
         PanPaint.Surface(g, ClientRectangle, PanPaint.Scale(this, 9f),
-            Theme.Surface,
-            IsNew ? Theme.Accent : _hover ? PanPaint.HoverLine : Theme.Line,
-            Math.Max(1f, PanPaint.Scale(this, IsNew ? 1.5f : 1f)));
+            _hover ? Theme.Surface2 : Theme.Surface,
+            IsNew || _hover ? Theme.Accent : Theme.Line,
+            Math.Max(1f, PanPaint.Scale(this, IsNew || _hover ? 1.5f : 1f)));
         if (IsNew)
         {
             using var f = E1.Unit(this) is { } u ? Theme.FontPx((float)(13 * u), bold: true) : Theme.Font(8.5f, bold: true);

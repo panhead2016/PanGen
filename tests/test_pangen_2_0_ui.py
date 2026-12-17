@@ -125,6 +125,42 @@ class PanGen20(unittest.TestCase):
         self.assertIn("LayoutLogic.PopupPlace", self.read("windows/NativeG1.cs"))
         self.assertIn("LayoutLogic.DropDownWidth", self.read("windows/UiLayout.cs"))
 
+    def test_whole_tile_hover(self):
+        # Real Windows 2026-12-17: hovering a tile only lit the bottom
+        # half -- WinForms tells the card the pointer left it when it
+        # crosses onto the picture child.  H1: the card listens to
+        # every descendant, asks Windows what is really under the
+        # pointer, and hover is colour only (amber border all round,
+        # surface and letterbox one step up, picture untouched).
+        api = self.read("windows/NativeApi.cs")
+        card = api.split("class NativeCard")[1].split("class PanPromptHost")[0]
+        for s in ["WireHover(this)", "WindowFromPoint", "GetParent",
+                  "ControlAdded", "if (child.Visible) child.Invalidate();",
+                  "_hover ? Theme.Surface2 : Theme.Surface",
+                  "IsNew || _hover ? Theme.Accent : Theme.Line",
+                  "IsNew || _hover ? 1.5f : 1f"]:
+            self.assertIn(s, card)
+        for ev in ["MouseEnter", "MouseLeave", "MouseMove"]:
+            self.assertIn(f"c.{ev} +=", card)
+        # The old card-only enter/leave is gone, and hover moves nothing.
+        self.assertNotIn("OnMouseEnter", card)
+        self.assertNotIn("OnMouseLeave", card)
+        for gone in ["SetBounds", "PerformLayout", "Timer"]:
+            self.assertNotIn(gone, card)
+        # Letterbox lift is the picked colour, picture draw untouched;
+        # labels and child corners follow the hovered surface.
+        self.assertIn("PictureWellHover = Color.FromArgb(30, 25, 21)",
+                      self.read("windows/NativeE1.cs"))
+        self.assertIn("E1.PictureWellHover", api)
+        self.assertIn("NativeCard { Hovered: true }) return Theme.Surface2", api)
+        self.assertIn("NativeCard { Hovered: true } && Fill == Theme.Surface",
+                      self.read("windows/NativeG1.cs"))
+        # Progress/queued tiles get the same surface+border hover.
+        ui = self.read("windows/Native20.cs")
+        tile = ui.split("class PanProgressTile")[1].split("class PanFavorites")[0]
+        self.assertIn("_hover ? Theme.Surface2 : Theme.Surface", tile)
+        self.assertIn("_hover || !Queued ? Theme.Accent : Theme.Line", tile)
+
     def test_docs(self):
         self.assertIn("# PanGen 2.0", self.read("README.md"))
         self.assertIn("## 2.0 —", self.read("CHANGELOG.md"))
