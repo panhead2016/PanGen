@@ -10,12 +10,15 @@ class PanGen20(unittest.TestCase):
         app = self.read("windows/NativeApp.cs"); ui = self.read("windows/Native20.cs")
         for s in ["Best quality","Cut out a logo","Drop an image or a whole folder here",
                   "Make your first wallpaper","Drop it anywhere","Favorites",
-                  "Search results","UpscaleChoiceAsync","ShowResultMenu","ShowDetail",
+                  "UpscaleChoiceAsync","ShowResultMenu","ShowDetail",
                   "AddProgressTile","ShowToast"]:
             self.assertIn(s, app)
         for s in ["settings","history","models","skillet","PanProgressTile","PanFavorites"]:
             self.assertIn(s, ui)
         self.assertNotIn('"Just the logo"', app)
+        # No results search bar (History search stays).
+        self.assertNotIn("_resultSearch", app)
+        self.assertNotIn("Search results", app)
 
     def test_refined_controls(self):
         app = self.read("windows/NativeApp.cs")

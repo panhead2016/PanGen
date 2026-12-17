@@ -87,8 +87,8 @@ and are not the stable download.
    (Settings toggles animations and sound; sound is on by default).
    Click a preview for the detail panel — Upscale, Open folder,
    Before/after, Make another size, Delete — or right-click for the
-   same plus Favorite and Copy image. Search results and ⭐ Favorites
-   filter the grid; Spacebar opens the selected preview big. Controls
+   same plus Favorite and Copy image. ⭐ Favorites filters the grid
+   (search lives in History); Spacebar opens the selected preview big. Controls
    sit across the top, the small-tile results grid fills the bottom
    (newest first, top-left; oldest at the bottom), and PNGs save to
    the folder behind **Output folder ›** in the Results header. The

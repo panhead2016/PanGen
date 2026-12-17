@@ -128,7 +128,6 @@ public sealed class NativeMainForm : Form
     private Action? _openLimits;
     private readonly PanCheckBox _bestQuality = new("Best quality");
     private readonly Label _bestQualityNote;
-    private readonly TextBox _resultSearch;
     private readonly PanCheckBox _favoritesOnly = new("Favorites");
     private readonly BufferedPanel _detailPanel = new() { Visible = false, BackColor = Theme.Panel };
     private NativeCard? _selectedCard;
@@ -284,7 +283,6 @@ public sealed class NativeMainForm : Form
         _headerButtons = headerButtons;
         _favorites = PanFavorites.Load(_root);
         _bestQualityNote = NativeUi.Text("On = Qwen best  ·  Off = Klein fast", 8.5f, muted: true);
-        _resultSearch = NativeUi.Box(); _resultSearch.PlaceholderText = "Search results…";
         _toast = NativeUi.Text("", 10f, bold: true); _toast.Visible = false; _toast.Cursor = Cursors.Hand;
         _toast.BackColor = Theme.AccentSoft; Ui.LogicalPadding(_toast, new Padding(14,10,14,10));
         _toast.Click += (_, _) => { _toast.Visible=false; if (_selectedCard != null) ShowDetail(_selectedCard); LayoutRight(); };
@@ -799,8 +797,7 @@ public sealed class NativeMainForm : Form
         _right.Controls.AddRange(new Control[]
             { _resultsTitle, _outputLink,
               _outputFolderLabel, _outputFolderPath, _outputFolderNote,
-              _outputFolderButtons, _banner, _progressPanel, _queuePanel, _resultSearch, _favoritesOnly, _toast, _resultsScroll });
-        _resultSearch.TextChanged += (_, _) => ApplyResultFilter();
+              _outputFolderButtons, _banner, _progressPanel, _queuePanel, _favoritesOnly, _toast, _resultsScroll });
         _favoritesOnly.On = false;
         _favoritesOnly.OnChanged += (_, _) => ApplyResultFilter();
 
@@ -1940,19 +1937,19 @@ public sealed class NativeMainForm : Form
         int width = _right.ClientSize.Width - S(32);
         if (width < S(180)) return;
         int x = S(16), y = S(10);
-        // Results header: title, search, Favorites, and the output
-        // folder tucked behind a link — not a big block up top.
-        int searchW = Math.Max(S(140), Math.Min(S(320), width * 34 / 100));
+        // Results header: title, Favorites, and the output folder
+        // tucked behind a link — not a big block up top. (No results
+        // search bar: it matched filenames/prompts, not subjects, so
+        // searching a name hid everything and read as broken. Search
+        // lives in History.)
         int favW = Ui.MeasureText(_favoritesOnly, "Favorites").Width + S(44);
         int linkW = Ui.MeasureText(_outputLink, "Output folder  ⌄").Width + S(14);
         _resultsTitle.SetBounds(x, y,
             Ui.MeasureText(_resultsTitle, _resultsTitle.Text).Width + S(10), S(30));
         _outputLink.Text = _outputExpanded ? "Output folder  ⌄" : "Output folder  ›";
         _outputLink.SetBounds(x + width - linkW, y + S(3), linkW, S(26));
-        _favoritesOnly.SetBounds(x + width - linkW - S(8) - favW, y, favW, Ui.FieldHeight(_resultSearch));
-        _resultSearch.SetBounds(x + width - linkW - S(8) - favW - S(8) - searchW, y,
-            searchW, Ui.FieldHeight(_resultSearch));
-        y += Ui.FieldHeight(_resultSearch) + S(10);
+        _favoritesOnly.SetBounds(x + width - linkW - S(8) - favW, y + S(2), favW, S(28));
+        y += S(38);
         bool showOutput = _outputExpanded || _outputFolderError != null;
         _outputFolderLabel.Visible = _outputFolderPath.Visible =
             _outputFolderNote.Visible = _outputFolderButtons.Visible = showOutput;
@@ -5088,14 +5085,11 @@ public sealed class NativeMainForm : Form
 
     private void ApplyResultFilter()
     {
-        string q = _resultSearch.Text.Trim();
+        // Favorites only. There is no results search state to clear:
+        // it was never persisted, and removing the bar removes the
+        // filter with it, so no tile can stay hidden by old text.
         foreach (var card in _results.Controls.OfType<NativeCard>())
-        {
-            bool favOk = !_favoritesOnly.On || card.Favorite;
-            bool qOk = q == "" || (card.TitleText + " " + card.MetaText + " " + card.FileName)
-                .Contains(q, StringComparison.OrdinalIgnoreCase);
-            card.Visible = favOk && qOk;
-        }
+            card.Visible = !_favoritesOnly.On || card.Favorite;
         _resultsLayoutKey = null;
         LayoutRight();
     }
