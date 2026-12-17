@@ -1693,6 +1693,36 @@ static class NativeLogicTests
               && NativeUiStateStore.Deserialize("{\"Version\":99}") == null,
               "UI state remembers the logo mode, its tick, per-mode prompts and window, never the seed; corrupt is fresh");
 
+        // Quality-toggle removal: an old file's bool is ignored and
+        // dropped on the next save, and the recorded picks win even
+        // when they disagree with it -- the dropdown was what really
+        // ran at close (it could be changed after the toggle), and a
+        // null dynamic default stays dynamic.  No effective model
+        // changes in either direction.
+        var toggleOff = NativeUiStateStore.Deserialize(
+            "{\"Version\":1,\"BestQuality\":false,\"Settings\":{\"action\":\"edit\","
+            + "\"model\":\"qwen_outpaint\",\"edit_model\":\"qwen_edit\","
+            + "\"logo_model\":\"klein_edit\",\"create_model\":null}}")!;
+        var toggleOn = NativeUiStateStore.Deserialize(
+            "{\"Version\":1,\"BestQuality\":true,\"Settings\":{\"action\":\"extend\","
+            + "\"model\":\"q6_k\",\"edit_model\":\"klein_edit\","
+            + "\"logo_model\":\"qwen_edit\",\"create_model\":\"klein_edit\"}}")!;
+        var toggleOnly = NativeUiStateStore.Deserialize(
+            "{\"Version\":1,\"BestQuality\":false,\"Settings\":{\"action\":\"edit\","
+            + "\"model\":null,\"edit_model\":null,\"logo_model\":null,\"create_model\":null}}")!;
+        Check(NativeJson.Str(toggleOff.Settings, "model") == "qwen_outpaint"
+              && NativeJson.Str(toggleOff.Settings, "edit_model") == "qwen_edit"
+              && NativeJson.Str(toggleOff.Settings, "logo_model") == "klein_edit"
+              && NativeJson.Str(toggleOff.Settings, "create_model") == null
+              && NativeJson.Str(toggleOn.Settings, "model") == "q6_k"
+              && NativeJson.Str(toggleOn.Settings, "edit_model") == "klein_edit"
+              && NativeJson.Str(toggleOn.Settings, "logo_model") == "qwen_edit"
+              && NativeJson.Str(toggleOn.Settings, "create_model") == "klein_edit"
+              && NativeJson.Str(toggleOnly.Settings, "edit_model") == null
+              && !NativeUiStateStore.Serialize(toggleOff).Contains("BestQuality")
+              && !NativeUiStateStore.Serialize(toggleOn).Contains("BestQuality"),
+              "old quality bool ignored and dropped; saved dropdown picks and dynamic defaults are the migration");
+
         var variantRows = variants.OfType<JsonObject>().ToList();
         string? migratedPick = NativeModels.InitialPreferred(variantRows,
             "qwen_outpaint", "qwen_v2_training_prompt", false, out bool markerSet);

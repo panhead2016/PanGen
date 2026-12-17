@@ -298,8 +298,8 @@ public sealed class InstallerForm : Form
         Add(_gpuNote);
         _profile.Items.AddRange(new object[]
         {
-            "16 GB card — Best quality (Qwen wallpapers and Edit)",
-            "12 GB card — Fast Edit/Create, optional Best Edit, no Qwen wallpaper",
+            "16 GB card — Qwen wallpapers and Edit",
+            "12 GB card — Klein Edit/Create, optional Qwen Edit, no Qwen wallpaper",
             "8 GB card — Fast only (32 GB RAM recommended)",
         });
         _profile.SelectedIndexChanged += (_, _) => { if (!_applying) ApplyProfileDefaults(Profile); };

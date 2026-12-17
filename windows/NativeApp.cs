@@ -109,9 +109,6 @@ public sealed class NativeMainForm : Form
     private readonly PanScrollPanel _leftScroll = new();
     private readonly BufferedPanel _composer = new();
     private readonly BufferedPanel _actions = new() { BackColor = Theme.Panel };
-    // Best quality + Generate are one card, attached under the
-    // controls -- never a loose row floating over Results.
-    private readonly BufferedPanel _generateGroup = new() { BackColor = Theme.Surface2 };
     private readonly BufferedPanel _right = new();
     private readonly Label _health;
     private string _healthDetail = "";
@@ -126,8 +123,6 @@ public sealed class NativeMainForm : Form
     private readonly PanPlayButton _overflowButton = new("More", "");
     private Action? _openPresets;
     private Action? _openLimits;
-    private readonly PanCheckBox _bestQuality = new("Best quality");
-    private readonly Label _bestQualityNote;
     private readonly PanCheckBox _favoritesOnly = new("Favorites");
     private NativeCard? _selectedCard;
     // F1b: the green Complete! banner above Results, its ~6 second
@@ -165,7 +160,6 @@ public sealed class NativeMainForm : Form
     private Label _resolutionLabel = null!;
     private Label _hint = null!;
     private Label _resultsSub = null!;
-    private readonly BufferedPanel _bestCard = new();
     private Button _pickButton = null!;
     private Button _folderButton = null!;
     private Button _pasteButton = null!;
@@ -327,7 +321,6 @@ public sealed class NativeMainForm : Form
         var headerButtons = NativeUi.Row(alignRight: true);
         _headerButtons = headerButtons;
         _favorites = PanFavorites.Load(_root);
-        _bestQualityNote = NativeUi.Text("On = Qwen best  ·  Off = Klein fast", 8.5f, muted: true);
         _leftScroll.UseCustomBar();
         _resultsScroll.UseCustomBar();
         _complete.ViewClicked += () =>
@@ -768,7 +761,7 @@ public sealed class NativeMainForm : Form
             LayoutComposer();
             if (_promptOpen) _prompt.Focus();
         };
-        _promptCard.BackColor = Theme.Surface; _bestCard.BackColor = E1.Inset;
+        _promptCard.BackColor = Theme.Surface;
         _promptCard.Controls.AddRange(new Control[] { _promptName, _promptSub, _promptSaved, _promptEdit });
         _promptCard.Paint += (_, e) =>
         {
@@ -777,14 +770,6 @@ public sealed class NativeMainForm : Form
             PanPaint.Surface(e.Graphics, _promptCard.ClientRectangle,
                 PanPaint.Scale(_promptCard, 7f), Theme.Surface, Theme.Line,
                 Math.Max(1f, PanPaint.Scale(_promptCard, 1f)));
-        };
-        _bestCard.Paint += (_, e) =>
-        {
-            e.Graphics.SmoothingMode = System.Drawing.Drawing2D.SmoothingMode.AntiAlias;
-            PanPaint.FillBackdrop(e.Graphics, _bestCard);
-            PanPaint.Surface(e.Graphics, _bestCard.ClientRectangle,
-                PanPaint.Scale(_bestCard, 8f), E1.Inset, Theme.Line,
-                Math.Max(1f, PanPaint.Scale(_bestCard, 1f)));
         };
         _otherSizesLabel = NativeUi.Text("Other sizes", muted: true);
         _optionsLabel = Section("Options");
@@ -797,7 +782,7 @@ public sealed class NativeMainForm : Form
         _composer.Controls.AddRange(new Control[]
         {
             _promptCard, _otherSizesLabel, _optionsLabel, _attemptsLabel,
-            _seedLabel, _resolutionLabel, _hint, _bestCard,
+            _seedLabel, _resolutionLabel, _hint,
             _actionLabel, _imageLabel, _drop, _dropButtons, _promptLabel, _promptHost,
             _useBackgroundPrompt, _maskPanel, _upscalePanel,
             _backgroundPanel, _logoPanel, _outputLabel, _moreSizes, _output,
@@ -837,21 +822,15 @@ public sealed class NativeMainForm : Form
             _cancelAllButton.Enabled = false;
             try { await CancelRunningAsync(); } finally { _cancelAllButton.Enabled = true; }
         };
-        _bestQuality.Padding = new Padding(34, 6, 10, 6);
-        // One visual group, left-aligned with the controls above it:
-        // the toggle and its subtext sit directly beside Generate,
-        // inside the same card, so it can never read as a Results
-        // control.  Cancel/pause join the same card while running.
-        _bestCard.Controls.AddRange(new Control[] { _bestQuality, _bestQualityNote });
+        // Generate sits directly under the controls; cancel/pause
+        // join under it while a job runs.
         _composer.Controls.AddRange(new Control[] { _go, _cancel, _pauseButton, _cancelAllButton });
-        _actions.Visible = false; _generateGroup.Visible = false;
+        _actions.Visible = false;
         foreach (var c in new Control[] { _go, _cancel, _pauseButton, _cancelAllButton })
         {
             c.TextChanged += (_, _) => LayoutAll();
             c.VisibleChanged += (_, _) => LayoutAll();
         }
-        _bestQuality.VisibleChanged += (_, _) => LayoutAll();
-        _bestQualityNote.TextChanged += (_, _) => LayoutAll();
 
         // ---- right side ---------------------------------------------------
         _banner = new Label
@@ -921,7 +900,6 @@ public sealed class NativeMainForm : Form
             .Replace("NVIDIA GeForce ", "").Replace("NVIDIA ", "").Trim();
         Controls.AddRange(new Control[] { _header, _leftScroll, _actions, _right, _health, _statusBar, _dragOverlay });
         _dragOverlay.BringToFront();
-        _bestQuality.OnChanged += (_, _) => ApplyBestQuality();
         // The wheel scrolls whichever side it is over, cards and all,
         // without a click and without taking the prompt's caret.
         WheelRouting.Attach(this);
@@ -1025,9 +1003,10 @@ public sealed class NativeMainForm : Form
                 _taskPrompts.TryGetValue(slot, out var prompt) ? prompt : null,
                 engage: false);
         }
-        _bestQuality.On = _restored?.BestQuality ?? true;
+        // No quality toggle to reapply: the restored Settings above
+        // already hold the exact Model dropdown / per-task picks
+        // that were effective when PanGen closed (see NativeUiState).
         _uiStateReady = true;
-        ApplyBestQuality(quiet: true);
         UpdateToolUi();
         LayoutAll();
     }
@@ -1181,7 +1160,6 @@ public sealed class NativeMainForm : Form
             TrainingPromptDefaultMigrated = _trainingPromptDefaultMigrated,
             Animations = PanMotion.Enabled,
             CompletionSound = PanMotion.Sound,
-            BestQuality = _bestQuality.On,
         });
     }
 
@@ -1247,8 +1225,6 @@ public sealed class NativeMainForm : Form
         foreach (var c in new Control[] { _attempts, _seed, _resolution, _model, _editModel,
                      _steps, _guidance, _upscaleWidth, _output })
         { c.Font = DF(28, semibold: true); c.BackColor = Theme.Surface; c.ForeColor = Theme.Text; }
-        _bestQuality.Font = DF(32, semibold: true);
-        _bestQualityNote.Font = DF(26);
         _go.Font = DF(36, bold: true);
         _hint.Font = DF(25);
         foreach (var b in new[] { _cancel, _pauseButton, _cancelAllButton, _useBackgroundPrompt, _autoButton })
@@ -1412,7 +1388,6 @@ public sealed class NativeMainForm : Form
         }
         _headerButtons.SetBounds(0, 0, 1, 1);
 
-        UpdateBestQualityUi();
         int panel = Math.Min(D(900), Math.Max(D(620), ClientSize.Width * 55 / 100));
         _leftScroll.BackColor = Theme.Panel;
         _composer.BackColor = Theme.Panel;
@@ -1571,7 +1546,6 @@ public sealed class NativeMainForm : Form
             H(_maskState), _clearInput.Visible, _clearInput.Text,
             task == "wallpaper" && _prompt.Text != NativeTasks.BackgroundPrompt,
             EditModelContext(), SelectedKey(_editModel), _routeErrorKind,
-            BestQualityApplies(out string bqNote), bqNote,
             _running, _routeError == null, _routeKind,
             Ui.MeasureHeight(_hint, GenerateHint(), width),
             H(_routeNote), H(_routeDetail), H(_sizeDetail), H(_modelNote),
@@ -1641,7 +1615,7 @@ public sealed class NativeMainForm : Form
             _backgroundPanel, _logoPanel, _outputLabel, _otherSizesLabel, _moreSizes, _output,
             _optionsLabel, _attemptsLabel, _seedLabel, _resolutionLabel, _modelLabel,
             _editModelLabel, _attempts, _seed, _resolution, _model, _editModel, _modelFixed,
-            _bestCard, _advanced };
+            _advanced };
         taskControls.AddRange(_editModeButtons);
         taskControls.AddRange(_sizeButtons);
         _actionLabel.Visible = false;
@@ -1949,19 +1923,11 @@ public sealed class NativeMainForm : Form
                 break;
         }
 
-        // Best quality card, big amber Generate, small hint under --
-        // the mockup's exact block.  Cancel/pause join under Generate
-        // while a job runs.
-        bool bestApplies = BestQualityApplies(out string bestNote);
-        if (bestApplies) _bestQualityNote.Text = bestNote;
-        if (bestApplies)
-        {
-            Put(_bestCard, x, y, width, D(118));
-            _bestQuality.Visible = true; _bestQualityNote.Visible = true;
-            _bestQuality.SetBounds(D(18), D(20), width - D(36), D(46));
-            Fixed(_bestQualityNote, D(92), D(66), width - D(120), D(38));
-            y += D(142);
-        }
+        // Big amber Generate directly under Options, small hint
+        // under it -- the approved mockup's exact block, with no
+        // card and no leftover gap.  The Model dropdown in Options
+        // is the only model choice.  Cancel/pause join under
+        // Generate while a job runs.
         Put(_go, x, y, width, D(104));
         y += D(104);
         _hint.Text = GenerateHint();
@@ -2576,8 +2542,8 @@ public sealed class NativeMainForm : Form
         _modelNote.Text = model != null
             ? NativeJson.Str(model, "note") + " Switching between installed models downloads nothing."
             : _profile == "16gb"
-                    ? "Wallpaper needs \"Qwen 2.1 Outpaint\" or a \"FLUX.1 Fill Q6_K/Q8_0/Q3_K_S\" model from Models. Edit and Create use Best quality."
-                    : "Wallpaper needs a \"FLUX.1 Fill Q3_K_S\" model from Models. Edit and Create use Best quality.";
+                    ? "Wallpaper needs \"Qwen 2.1 Outpaint\" or a \"FLUX.1 Fill Q6_K/Q8_0/Q3_K_S\" model from Models. Edit and Create have their own Model picker in Options."
+                    : "Wallpaper needs a \"FLUX.1 Fill Q3_K_S\" model from Models. Edit and Create have their own Model picker in Options.";
         _modelNote.ForeColor = model == null || key == "q8_0" ? NativeUi.Bad : Theme.Muted;
         LayoutComposer();
     }
@@ -2849,7 +2815,6 @@ public sealed class NativeMainForm : Form
                 : "Nothing painted yet";
         _clearInput.Text = _batch.Count > 0 ? "Clear batch" : "Clear image";
         _clearInput.Visible = _input != null || _batch.Count > 0;
-        UpdateBestQualityUi();
         LayoutComposer();
         // The Generate group is attached under the controls, so a
         // task/mode switch that changes the controls' height must
@@ -3128,7 +3093,6 @@ public sealed class NativeMainForm : Form
         }
         SyncEditModelPicker();
         RenderRouteNote(answered);
-        UpdateBestQualityUi();
         UpdateSizeDetail();
     }
 
@@ -3228,8 +3192,7 @@ public sealed class NativeMainForm : Form
             e.Effect = ok ? DragDropEffects.Copy : DragDropEffects.None;
             _drop.Dragging = ok;
             _dragOver = ok;
-            _dragOverlay.Text = "Drop it anywhere\r\n" + CurrentTask() + "  ·  " + (SelectedKey(_output) ?? "auto")
-                + (BestQualityApplies(out string _) ? "  ·  " + (_bestQuality.On ? "Best quality" : "Fast") : "");
+            _dragOverlay.Text = "Drop it anywhere\r\n" + CurrentTask() + "  ·  " + (SelectedKey(_output) ?? "auto");
             _dragOverlay.Visible = ok;
             if (ok) LayoutAll();
         };
@@ -5365,87 +5328,6 @@ public sealed class NativeMainForm : Form
     }
 
     // ---- PanGen 2.0 shell ---------------------------------------------------
-    /// Whether Best quality means anything for the job on screen,
-    /// and the honest subtext for it.  Hidden where it cannot change
-    /// the model: Upscale (the upscale model pills are the quality
-    /// choice there), Paint an area (FLUX Fill only), Remove
-    /// background (BiRefNet / solid fill), Wallpaper below 16 GB
-    /// (no Qwen wallpaper), and Edit/Create on 8 GB (Klein only).
-    /// Wallpaper's fast side is FLUX Fill, not Klein, and the
-    /// subtext says so.  A missing Qwen pack is named, never hidden.
-    private bool BestQualityApplies(out string note)
-    {
-        string task = CurrentTask();
-        string kind = NativeJson.Str(_route, "route") ?? EffectiveAction();
-        if (task == "wallpaper" || (task == "auto" && kind == "extend"))
-        {
-            note = "On = Qwen best  ·  Off = FLUX Fill";
-            if (_profile != "16gb") return false;
-            if (_models.Count > 0 && !_models.OfType<JsonObject>().Any(m =>
-                    (NativeJson.Str(m, "key") ?? "").StartsWith("qwen")
-                    && NativeJson.Bool(m, "installed") != false))
-                note += "  ·  Qwen pack missing";
-            return true;
-        }
-        if (EditModelContext() != null)
-        {
-            note = "On = Qwen best  ·  Off = Klein fast";
-            if (_profile == "8gb") return false;
-            var qwen = NativeEditModel.Row(_editModels, NativeEditModel.Qwen);
-            if (qwen != null && NativeJson.Bool(qwen, "installed") == false)
-                note += "  ·  Qwen pack missing";
-            return true;
-        }
-        note = "";
-        return false;
-    }
-
-    /// Show/hide the toggle and set its subtext for this task.
-    /// Called from every layout pass, so a task, route or profile
-    /// change can never leave it showing where it does not apply.
-    private void UpdateBestQualityUi()
-    {
-        bool applies = BestQualityApplies(out string note);
-        if (_bestQuality.Visible != applies) _bestQuality.Visible = applies;
-        if (_bestQualityNote.Visible != applies) _bestQualityNote.Visible = applies;
-        if (applies && _bestQualityNote.Text != note) _bestQualityNote.Text = note;
-    }
-
-    private void ApplyBestQuality(bool quiet = false)
-    {
-        if (!_uiStateReady) return;
-        if (!quiet) _modelGuidanceEngaged = true;
-        string task = CurrentTask();
-        string kind = NativeJson.Str(_route, "route") ?? EffectiveAction();
-        if (task == "wallpaper" || (task == "auto" && kind == "extend"))
-        {
-            if (_profile == "16gb")
-            {
-                var models = _models.OfType<JsonObject>().ToList();
-                var wanted = _bestQuality.On
-                    ? models.FirstOrDefault(m => (NativeJson.Str(m,"key") ?? "").StartsWith("qwen"))
-                    : models.FirstOrDefault(m => (NativeJson.Str(m,"key") ?? "").StartsWith("flux"));
-                if (wanted != null) SelectKey(_model, NativeJson.Str(wanted,"key"));
-                else if (!quiet) Status(_bestQuality.On
-                    ? "Best quality needs the Qwen pack — open Models to add it. Nothing was substituted."
-                    : "Fast needs a FLUX Fill pack — open Models to add it. Nothing was substituted.");
-            }
-        }
-        else if (EditModelContext() is { } context && _profile != "8gb")
-        {
-            string key = _bestQuality.On ? NativeEditModel.Qwen : NativeEditModel.Klein;
-            if (context == "logo") _logoModelPick = key;
-            else if (context == "create") _createModelPick = key;
-            else _editModelPick = key;
-            SyncEditModelPicker();
-        }
-        UpdateBestQualityUi();
-        LayoutComposer();
-        LayoutAll();
-        Changed();
-        ScheduleUiState();
-    }
-
     private void ShowSettings()
     {
         using var d = new Form();

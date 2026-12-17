@@ -61,12 +61,16 @@ and are not the stable download.
    Settings and Help & limits are on the right. Controls live in a
    fixed left panel, results on the right. Every size and option is
    visible in labelled sections — no More drawers; the panel scrolls
-   to the technical detail below Generate. **Best quality** is a
-   checkbox card above **Generate**: ticked = Qwen best, unticked =
-   Klein fast for Edit/Create/Cut out a logo, and unticked = FLUX Fill
-   for Wallpaper (the note says which, and it hides where it cannot
-   change the model). The real model picker is in **Options**. A
-   missing model refuses plainly — nothing is quietly substituted.
+   to the technical detail below Generate. The **Model** dropdown in
+   **Options** is the only model choice, and **Generate** sits
+   directly under it: Wallpaper offers every model your card profile
+   has (on 16 GB, Qwen v2 by default, Qwen v2 · Original, the Qwen v1
+   test and the FLUX.1 Fill Q6_K/Q8_0/Q3_K_S quantizations; FLUX.1
+   Fill below 16 GB), and Edit, Cut out a logo and Create each offer
+   Qwen or Klein (fast), remembered separately (Klein only on 8 GB).
+   Paint an area is FLUX.1 Fill only and says so; Remove background
+   and Upscale keep their own pills. A missing model refuses plainly
+   — nothing is quietly substituted.
    - **Wallpaper** — drop in a photo, choose iPhone, iPad, Ultrawide,
      Mac or an Other sizes chip, and PanGen generates the scene outward. Your
      photo is never cropped, and the original is composited back.
@@ -247,7 +251,7 @@ Four tasks organise the top toolbar: **Wallpaper**, **Edit**,
 **Create**, and **Upscale** plain-text tabs, with **Output folder**,
 History, Models, Settings and Help & limits on the right. Controls
 sit in a fixed-width left panel in labelled sections (Your image,
-Size, prompt, Options, Best quality, Generate), big result cards fill
+Size, prompt, Options, Generate), big result cards fill
 the right, and a status bar along the bottom shows Ready, the output
 folder and the GPU profile. Every size the task offers is a card or a
 chip, all visible; the background prompt is a collapsed Default /

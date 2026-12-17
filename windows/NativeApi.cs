@@ -690,7 +690,7 @@ internal static class PanPaint
     /// are.
     // Focus rings are for the keyboard only.  WinForms' ShowFocusCues
     // said yes after a mouse click on real Windows, which left ghost
-    // outlines round tabs and a stray line in the Best quality card
+    // outlines round tabs and a stray line in a card
     // (2026-12-16).  One message filter remembers how focus last
     // moved: Tab or an arrow means keyboard, a mouse press means not.
     internal static bool KeyboardFocus;

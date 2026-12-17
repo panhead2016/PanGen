@@ -2879,7 +2879,15 @@ public sealed class NativeUiState
     public bool TrainingPromptDefaultMigrated { get; set; }
     public bool? Animations { get; set; }
     public bool? CompletionSound { get; set; }
-    public bool? BestQuality { get; set; }
+    // A pre-removal file may carry a "BestQuality" bool.  It is
+    // deliberately not a property here, so loading ignores it and
+    // the next save drops it: that toggle only ever set the very
+    // Model dropdown / per-task picks Settings already records
+    // (model, edit_model, logo_model, create_model, null dynamic
+    // defaults included), so those saved picks -- the models that
+    // were really effective at close, even when the dropdown had
+    // been changed after the toggle -- are the migration.  Nothing
+    // is forced from the old bool, so no effective model changes.
 }
 
 public static class NativeUiStateStore

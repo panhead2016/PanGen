@@ -307,7 +307,7 @@ WALLPAPER_MODEL_DEFS = {
         "file": "flux1-fill-dev-Q8_0.gguf", "installer_toggle": "FLUX.1 Fill Q8_0",
         "engine": "flux", "qwen_variant": None, "size_table": "flux",
         "auto_steps": 28, "prompt_route": "flux", "filename_token": None,
-        "label": "FLUX.1 Fill Q8_0 \u2014 Best quality, may crawl",
+        "label": "FLUX.1 Fill Q8_0 \u2014 highest quality, may crawl",
         "note": "12.7 GB. Highest quality quant, but on 16GB it can spill/offload and be extremely slow (still on pass 1 of 16 after 300s in a real test).",
     },
     "q3_k_s": {
@@ -7710,7 +7710,7 @@ MODEL_PACKS = {
         "FLUX text encoders and VAE. Needs the ComfyUI-GGUF node."),
     "flux_fill_q8_0": _fill_pack(
         "q8_0", "flux1-fill-dev-Q8_0.gguf", 12_700_000_000, 12_000_000_000,
-        "Best-quality FLUX Fill quant, 12.7 GB model plus shared files, "
+        "Highest-quality FLUX Fill quant, 12.7 GB model plus shared files, "
         "but on 16GB it can spill and crawl. Needs the ComfyUI-GGUF node."),
     "flux_fill_q3_k_s": _fill_pack(
         "q3_k_s", "flux1-fill-dev-Q3_K_S.gguf", 5_240_000_000, 4_800_000_000,

@@ -768,10 +768,13 @@ Check(Logic.ChooseInstallDir("exe", true, "old", true, "new", true) == "exe"
           && src.Contains("LayoutProgressIfGeometryChanged();")
           && src.Contains("if (_progress.Text != progressText)"),
           "geometry gates for generation and Setup ticks; changed text only; cards cached by width/DPI/count");
-    Check(src.Contains("Best quality") && src.Contains("_optionsLabel")
-          && src.Contains("ApplyBestQuality")
+    Check(src.Contains("_optionsLabel")
+          && src.Contains("fields.Add((_modelLabel, _model))")
+          && src.Contains("fields.Add((_editModelLabel, _editModel))")
+          && src.Contains("fields.Add((_modelLabel, _modelFixed))")
+          && !src.Contains("_bestQuality") && !src.Contains("ApplyBestQuality")
           && !src.Contains("fixed for Create"),
-          "E1 Best quality card, real model picker in Options");
+          "no quality toggle; the Model dropdown in Options is the only model choice");
     Check(src.Contains("\"7680 wide\"") && src.Contains("7680 × 2160 exact")
           && src.Contains("Full native pass")
           && src.Contains("Custom width") && src.Contains("ApplyUpscaleDefault();")
@@ -779,12 +782,14 @@ Check(Logic.ChooseInstallDir("exe", true, "old", true, "new", true) == "exe"
           && src.Contains("_upscaleScaleButtons")
           && !src.Contains("ComboBox _upscaleScale"),
           "exact 7680 default as a pill beside 2x, the full 4x and Custom; manual picks settle the input");
-    Check(src.Contains("_generateGroup") && src.Contains("BestQualityApplies")
-          && src.Contains("On = Qwen best") && src.Contains("Off = Klein fast")
-          && src.Contains("Off = FLUX Fill") && src.Contains("Qwen pack missing")
+    Check(!src.Contains("_bestCard") && !src.Contains("BestQualityApplies")
+          && !src.Contains("On = Qwen best") && !src.Contains("Off = Klein fast")
+          && !src.Contains("Off = FLUX Fill")
+          && src.Contains("Big amber Generate directly under Options")
+          && src.Contains("no leftover gap")
           && src.Contains("D(900)") && src.Contains("D(132)") && src.Contains("D(797)")
-          && src.Contains("_toolbarButtons") && src.Contains("_outputFolderButton") && !src.Contains("_sidebarButtons") && src.Contains("PanCheckBox _bestQuality"),
-          "E1 2.0: mockup measurements, left panel, Best quality card above Generate and honest per task");
+          && src.Contains("_toolbarButtons") && src.Contains("_outputFolderButton") && !src.Contains("_sidebarButtons"),
+          "E1 2.0: mockup measurements, left panel, Generate directly under Options with no card or gap");
     Check(src.Contains("RemoveOldLaunchers") && src.Contains("RemoveOldShortcuts")
           && src.Contains("OldUninstallKey") && src.Contains("Uninstall\\PanGen"),
           "Setup cleans its own old launcher, shortcuts and Apps entry");

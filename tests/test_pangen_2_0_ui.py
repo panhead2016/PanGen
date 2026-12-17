@@ -8,7 +8,7 @@ class PanGen20(unittest.TestCase):
         self.assertIn('VERSION="2.0"', self.read("windows/build.sh"))
     def test_ui_spec(self):
         app = self.read("windows/NativeApp.cs"); ui = self.read("windows/Native20.cs")
-        for s in ["Best quality","Cut out a logo","Drop an image or a whole folder here",
+        for s in ["Cut out a logo","Drop an image or a whole folder here",
                   "Make your first wallpaper","Drop it anywhere","Favorites",
                   "UpscaleChoiceAsync","ShowTileMenu","ShowFullSize",
                   "AddProgressTile","ShowComplete","PanCompleteBanner"]:
@@ -42,11 +42,10 @@ class PanGen20(unittest.TestCase):
         self.assertNotIn("Saved prompts and Help & limits", app)
         self.assertNotIn('PanPlayButton("History", "history")', app)
         self.assertIn("plain-text tab", api)
-        self.assertIn('PanCheckBox _bestQuality', app)
         self.assertIn("class PanCheckBox", self.read("windows/Native20.cs"))
-        for name in ["BestQualityApplies", "On = Qwen best", "Off = Klein fast",
-                     "Off = FLUX Fill", "Qwen pack missing", "_bestCard"]:
-            self.assertIn(name, app)
+        for gone in ["_bestQuality", "BestQualityApplies", "ApplyBestQuality",
+                     "On = Qwen best", "_bestCard", '"Best quality"']:
+            self.assertNotIn(gone, app)
         # E1 QA: no duplicate route bar under the Generate hint, no
         # middot tech chain or half-clipped sliver at the panel bottom;
         # labelled ADVANCED controls, then TECHNICAL DETAIL.
@@ -160,6 +159,68 @@ class PanGen20(unittest.TestCase):
         tile = ui.split("class PanProgressTile")[1].split("class PanFavorites")[0]
         self.assertIn("_hover ? Theme.Surface2 : Theme.Surface", tile)
         self.assertIn("_hover || !Queued ? Theme.Accent : Theme.Line", tile)
+
+    def test_model_dropdown_is_the_only_model_choice(self):
+        # 2026-12-17, approved mockups: no quality card/toggle.
+        # Generate takes the card's exact top (no y advance between
+        # the layout comment and Put), and Options' Model dropdown
+        # already carried every route the toggle could set -- the
+        # toggle only selected a row in it (and its Wallpaper-off
+        # "flux" key search never even matched q6_k/q8_0/q3_k_s).
+        import ast
+        app = self.read("windows/NativeApp.cs")
+        block = app.split("// Big amber Generate directly under Options")[1]
+        self.assertNotIn("y +=", block.split("Put(_go, x, y, width, D(104));")[0])
+        for s in ["fields.Add((_modelLabel, _model))",
+                  "fields.Add((_editModelLabel, _editModel))",
+                  "fields.Add((_modelLabel, _modelFixed))",
+                  "foreach (var m in _models.OfType<JsonObject>())",
+                  "var choices = _editModels.Select(row => new Choice(",
+                  "not installed", "not available on",
+                  "FLUX.1 Fill \u2014 Qwen cannot do painted masks",
+                  "BiRefNet AI cutout", '"RealESRGAN x4plus"', '"Remacri 4x"']:
+            self.assertIn(s, app)
+        # Saved state: the old bool is not a property any more; the
+        # recorded dropdown/per-task picks are the migration.
+        logic = self.read("windows/NativeLogic.cs")
+        self.assertNotIn("public bool? BestQuality", logic)
+        self.assertIn("no effective model changes", logic)
+        # Backend catalogs, read as data: every profile's dropdown
+        # rows and defaults, unchanged.
+        tree = ast.parse(self.read("app/wallpaper_app.py"))
+        consts = {}
+        for node in tree.body:
+            if isinstance(node, ast.Assign) and len(node.targets) == 1 \
+                    and isinstance(node.targets[0], ast.Name):
+                try: consts[node.targets[0].id] = ast.literal_eval(node.value)
+                except Exception: pass
+        self.assertEqual(consts["WALLPAPER_MODEL_ORDER"], {
+            "16gb": ("qwen_v2_training_prompt", "qwen_outpaint",
+                     "qwen_v1_zoom_out", "q6_k", "q8_0", "q3_k_s"),
+            "12gb": ("q3_k_s", "q6_k"),
+            "8gb": ("q3_k_s", "q6_k", "q8_0")})
+        self.assertEqual(consts["DEFAULT_WALLPAPER_MODEL"],
+                         {"16gb": "qwen_v2_training_prompt",
+                          "12gb": "q3_k_s", "8gb": "q3_k_s"})
+        self.assertEqual(consts["EDIT_MODEL_ORDER"], {
+            "16gb": ("qwen_edit", "klein_edit"),
+            "12gb": ("qwen_edit", "klein_edit"),
+            "8gb": ("klein_edit",)})
+        self.assertEqual(consts["EDIT_MODEL_LABELS"],
+                         {"qwen_edit": "Qwen", "klein_edit": "Klein (fast)"})
+        short = {k: v["label"].split(" \u2014 ")[0]
+                 for k, v in consts["WALLPAPER_MODEL_DEFS"].items()}
+        self.assertEqual(short, {
+            "q6_k": "FLUX.1 Fill Q6_K", "q8_0": "FLUX.1 Fill Q8_0",
+            "q3_k_s": "FLUX.1 Fill Q3_K_S",
+            "qwen_outpaint": "Qwen v2 \u00b7 Original",
+            "qwen_v2_training_prompt": "Qwen v2",
+            "qwen_v1_zoom_out": "Qwen v1 \u00b7 Big zoom-out (test)"})
+        # Help and README name the dropdown, not a toggle.
+        self.assertIn("Model dropdown in Options",
+                      self.read("windows/NativeDialogs.cs"))
+        self.assertNotIn("Best quality", self.read("windows/NativeDialogs.cs"))
+        self.assertNotIn("Best quality", self.read("README.md"))
 
     def test_docs(self):
         self.assertIn("# PanGen 2.0", self.read("README.md"))
