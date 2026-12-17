@@ -31,6 +31,10 @@ public sealed class App : Application
             {
                 if (int.TryParse(Environment.GetEnvironmentVariable("PANGEN_QA_TAB"), out var tab))
                     window.SelectTab(tab);
+                if (int.TryParse(Environment.GetEnvironmentVariable("PANGEN_QA_TASK"), out var task))
+                    window.SelectTask(task);
+                if (Environment.GetEnvironmentVariable("PANGEN_QA_INSPECT") == "1")
+                    window.QaInspectFirst();
                 window.Show();
                 var timer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(900) };
                 timer.Tick += (_, _) =>

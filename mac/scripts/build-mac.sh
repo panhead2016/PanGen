@@ -16,7 +16,7 @@
 #     it was cross-built on Linux and is UNTESTED ON REAL MAC HARDWARE.
 set -euo pipefail
 
-VERSION="1.0-beta.1"
+VERSION="${VERSION:-2.0-beta.1}"
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 DOTNET="${DOTNET:-dotnet}"
 OUT="${OUT:-$ROOT/dist}"
@@ -26,8 +26,16 @@ APP="$OUT/PanGen.app"
 rm -rf "$PUBLISH" "$APP"
 mkdir -p "$OUT"
 
+# Single-file publish is a signing fix, learned the hard way: 1.0-beta.1
+# shipped ~190 managed .dll/.json files loose in Contents/MacOS, rcodesign
+# could not seal non-Mach-O files there, and macOS called the quarantined
+# app "damaged". Single-file embeds the managed assemblies in the apphost,
+# so Contents/MacOS holds only Mach-O (apphost + native dylibs), all of
+# which rcodesign signs and seals. Native libs stay external (no self-
+# extract) so they are signed in place too.
 "$DOTNET" publish "$ROOT/PanGenMac/PanGenMac.csproj" -c Release -r osx-arm64 \
-  --self-contained true -o "$PUBLISH"
+  --self-contained true -p:PublishSingleFile=true \
+  -p:IncludeNativeLibrariesForSelfExtract=false -o "$PUBLISH"
 
 mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources"
 cp -R "$PUBLISH"/. "$APP/Contents/MacOS/"
@@ -41,8 +49,8 @@ printf 'APPL????' > "$APP/Contents/PkgInfo"
 # the app must still launch far enough to say plainly why generation is
 # blocked, instead of macOS refusing it with a generic dialog. Setup
 # enforces 26.2+ before any download. CFBundleShortVersionString stays
-# numeric (1.0); CFBundleVersion distinguishes the beta; the UI and release
-# name say 1.0-beta.1.
+# numeric (2.0); CFBundleVersion distinguishes the beta; the UI and release
+# name say 2.0-beta.1.
 cat > "$APP/Contents/Info.plist" <<'PLIST'
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
@@ -61,9 +69,9 @@ cat > "$APP/Contents/Info.plist" <<'PLIST'
 	<key>CFBundlePackageType</key>
 	<string>APPL</string>
 	<key>CFBundleShortVersionString</key>
-	<string>1.0</string>
+	<string>2.0</string>
 	<key>CFBundleVersion</key>
-	<string>1.0.0-beta.1</string>
+	<string>2.0.0-beta.1</string>
 	<key>CFBundleInfoDictionaryVersion</key>
 	<string>6.0</string>
 	<key>LSMinimumSystemVersion</key>
@@ -73,7 +81,7 @@ cat > "$APP/Contents/Info.plist" <<'PLIST'
 	<key>NSPrincipalClass</key>
 	<string>NSApplication</string>
 	<key>NSHumanReadableCopyright</key>
-	<string>Panhead Industries. PanGen for Mac 1.0-beta.1 - UNTESTED ON REAL MAC HARDWARE.</string>
+	<string>Panhead Industries. PanGen for Mac 2.0-beta.1 - beta, ad-hoc signed, not notarized.</string>
 </dict>
 </plist>
 PLIST
@@ -91,6 +99,28 @@ elif [ -n "${RCODESIGN:-}" ]; then
 else
   echo "WARNING: no signer available. Unsigned arm64 code will not run on Apple Silicon." >&2
 fi
+
+# Seal check: every file in the bundle except the main executable,
+# Info.plist and PkgInfo must appear in CodeResources. 1.0-beta.1 failed
+# this (managed dlls unsealed) and macOS said "damaged" — never again.
+python3 - "$APP" <<'PYEOF'
+import os, plistlib, sys
+app = sys.argv[1]
+cr = plistlib.load(open(os.path.join(app, "Contents/_CodeSignature/CodeResources"), "rb"))
+sealed = set(cr.get("files", {})) | set(cr.get("files2", {}))
+missing = []
+for root, _dirs, files in os.walk(os.path.join(app, "Contents")):
+    for f in files:
+        rel = os.path.relpath(os.path.join(root, f), os.path.join(app, "Contents"))
+        if rel in ("MacOS/PanGen", "Info.plist", "PkgInfo") or rel.startswith("_CodeSignature/"):
+            continue
+        if rel not in sealed:
+            missing.append(rel)
+if missing:
+    print("SEAL CHECK FAILED, unsealed files:", *missing, sep="\n  ")
+    sys.exit(1)
+print(f"Seal check passed: {len(sealed)} sealed entries, no unsealed files.")
+PYEOF
 
 cd "$OUT"
 rm -f "PanGen-Mac-$VERSION.zip"

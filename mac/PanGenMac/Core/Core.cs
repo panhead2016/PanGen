@@ -5,7 +5,7 @@ namespace PanGenMac.Core;
 
 public static class PanGenVersion
 {
-    public const string Version = "1.0-beta.1";
+    public const string Version = "2.0-beta.1";
     public const string Product = "PanGen for Mac";
     public const string Publisher = "Panhead Industries";
     public const string Untested = "UNTESTED ON REAL MAC HARDWARE";
@@ -87,7 +87,7 @@ public static class Presets
 {
     // Beta Standard = the Windows Safe canvases (~1 MP), because mlx-serve
     // conditions Qwen edit references at about 1024x1024 area. No 1.75 MP
-    // toggle in 1.0-beta.1. Beta Safe is about 0.6 MP.
+    // toggle in the 1.0 beta. Beta Safe is about 0.6 MP.
     public static readonly IReadOnlyList<Preset> All = new[]
     {
         new Preset("iphone", "iPhone 1320x2860", "bottom", new(1320,2860), new(672,1472), new(512,1120)),
@@ -302,6 +302,27 @@ public static class Geometry
         int Clamp32(int v) => Math.Clamp(v, 256, KleinMaxSide) / 32 * 32;
         var result = new Size2(Math.Max(256, Clamp32(s.W)), Math.Max(256, Clamp32(s.H)));
         ValidateKleinCanvas(result);
+        return result;
+    }
+
+    /// Qwen edit size (Best Quality edit, no LoRA): photo aspect, at most
+    /// ~1 MP (mlx-serve conditions Qwen references at about 1024) and
+    /// 1536 a side, on the 32 px grid. An extreme aspect that would pass
+    /// 1536 on the long side is scaled down proportionally, never clamped
+    /// into a different aspect.
+    public static Size2 QwenEditSize(Size2 source)
+    {
+        // Direct scale (not IntermediateSize, whose search window around a
+        // 1 MP ideal misses the caps entirely at extreme aspects).
+        var scale = Math.Min(1.0, Math.Min(
+            Math.Sqrt((double)ReferenceCapPixels / source.Area),
+            (double)KleinMaxSide / Math.Max(source.W, source.H)));
+        int Grid(int v) => Math.Clamp(Geometry.Round(v * scale / 32.0) * 32, 32, KleinMaxSide);
+        int w = Grid(source.W), h = Grid(source.H);
+        while ((long)w * h > ReferenceCapPixels)
+            if (w >= h && w > 32) w -= 32; else if (h > 32) h -= 32; else break;
+        var result = new Size2(w, h);
+        ValidateQwenEditCanvas(result);
         return result;
     }
 

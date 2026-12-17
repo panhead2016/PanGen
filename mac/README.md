@@ -1,9 +1,17 @@
 # PanGen for Mac
 
-**1.0-beta.1 — UNTESTED ON REAL MAC HARDWARE.** Cross-built on Linux
-(.NET 8 + Avalonia 11.2.8, osx-arm64 self-contained, hand-assembled
-`.app`, rcodesign ad-hoc signature, ZIP only — no DMG, no Apple
-`codesign --verify`, no CI launch test). A panhead2016 production,
+**2.0-beta.1 — matches the Windows 2.0 D2 layout.** Cross-built on Linux
+(.NET 8 + Avalonia 11.2.8, osx-arm64 self-contained single-file publish,
+hand-assembled `.app`, rcodesign ad-hoc signature, ZIP only — no DMG,
+no notarization, no CI launch test). 1.0-beta.1 launched on a real Mac
+(Apple M5, 16 GB, macOS 27.2) only after clearing quarantine with
+`xattr -dr com.apple.quarantine` — its loose managed .dll files in
+Contents/MacOS could not be sealed by rcodesign, so macOS called it
+"damaged". 2.0-beta.1 single-file publishes so Contents/MacOS holds only
+Mach-O and the whole bundle seals (build fails if any file is unsealed);
+it is still ad-hoc signed and not notarized, so first launch may still
+need Open Anyway or the xattr command. This build itself is untested on
+real Mac hardware. A panhead2016 production,
 Panhead Industries.
 
 Local image studio for Apple Silicon, macOS 26.2+, designed for 16 GB
@@ -24,8 +32,18 @@ Models are never bundled.
   references at about 1024×1024; Safe tier about 0.6 MP; one OOM retry in
   Safe. iPhone/iPad/ultrawide/Mac/4K/1440p/1080p plus Square/Landscape/
   Portrait (final = native), optional exact 7680×2160 sized up.
-- **Edit image / Create image** — FLUX.2 Klein 4B 4-bit, optional
-  download. Instruction edit only; the engine has no masks.
+- **Edit / Create** — Best quality checkbox: On = Qwen-Image 2.1 4-bit
+  without the outpaint LoRA, prompt verbatim, 25 steps; Off = FLUX.2
+  Klein 4B 4-bit fast, optional download. Instruction edit only; the
+  engine has no masks.
+- **2.0 D2 interface** — top toolbar (Wallpaper/Edit/Create/Upscale,
+  History/Models/Settings), full-width results grid newest-first with
+  latest-60 restore, progress tile, NEW badge + toast, inspector,
+  right-click menu, favorites (no results search bar), drop anywhere,
+  paste, Spacebar preview, status bar, first-run download banner.
+- **Plain-background vertical method** (Windows 1.6.4) — measured plain
+  backgrounds get the plain Scene sentence on the first attempt and the
+  one-stage exception inside the training kept range.
 - **Resize** — plain Lanczos, labelled as not AI. mlx-serve has no AI
   upscale endpoint.
 - Batch with failure isolation, real SSE progress with terminal
@@ -37,9 +55,10 @@ Models are never bundled.
 
 ## What's out, plainly
 
-Mask/Fill repair, AI upscale, logo cutout cleanup, 1.75 MP canvases, an
-updater, queue restore after quitting, segmented parallel downloads
-(one connection, real speed shown), DMG, notarization.
+Mask/Fill repair, Paint, AI upscale (Upscale is Lanczos, labelled),
+Cut out a logo / Remove background, 1.75 MP canvases, an updater,
+segmented parallel downloads (one connection, real speed shown), DMG,
+notarization.
 
 Port differences from Windows, stated in code and sidecars: Gaussian blur
 is a three-box approximation by sigma (not byte-exact Pillow), grain is

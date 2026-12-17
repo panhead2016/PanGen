@@ -319,7 +319,133 @@ Check("state size change restarts", !Downloader.StateMatches(new Downloader.Part
     Directory.Delete(dir, true);
 }
 
-Eq("version", PanGenVersion.Version, "1.0-beta.1");
+
+// ---------- plain background (Windows 1.6.4 method, Mac staging) ----------
+{
+    // Synthetic studio wall: lavender top, soft pink band, cream below,
+    // subject block centre. Square photo -> iPhone standard (672x1472
+    // native, bottom anchor): placement 672x672, top depth 800 (1.19x),
+    // kept 45.7%, normally 2 stages -- the one-stage exception case.
+    RgbImage StudioWall()
+    {
+        var img = new RgbImage(1000, 1000);
+        var bands = new (double At, int R, int G, int B)[]
+        {
+            (0.00, 205, 195, 225), // lavender
+            (0.12, 230, 195, 205), // soft pink band
+            (0.30, 235, 225, 205), // cream
+            (1.00, 235, 225, 205),
+        };
+        for (var y = 0; y < 1000; y++)
+        {
+            var t = y / 999.0;
+            var i = 0;
+            while (i < bands.Length - 2 && t > bands[i + 1].At) i++;
+            var (a, b) = (bands[i], bands[i + 1]);
+            var f = Math.Clamp((t - a.At) / Math.Max(1e-9, b.At - a.At), 0, 1);
+            int Lerp(int u, int v) => (int)Math.Round(u + (v - u) * f);
+            for (var x = 0; x < 1000; x++)
+                img.Set(x, y, Lerp(a.R, b.R), Lerp(a.G, b.G), Lerp(a.B, b.B));
+        }
+        for (var y = 250; y < 920; y++)           // subject block
+            for (var x = 400; x < 600; x++)
+                img.Set(x, y, 70, 60, 90);
+        return img;
+    }
+    var iphone = Presets.ByKey("iphone");
+    var frame = Presets.Canvas(iphone, "standard");
+    Eq("plain test frame is Mac native iPhone", frame, new Size2(672, 1472));
+    var studio = StudioWall();
+    var reading = PlainBackground.Measure(studio, frame, iphone.Anchor);
+    Check("studio wall measures plain", reading.Plain,
+        string.Join("; ", reading.Sides.Select(kv =>
+            $"{kv.Key} cells={kv.Value.PlainCells:0.00} tex={kv.Value.Texture:0.00} " +
+            $"depthRange={kv.Value.DepthRange} cross={kv.Value.CrossBands} rep={kv.Value.RepeatedBands}")));
+    Check("studio kept inside training range", reading.KeptFraction >= 0.45,
+        reading.KeptFraction.ToString("0.000"));
+    Eq("studio normally staged", reading.PlannedStages, 2);
+    Check("studio one-stage exception", reading.OneStageException);
+    Eq("one-stage plan has one stage",
+        Geometry.Plan(studio.Size, frame, iphone.Anchor, stagesOverride: 1).Stages.Count, 1);
+    var (sent, added) = PlainBackground.PromptFor(Prompts.TrainingRoute, "", reading);
+    Check("plain scene added on blank training prompt", added);
+    Eq("plain prompt exact", sent, Prompts.Trigger + " " + PlainBackground.Scene);
+    Eq("plain scene exact Windows sentence", PlainBackground.Scene,
+        "Scene: the subject against a plain, empty, unbroken background that fills the whole picture, " +
+        "with soft light and colour changing only gradually from edge to edge.");
+    var (sentPrefill, addedPrefill) =
+        PlainBackground.PromptFor(Prompts.TrainingRoute, Prompts.BackgroundPrompt, reading);
+    Check("plain scene added on untouched prefill", addedPrefill && sentPrefill == sent);
+    // User words are never rewritten, plain or not.
+    var (sentUser, addedUser) =
+        PlainBackground.PromptFor(Prompts.TrainingRoute, "a quiet dock at dusk", reading);
+    Check("user prompt never rewritten", !addedUser &&
+        sentUser == Prompts.TrainingPrompt("a quiet dock at dusk"));
+    // Original route never gets the scene sentence.
+    var (sentOriginal, addedOriginal) =
+        PlainBackground.PromptFor(Prompts.OriginalRoute, "", reading);
+    Check("original route never gets scene", !addedOriginal &&
+        sentOriginal == Prompts.OriginalPrompt("") &&
+        !sentOriginal.Contains(PlainBackground.Scene));
+    var sidecar = reading.ToSidecar();
+    Check("plain sidecar reading complete",
+        sidecar["plain"] is true && sidecar["one_stage_exception"] is true &&
+        sidecar.ContainsKey("kept_fraction") && sidecar.ContainsKey("planned_stages") &&
+        ((Dictionary<string, object?>)sidecar["sides"]!).ContainsKey("top"));
+
+    // Structured room: window frames and door edges everywhere.
+    var room = new RgbImage(1000, 1000);
+    for (var y = 0; y < 1000; y++)
+        for (var x = 0; x < 1000; x++)
+        {
+            var frameLine = x % 125 < 10 || y % 125 < 10;
+            var pane = (x / 125 + y / 125) % 2 == 0;
+            if (frameLine) room.Set(x, y, 40, 35, 30);
+            else if (pane) room.Set(x, y, 180, 200, 220);
+            else room.Set(x, y, 150, 130, 110);
+        }
+    var roomReading = PlainBackground.Measure(room, frame, iphone.Anchor);
+    Check("structured room not plain", !roomReading.Plain && !roomReading.OneStageException,
+        string.Join("; ", roomReading.Sides.Select(kv =>
+            $"{kv.Key} cells={kv.Value.PlainCells:0.00} tex={kv.Value.Texture:0.00}")));
+    var (sentRoom, addedRoom) = PlainBackground.PromptFor(Prompts.TrainingRoute, "", roomReading);
+    Check("structured room gets no scene", !addedRoom && sentRoom == Prompts.Trigger);
+    // No large side (photo fills the frame) reads not plain, no error.
+    var fills = PlainBackground.Measure(studio, new Size2(672, 672), "center");
+    Check("no large side not plain, no error", !fills.Plain && fills.Error is null && fills.Sides.Count == 0);
+}
+
+// ---------- Qwen Best Quality edit/create request shape ----------
+{
+    var qwenEdit = PanGenMac.EditCreateRequests.Build(true, "qwen-id",
+        "  make it dusk, verbatim  ", 7, new Size2(1024, 768), "aW1n");
+    Eq("qwen edit steps", (int)qwenEdit["steps"]!, 25);
+    Eq("qwen edit guidance", (double)qwenEdit["guidance_scale"]!, 1.0);
+    Eq("qwen edit mode", (string)qwenEdit["mode"]!, "edit");
+    Eq("qwen edit image sent", (string)qwenEdit["image"]!, "aW1n");
+    Eq("qwen edit prompt verbatim trimmed", (string)qwenEdit["prompt"]!, "make it dusk, verbatim");
+    Check("qwen edit has no LoRA", !qwenEdit.ContainsKey("lora_paths") && !qwenEdit.ContainsKey("lora_scales"));
+    var qwenCreate = PanGenMac.EditCreateRequests.Build(true, "qwen-id",
+        "a dock", 7, new Size2(1312, 736), null);
+    Eq("qwen create steps", (int)qwenCreate["steps"]!, 25);
+    Eq("qwen create size as given", (string)qwenCreate["size"]!, "1312x736");
+    Check("qwen create sends no image/mode/lora",
+        !qwenCreate.ContainsKey("image") && !qwenCreate.ContainsKey("mode") &&
+        !qwenCreate.ContainsKey("lora_paths"));
+    var kleinEdit = PanGenMac.EditCreateRequests.Build(false, "klein-id",
+        "make it dusk", 7, new Size2(1024, 768), "aW1n");
+    Eq("klein edit unchanged steps", (int)kleinEdit["steps"]!, 4);
+    Check("klein edit no ref_resolution", !kleinEdit.ContainsKey("ref_resolution"));
+    var qwenSize = Geometry.QwenEditSize(new Size2(4032, 3024));
+    Check("qwen edit size capped ~1MP/1536/32",
+        qwenSize.W <= 1536 && qwenSize.H <= 1536 && qwenSize.W % 32 == 0 && qwenSize.H % 32 == 0 &&
+        qwenSize.Area <= 1024L * 1024, qwenSize.ToString());
+    var qwenWide = Geometry.QwenEditSize(new Size2(6000, 1000));
+    Check("qwen edit extreme aspect scaled not clamped",
+        qwenWide.W <= 1536 && Math.Abs((double)qwenWide.W / qwenWide.H - 6.0) < 0.6, qwenWide.ToString());
+}
+
+Eq("version", PanGenVersion.Version, "2.0-beta.1");
 Check("untested label", PanGenVersion.Untested.Contains("UNTESTED ON REAL MAC HARDWARE"));
 
 // ---------- fake-engine end to end (Linux QA; NOT a real Mac or mlx-serve) ----------
@@ -390,7 +516,7 @@ if (Environment.GetEnvironmentVariable("PANGEN_FAKE_ENGINE") == "1" && File.Exis
     using var engine = new PanGenMac.Engine();
     var jobs = new PanGenMac.Jobs(engine);
     var settings = new PanGenMac.JobSettings("wallpaper", "ultrawide", "standard",
-        Prompts.TrainingRoute, Prompts.BackgroundPrompt, 42, 1, false, new Size2(1024, 1024), 2);
+        Prompts.TrainingRoute, Prompts.BackgroundPrompt, 42, 1, false, new Size2(1024, 1024), 2, false);
     var outcome = await jobs.Run(new[] { corrupt, photoPath }, settings, outFolder, CancellationToken.None);
     Eq("fake batch: one saved", outcome.Saved.Count, 1);
     Eq("fake batch: corrupt named and skipped", outcome.Failures.Count, 1);
@@ -416,7 +542,7 @@ if (Environment.GetEnvironmentVariable("PANGEN_FAKE_ENGINE") == "1" && File.Exis
     Eq("lanczos resize saved", resize.Saved.Count, 1);
     Eq("resize size", PanGenMac.Codec.Decode(Path.Combine(outFolder, resize.Saved[0])).Image.Size, new Size2(1440, 1800));
     Check("help/about carry version, drop text, untested",
-        PanGenMac.Copy.About.Contains("1.0-beta.1") && PanGenMac.Copy.DropTitle == "Drop an image or a whole folder here" &&
+        PanGenMac.Copy.About.Contains("2.0-beta.1") && PanGenMac.Copy.DropTitle == "Drop an image or a whole folder here" &&
         PanGenMac.Copy.Help.Contains("UNTESTED ON REAL MAC HARDWARE") && PanGenMac.Copy.Help.Contains("not an AI upscale"));
     engine.Stop();
     Directory.Delete(root, true);
@@ -437,14 +563,14 @@ if (Environment.GetEnvironmentVariable("PANGEN_FAKE_ENGINE") == "1" && File.Exis
     using var engine = new PanGenMac.Engine();
     var jobs = new PanGenMac.Jobs(engine);
     var outcome = await jobs.Run(new[] { path }, new PanGenMac.JobSettings(
-        "resize", "mac", "standard", Prompts.TrainingRoute, "", 0, 1, false, new Size2(1024, 1024), 2),
+        "resize", "mac", "standard", Prompts.TrainingRoute, "", 0, 1, false, new Size2(1024, 1024), 2, false),
         root, CancellationToken.None);
     Eq("resize job saved", outcome.Saved.Count, 1);
     Check("resize sidecar says not AI",
         File.ReadAllText(Path.Combine(root, outcome.Saved[0] + ".json")).Contains("does not fake one"));
     Directory.Delete(root, true);
     Check("copy: version/drop/untested/no fake upscale",
-        PanGenMac.Copy.About.Contains("1.0-beta.1") &&
+        PanGenMac.Copy.About.Contains("2.0-beta.1") &&
         PanGenMac.Copy.DropTitle == "Drop an image or a whole folder here" &&
         PanGenMac.Copy.Help.Contains("UNTESTED ON REAL MAC HARDWARE") &&
         PanGenMac.Copy.Help.Contains("not an AI upscale") &&

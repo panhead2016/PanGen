@@ -4,7 +4,38 @@ namespace PanGenMac;
 
 public sealed record JobSettings(
     string Task, string PresetKey, string Mode, string PromptRoute, string Prompt,
-    long Seed, int Attempts, bool Exact7680, Size2 CreateSize, int ResizeScale);
+    long Seed, int Attempts, bool Exact7680, Size2 CreateSize, int ResizeScale,
+    bool BestQuality);
+
+/// Edit/Create request shape, factored out so tests can pin it without an
+/// engine. BestQuality routes to Qwen-Image 2.1 WITHOUT the ausboss LoRA
+/// (no lora_paths/lora_scales at all), prompt verbatim trimmed, 25 steps,
+/// guidance 1.0; edit sends mode "edit" with the image, create sends no
+/// image and no mode. BestQuality=false is the existing Klein request
+/// exactly (4 steps). The caller owns model choice and size.
+public static class EditCreateRequests
+{
+    public static Dictionary<string, object?> Build(bool bestQuality, string modelId,
+        string prompt, long seed, Size2 size, string? imageBase64)
+    {
+        var request = new Dictionary<string, object?>
+        {
+            ["model"] = modelId,
+            ["prompt"] = prompt.Trim(),
+            ["size"] = $"{size.W}x{size.H}",
+            ["steps"] = bestQuality ? 25 : 4,
+            ["seed"] = seed,
+            ["guidance_scale"] = 1.0,
+        };
+        if (imageBase64 is not null)
+        {
+            request["mode"] = "edit";
+            request["image"] = imageBase64;
+            if (bestQuality) request["ref_resolution"] = 1024;
+        }
+        return request;
+    }
+}
 
 public sealed record JobOutcome(List<string> Saved, List<string> Failures, bool Cancelled);
 
@@ -36,6 +67,11 @@ public sealed class Jobs(Engine engine)
         if (s.Task != "wallpaper") return Math.Max(1, files.Count) * (s.Task == "resize" ? 1 : s.Attempts);
         var preset = Presets.ByKey(s.PresetKey);
         var frame = Presets.Canvas(preset, s.Mode);
+        // Dimensions only, no pixel decode: a plain-background one-stage
+        // exception (decided from pixels in WallpaperOne) can make the real
+        // pass count lower than planned here. Over-counting passes only
+        // makes the progress denominator conservative; decoding every photo
+        // just to plan progress is not worth it.
         var total = 0;
         foreach (var f in files)
         {
@@ -127,9 +163,22 @@ public sealed class Jobs(Engine engine)
         var frame = Presets.Canvas(preset, mode);
         var finalSize = Presets.FinalSize(preset, mode, s.Exact7680);
         var (photo, flattened) = Codec.Decode(file);
-        var plan = Geometry.Plan(photo.Size, frame, preset.Anchor);
-        var promptSent = Prompts.ForRoute(s.PromptRoute, s.Prompt);
+        // Plain-background method (Windows 1.6.4): measure the strips beside
+        // every large extension at THIS canvas, so the OOM Safe fallback
+        // re-measures and preserves the method at the Safe size. Plain +
+        // training route + blank/untouched prompt adds the plain Scene
+        // sentence; plain inside the kept range with no side over 1.25x
+        // runs in one stage instead of compounding an invented band.
+        var plain = PlainBackground.Measure(photo, frame, preset.Anchor);
+        var plan = plain.OneStageException
+            ? Geometry.Plan(photo.Size, frame, preset.Anchor, stagesOverride: 1)
+            : Geometry.Plan(photo.Size, frame, preset.Anchor);
+        var (promptSent, plainSceneAdded) = PlainBackground.PromptFor(s.PromptRoute, s.Prompt, plain);
         var name = Path.GetFileName(file);
+        if (plain.Plain)
+            Say($"{name}: the background beside the extension measured plain" +
+                (plain.OneStageException ? ", so this runs in one stage instead of staging a plain frame" : "") +
+                (plainSceneAdded ? ", with a plain-background scene description" : "") + ".");
         Say(plan.Stages.Count > 1
             ? $"{name}: the photo covers {plan.KeptFraction * 100:0.0}% of this frame, too extreme for one Qwen pass, " +
               $"so it is being extended in {plan.Stages.Count} stages inside the model's training range. That takes longer, about {plan.Stages.Count}x a single pass."
@@ -238,6 +287,8 @@ public sealed class Jobs(Engine engine)
                 "The same seed will not reproduce a Windows ComfyUI image.",
             ["qwen_variant"] = "mlx-4bit", ["prompt_route"] = s.PromptRoute,
             ["prompt"] = s.Prompt, ["prompt_sent"] = promptSent,
+            ["plain_background"] = plain.ToSidecar(),
+            ["plain_background_scene_added"] = plainSceneAdded,
             ["seed"] = seed, ["steps"] = 25, ["guidance_scale"] = 1.0, ["ref_resolution"] = 1024,
             ["lora_scale"] = 1.0, ["actual_reference_size"] = null,
             ["native_generation_resolution"] = frame.ToString(),
@@ -267,55 +318,80 @@ public sealed class Jobs(Engine engine)
         if (string.IsNullOrWhiteSpace(s.Prompt))
             throw new InvalidOperationException("Edit image needs an instruction in the prompt box.");
         var (photo, flattened) = Codec.Decode(file);
-        var size = Geometry.KleinEditSize(photo.Size);
+        var size = s.BestQuality ? Geometry.QwenEditSize(photo.Size) : Geometry.KleinEditSize(photo.Size);
         await engine.EnsureStarted(Say, ct);
-        var modelId = await engine.EnsureModel(AppPaths.KleinDir, "FLUX.2 Klein 4B 4-bit", Say, ct);
+        var modelId = s.BestQuality
+            ? await engine.EnsureModel(AppPaths.QwenDir, "Qwen-Image 2.1 4-bit", Say, ct)
+            : await engine.EnsureModel(AppPaths.KleinDir, "FLUX.2 Klein 4B 4-bit", Say, ct);
         var name = Path.GetFileName(file);
-        var prefix = $"{name} — Klein edit at {size}";
-        var request = new Dictionary<string, object?>
-        {
-            ["model"] = modelId, ["prompt"] = s.Prompt.Trim(), ["mode"] = "edit",
-            ["image"] = Convert.ToBase64String(Codec.EncodePng(photo.ResizeLanczos(size))),
-            ["size"] = $"{size.W}x{size.H}", ["steps"] = 4, ["seed"] = seed, ["guidance_scale"] = 1.0,
-        };
+        var prefix = $"{name} — {(s.BestQuality ? "Qwen" : "Klein")} edit at {size}";
+        var request = EditCreateRequests.Build(s.BestQuality, modelId, s.Prompt, seed, size,
+            Convert.ToBase64String(Codec.EncodePng(photo.ResizeLanczos(size))));
         var result = await engine.Generate(request, size, (st, step, total) => Step(prefix, st, step, total), ct);
         Tracker?.PassCompleted(); ProgressChanged?.Invoke();
-        return SaveSimple(result, file, "klein-edit", s, seed, folder, new Dictionary<string, object?>
-        {
-            ["kind"] = "edit", ["model"] = "Runpod/FLUX.2-klein-4B-mflux-4bit",
-            ["model_label"] = "FLUX.2 Klein 4B 4-bit", ["steps"] = 4,
-            ["native_generation_resolution"] = size.ToString(), ["final_file_resolution"] = size.ToString(),
-            ["native_resolution_note"] = "Klein edit, at most 1536 a side and about 1 MP. No mask painting exists in this engine; " +
-                "the whole frame is regenerated from the instruction, so untouched areas are not pixel-preserved. " +
-                "The engine's reference handling can shave a tiny /32 cover crop in conditioning.",
-            ["licence"] = "Apache-2.0", ["input_transparency_flattened_on_white"] = flattened,
-        }, "edit");
+        return SaveSimple(result, file, s.BestQuality ? "qwen-edit" : "klein-edit", s, seed, folder,
+            s.BestQuality ? new Dictionary<string, object?>
+            {
+                ["kind"] = "edit", ["model"] = "ddalcu/Qwen-Image-2.1-MLX-Serve-4bit (no LoRA)",
+                ["model_label"] = "Qwen-Image 2.1 4-bit (no LoRA)",
+                ["model_key"] = "qwen-2.1-mlx-4bit-no-lora", ["best_quality"] = true,
+                ["steps"] = 25, ["guidance_scale"] = 1.0, ["ref_resolution"] = 1024,
+                ["native_generation_resolution"] = size.ToString(), ["final_file_resolution"] = size.ToString(),
+                ["native_resolution_note"] = "Best Quality Qwen edit without the ausboss LoRA, at most 1536 a side and about 1 MP " +
+                    "(the engine conditions Qwen references at about 1024). No mask painting exists in this engine; " +
+                    "the whole frame is regenerated from the instruction, so untouched areas are not pixel-preserved. " +
+                    PanGenVersion.Untested + " when this build was made.",
+                ["licence"] = "Qwen Research License (non-commercial use only)",
+                ["input_transparency_flattened_on_white"] = flattened,
+            } : new Dictionary<string, object?>
+            {
+                ["kind"] = "edit", ["model"] = "Runpod/FLUX.2-klein-4B-mflux-4bit",
+                ["model_label"] = "FLUX.2 Klein 4B 4-bit", ["best_quality"] = false, ["steps"] = 4,
+                ["native_generation_resolution"] = size.ToString(), ["final_file_resolution"] = size.ToString(),
+                ["native_resolution_note"] = "Klein edit, at most 1536 a side and about 1 MP. No mask painting exists in this engine; " +
+                    "the whole frame is regenerated from the instruction, so untouched areas are not pixel-preserved. " +
+                    "The engine's reference handling can shave a tiny /32 cover crop in conditioning.",
+                ["licence"] = "Apache-2.0", ["input_transparency_flattened_on_white"] = flattened,
+            }, "edit");
     }
 
     private async Task<string> CreateOne(JobSettings s, long seed, string folder, CancellationToken ct)
     {
         if (string.IsNullOrWhiteSpace(s.Prompt))
             throw new InvalidOperationException("Create image needs a prompt.");
-        Geometry.ValidateKleinCanvas(s.CreateSize);
+        // Create size as given; validated against the chosen model's engine
+        // limits (mlx-serve silently clamps/floors, so PanGen refuses first).
+        if (s.BestQuality) Geometry.ValidateQwenEditCanvas(s.CreateSize);
+        else Geometry.ValidateKleinCanvas(s.CreateSize);
         await engine.EnsureStarted(Say, ct);
-        var modelId = await engine.EnsureModel(AppPaths.KleinDir, "FLUX.2 Klein 4B 4-bit", Say, ct);
-        var prefix = $"Klein create at {s.CreateSize}";
-        var request = new Dictionary<string, object?>
-        {
-            ["model"] = modelId, ["prompt"] = s.Prompt.Trim(),
-            ["size"] = $"{s.CreateSize.W}x{s.CreateSize.H}", ["steps"] = 4, ["seed"] = seed, ["guidance_scale"] = 1.0,
-        };
+        var modelId = s.BestQuality
+            ? await engine.EnsureModel(AppPaths.QwenDir, "Qwen-Image 2.1 4-bit", Say, ct)
+            : await engine.EnsureModel(AppPaths.KleinDir, "FLUX.2 Klein 4B 4-bit", Say, ct);
+        var prefix = $"{(s.BestQuality ? "Qwen" : "Klein")} create at {s.CreateSize}";
+        var request = EditCreateRequests.Build(s.BestQuality, modelId, s.Prompt, seed, s.CreateSize, null);
         var result = await engine.Generate(request, s.CreateSize, (st, step, total) => Step(prefix, st, step, total), ct);
         Tracker?.PassCompleted(); ProgressChanged?.Invoke();
-        return SaveSimple(result, "created", "klein-create", s, seed, folder, new Dictionary<string, object?>
-        {
-            ["kind"] = "create", ["model"] = "Runpod/FLUX.2-klein-4B-mflux-4bit",
-            ["model_label"] = "FLUX.2 Klein 4B 4-bit", ["steps"] = 4,
-            ["native_generation_resolution"] = s.CreateSize.ToString(),
-            ["final_file_resolution"] = s.CreateSize.ToString(),
-            ["native_resolution_note"] = "Klein text-to-image, at most 1536 a side.",
-            ["licence"] = "Apache-2.0", ["source_name"] = null,
-        }, "create");
+        return SaveSimple(result, "created", s.BestQuality ? "qwen-create" : "klein-create", s, seed, folder,
+            s.BestQuality ? new Dictionary<string, object?>
+            {
+                ["kind"] = "create", ["model"] = "ddalcu/Qwen-Image-2.1-MLX-Serve-4bit (no LoRA)",
+                ["model_label"] = "Qwen-Image 2.1 4-bit (no LoRA)",
+                ["model_key"] = "qwen-2.1-mlx-4bit-no-lora", ["best_quality"] = true,
+                ["steps"] = 25, ["guidance_scale"] = 1.0,
+                ["native_generation_resolution"] = s.CreateSize.ToString(),
+                ["final_file_resolution"] = s.CreateSize.ToString(),
+                ["native_resolution_note"] = "Best Quality Qwen text-to-image without the ausboss LoRA, at the size chosen. " +
+                    PanGenVersion.Untested + " when this build was made.",
+                ["licence"] = "Qwen Research License (non-commercial use only)", ["source_name"] = null,
+            } : new Dictionary<string, object?>
+            {
+                ["kind"] = "create", ["model"] = "Runpod/FLUX.2-klein-4B-mflux-4bit",
+                ["model_label"] = "FLUX.2 Klein 4B 4-bit", ["best_quality"] = false, ["steps"] = 4,
+                ["native_generation_resolution"] = s.CreateSize.ToString(),
+                ["final_file_resolution"] = s.CreateSize.ToString(),
+                ["native_resolution_note"] = "Klein text-to-image, at most 1536 a side.",
+                ["licence"] = "Apache-2.0", ["source_name"] = null,
+            }, "create");
     }
 
     private string ResizeOne(string file, JobSettings s, string folder)
@@ -383,7 +459,7 @@ public sealed class Jobs(Engine engine)
                     ["task"] = task, ["output"] = s.PresetKey, ["mode"] = s.Mode,
                     ["prompt_route"] = s.PromptRoute, ["attempts"] = s.Attempts,
                     ["size"] = s.CreateSize.ToString(), ["scale"] = s.ResizeScale,
-                    ["exact_7680"] = s.Exact7680,
+                    ["exact_7680"] = s.Exact7680, ["best_quality"] = s.BestQuality,
                 }),
                 ["native_generation_resolution"] = sidecar.GetValueOrDefault("native_generation_resolution"),
                 ["final_file_resolution"] = sidecar.GetValueOrDefault("final_file_resolution"),
