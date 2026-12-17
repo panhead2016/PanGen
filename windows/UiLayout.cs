@@ -285,7 +285,9 @@ public static class Ui
                 widest = Math.Max(widest,
                     TextRenderer.MeasureText(item?.ToString() ?? "", combo.Font).Width + Px(combo, 28));
             var work = Screen.FromControl(combo).WorkingArea;
-            combo.DropDownWidth = Math.Min(widest, Math.Max(combo.Width, work.Width - Px(combo, 24)));
+            int boxLeft = combo.RectangleToScreen(combo.ClientRectangle).Left;
+            combo.DropDownWidth = LayoutLogic.DropDownWidth(widest, combo.Width,
+                boxLeft, work.Left, work.Right);
         };
     }
 
@@ -565,12 +567,19 @@ public static class WheelRouting
 public class ResponsiveLabel : Label
 {
     private bool _fitting;
+    /// Bounds a hand layout gave it, exactly.  A measured height is
+    /// a line plus breathing room, which is taller than the slot a
+    /// field label was given -- so the transparent label grew over
+    /// the box under it and erased its top border (Attempts, Seed
+    /// and Resolution on real Windows, 2026-12-17).  Hand-sized
+    /// labels never re-measure themselves.
+    public bool HandSized;
 
     public ResponsiveLabel() => UseMnemonic = false;
 
     public void FitHeight()
     {
-        if (_fitting || AutoSize || Dock == DockStyle.Fill || Width <= 0) return;
+        if (HandSized || _fitting || AutoSize || Dock == DockStyle.Fill || Width <= 0) return;
         _fitting = true;
         try { Height = Ui.MeasureHeight(this, Text, Width); }
         finally { _fitting = false; }
@@ -615,8 +624,8 @@ public class ResponsiveCheckBox : CheckBox
     {
         var g = e.Graphics;
         g.SmoothingMode = SmoothingMode.AntiAlias;
-        using (var behind = new SolidBrush(BackColor.A > 0 ? BackColor : PanPaint.Backdrop(this)))
-            g.FillRectangle(behind, ClientRectangle);
+        PanPaint.FillExact(g, ClientRectangle,
+            BackColor.A > 0 ? BackColor : PanPaint.Backdrop(this));
         int Px(int v) => Ui.Px(this, v);
         int box = Px(18);
         var square = new Rectangle(Padding.Left,

@@ -42,7 +42,7 @@ public sealed class PanLineLabel : Label
 
     protected override void OnPaint(PaintEventArgs e)
     {
-        using (var brush = new SolidBrush(Fill)) e.Graphics.FillRectangle(brush, ClientRectangle);
+        PanPaint.FillExact(e.Graphics, ClientRectangle, Fill);
         TextRenderer.DrawText(e.Graphics, Text, Font, ClientRectangle, ForeColor,
             TextFormatFlags.SingleLine | TextFormatFlags.EndEllipsis | TextFormatFlags.NoPrefix
                 | TextFormatFlags.VerticalCenter);
@@ -106,7 +106,7 @@ public sealed class PanCompleteBanner : Control
         var g = e.Graphics;
         g.SmoothingMode = SmoothingMode.AntiAlias;
         Color C(Color c) => PanPaint.Blend(Theme.Bg, c, (float)Math.Clamp(Fade, 0, 1));
-        using (var bg = new SolidBrush(Theme.Bg)) g.FillRectangle(bg, ClientRectangle);
+        PanPaint.FillExact(g, ClientRectangle, Theme.Bg);
         PanPaint.Surface(g, ClientRectangle, PanPaint.Scale(this, 8f), C(E1.BannerBg),
             C(E1.BannerLine), Math.Max(1f, PanPaint.Scale(this, 1f)));
         double u = E1.Unit(this) ?? DeviceDpi / 96.0;
@@ -208,15 +208,16 @@ public sealed class PanTileMenu : Form
             foreach (var item in items)
                 w = Math.Max(w, TextRenderer.MeasureText(item.Text, font).Width + menu.Px(34));
         int h = menu.RowHeight * items.Count + menu.Pad * 2;
+        var button = anchor.RectangleToScreen(anchor.ClientRectangle);
+        var work = Screen.FromControl(anchor).WorkingArea;
+        // Never bigger than the screen it opens on, then placed (and
+        // flipped/clamped) by the one tested rule, LayoutLogic.
+        w = Math.Min(w, work.Width); h = Math.Min(h, work.Height);
         menu.ClientSize = new Size(w, h);
         using (var path = PanPaint.Path(new RectangleF(0, 0, w, h), menu.Px(8)))
             menu.Region = new Region(path);
-        var button = anchor.RectangleToScreen(anchor.ClientRectangle);
-        var work = Screen.FromControl(anchor).WorkingArea;
-        int x = Math.Clamp(button.Right - w, work.Left, Math.Max(work.Left, work.Right - w));
-        int y = button.Bottom - h;
-        if (y < work.Top) y = button.Bottom + menu.Px(4);
-        y = Math.Clamp(y, work.Top, Math.Max(work.Top, work.Bottom - h));
+        var (x, y) = LayoutLogic.PopupPlace(button.Right, button.Bottom, w, h,
+            work.Left, work.Top, work.Right, work.Bottom, menu.Px(4));
         menu.Location = new Point(x, y);
         menu.Show(owner);
         menu.Focus();
@@ -342,7 +343,7 @@ public sealed class PanStepper : Control
     {
         var g = e.Graphics;
         g.SmoothingMode = SmoothingMode.AntiAlias;
-        using (var brush = new SolidBrush(Theme.Surface)) g.FillRectangle(brush, ClientRectangle);
+        PanPaint.FillExact(g, ClientRectangle, Theme.Surface);
         float cx = Width / 2f;
         float w = Height * 0.12f, h = Height * 0.06f;
         void Chevron(float cy, bool up, bool hot)

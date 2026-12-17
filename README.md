@@ -254,8 +254,8 @@ chip, all visible; the background prompt is a collapsed Default /
 Training prompt row with Saved and Edit… (Edit expands it in place);
 Attempts, Seed, Resolution and the real Model picker are in Options,
 and steps, guidance, checks and Auto are in the open below Generate —
-the panel scrolls, nothing hides in a drawer. Hover is a subtle lift
-only, unless animations are off in Settings. Edit contains four modes
+the panel scrolls, nothing hides in a drawer. Hover and press change colour
+only — nothing moves. Edit contains four modes
 in a 2x2 grid: Change something, **Cut out a logo** (transparent PNG,
 one go), Paint an area, and Remove background (transparent PNG).
 Create starts from a prompt and does not use an image. Upscale shows

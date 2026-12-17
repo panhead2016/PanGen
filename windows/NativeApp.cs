@@ -1279,7 +1279,7 @@ public sealed class NativeMainForm : Form
     private void PaintStatusBar(Graphics g)
     {
         g.SmoothingMode = System.Drawing.Drawing2D.SmoothingMode.AntiAlias;
-        using (var bg = new SolidBrush(E1.Toolbar)) g.FillRectangle(bg, _statusBar.ClientRectangle);
+        PanPaint.FillExact(g, _statusBar.ClientRectangle, E1.Toolbar);
         using (var line = new Pen(Theme.Line, Math.Max(1f, D(2))))
             g.DrawLine(line, 0, 0, _statusBar.Width, 0);
         bool ready = _health.Text.StartsWith("Ready");
@@ -1380,8 +1380,8 @@ public sealed class NativeMainForm : Form
         _header.BackColor = E1.Toolbar;
         _mark.SetBounds(D(36), D(34), D(64), D(64));
         _mark.BackColor = E1.Toolbar;
-        _title.SetBounds(D(124), D(20), D(202), D(54));
-        _subtitle.SetBounds(D(126), D(78), D(120), D(34));
+        Fixed(_title, D(124), D(20), D(202), D(54));
+        Fixed(_subtitle, D(126), D(78), D(120), D(34));
 
         // Plain-text tabs, then the right-hand buttons.  Padding is
         // the mockup's; a window too narrow for it shrinks padding
@@ -1432,6 +1432,15 @@ public sealed class NativeMainForm : Form
         LayoutRight();
         _statusBar.Invalidate();
         Ui.RepaintHosts(this, _header);
+    }
+
+    /// A label in exactly the slot the layout gave it (see
+    /// ResponsiveLabel.HandSized): section and field labels must
+    /// never grow over the control underneath.
+    private static void Fixed(Label label, int x, int y, int width, int height)
+    {
+        if (label is ResponsiveLabel r) r.HandSized = true;
+        label.SetBounds(x, y, width, height);
     }
 
     private static int FitLabel(Label label, int width, int x, int y)
@@ -1615,7 +1624,7 @@ public sealed class NativeMainForm : Form
         void SectionRow(Label l)
         {
             l.Text = l.Text.ToUpperInvariant();
-            Put(l, x, y, width, D(34));
+            placed.Add(l); l.Visible = true; Fixed(l, x, y, width, D(34));
             y += D(46);
         }
         int Wrapped(Label l, int gapDesign)
@@ -1709,7 +1718,8 @@ public sealed class NativeMainForm : Form
             // visible -- no More sizes drawer.  Wallpaper's backend
             // refuses Original and the shapes, so they are not faked
             // here; Create and Auto show what they accept.
-            Put(_otherSizesLabel, x, y, width, D(34));
+            placed.Add(_otherSizesLabel); _otherSizesLabel.Visible = true;
+            Fixed(_otherSizesLabel, x, y, width, D(34));
             y += D(46);
             Chips(task == "auto"
                 ? new[] { "3840", "2560", "1920", "original", "square", "landscape", "portrait", "auto" }
@@ -1821,14 +1831,14 @@ public sealed class NativeMainForm : Form
             var caption = _upscalePanel.Controls.OfType<Label>().First(l => (string?)l.Tag == "caption");
             caption.Text = "TARGET SIZE";
             caption.Font = DF(24, bold: true); caption.ForeColor = E1.Faint;
-            caption.SetBounds(0, 0, width, D(34));
+            Fixed(caption, 0, 0, width, D(34));
             py += D(46);
             py = PillGrid(_upscaleScaleButtons, _upscaleScale, py, width) + D(24);
             bool custom = _upscaleScale == "custom";
             _upscaleWidthLabel.Visible = custom; _upscaleWidth.Visible = custom;
             if (custom)
             {
-                _upscaleWidthLabel.SetBounds(0, py, width, D(34));
+                Fixed(_upscaleWidthLabel, 0, py, width, D(34));
                 var widthHost = Hosted(_upscaleWidth);
                 if (widthHost.Parent != _upscalePanel) _upscalePanel.Controls.Add(widthHost);
                 widthHost.Visible = true;
@@ -1836,7 +1846,7 @@ public sealed class NativeMainForm : Form
                 py += D(132);
             }
             _upscaleModelLabel.Text = "UPSCALE MODEL";
-            _upscaleModelLabel.SetBounds(0, py, width, D(34));
+            Fixed(_upscaleModelLabel, 0, py, width, D(34));
             py += D(46);
             py = PillGrid(_upscaleModelButtons, _upscaleModel, py, width);
             Put(_upscalePanel, x, y, width, py);
@@ -1875,15 +1885,17 @@ public sealed class NativeMainForm : Form
             if (fields.Count == 0) return;
             _optionsLabel.Text = "Options";
             SectionRow(_optionsLabel);
-            int half = (width - D(20)) / 2;
+            var columns = LayoutLogic.TwoColumns(width, D(20));
             for (int i = 0; i < fields.Count; i++)
             {
-                int fx = x + (i % 2) * (half + D(20));
+                var column = i % 2 == 0 ? columns.Left : columns.Right;
+                int half = column.W, fx = x + column.X;
                 int fy = y + (i / 2) * D(132);
                 var fieldControl = Hosted(fields[i].Field);
                 if (fieldControl.Parent != _composer) _composer.Controls.Add(fieldControl);
                 if (fields[i].Label.Parent != _composer) _composer.Controls.Add(fields[i].Label);
-                Put(fields[i].Label, fx, fy, half, D(34));
+                placed.Add(fields[i].Label); fields[i].Label.Visible = true;
+                Fixed(fields[i].Label, fx, fy, half, D(34));
                 if (fields[i].Field is Label fixedLabel)
                 {
                     fixedLabel.Font = DF(25, semibold: true);
@@ -1947,7 +1959,7 @@ public sealed class NativeMainForm : Form
             Put(_bestCard, x, y, width, D(118));
             _bestQuality.Visible = true; _bestQualityNote.Visible = true;
             _bestQuality.SetBounds(D(18), D(20), width - D(36), D(46));
-            _bestQualityNote.SetBounds(D(92), D(66), width - D(120), D(38));
+            Fixed(_bestQualityNote, D(92), D(66), width - D(120), D(38));
             y += D(142);
         }
         Put(_go, x, y, width, D(104));
@@ -2067,7 +2079,7 @@ public sealed class NativeMainForm : Form
         void Header(Label label)
         {
             label.Visible = true;
-            label.SetBounds(0, y, width, D(34));
+            Fixed(label, 0, y, width, D(34));
             y += D(46);
         }
         // A caption and its wrapped words, with air after -- never a
@@ -2080,7 +2092,7 @@ public sealed class NativeMainForm : Form
         {
             caption.Visible = texts.Any(t => t.Show);
             if (!texts.Any(t => t.Show)) return;
-            caption.SetBounds(0, y, width, D(34));
+            Fixed(caption, 0, y, width, D(34));
             y += D(40);
             foreach (var (text, show) in texts)
                 if (show) y += FitLabel(text, width, 0, y) + D(12);
@@ -2119,11 +2131,12 @@ public sealed class NativeMainForm : Form
             Header(_advancedLabel);
             if (fields.Count > 0)
             {
-                int half = (width - D(20)) / 2;
+                var columns = LayoutLogic.TwoColumns(width, D(20));
                 for (int i = 0; i < fields.Count; i++)
                 {
-                    int fx = (i % 2) * (half + D(20));
-                    fields[i].Label.SetBounds(fx, y, half, D(34));
+                    var column = i % 2 == 0 ? columns.Left : columns.Right;
+                    int half = column.W, fx = column.X;
+                    Fixed(fields[i].Label, fx, y, half, D(34));
                     var hosted = Hosted(fields[i].Field);
                     if (hosted.Parent != _advanced) _advanced.Controls.Add(hosted);
                     hosted.Visible = true;
@@ -2145,7 +2158,7 @@ public sealed class NativeMainForm : Form
             {
                 y += D(18);
                 _alsoMakeLabel.Text = "ALSO MAKE FOR EACH PHOTO";
-                _alsoMakeLabel.SetBounds(0, y, width, D(34));
+                Fixed(_alsoMakeLabel, 0, y, width, D(34));
                 y += D(50);
                 int cx = 0, rowHeight = 0;
                 foreach (var check in _alsoMake.Values)
@@ -2255,8 +2268,8 @@ public sealed class NativeMainForm : Form
             y += D(86 + 30);
         }
         _resultsTitle.Text = "Results";
-        _resultsTitle.SetBounds(x, y - D(6), width - D(300), D(56));
-        _resultsSub.SetBounds(x, y + D(54), width - D(300), D(38));
+        Fixed(_resultsTitle, x, y - D(6), width - D(300), D(56));
+        Fixed(_resultsSub, x, y + D(54), width - D(300), D(38));
         _favoritesOnly.SetBounds(x + width - D(260), y + D(2), D(260), D(72));
         y += D(122);
         _outputLink.Visible = false;
@@ -5439,7 +5452,7 @@ public sealed class NativeMainForm : Form
         NativeUi.StyleDialog(d, "Settings", 520, 460);
         var anim = new PanToggle("Animations") { On = PanMotion.Enabled };
         var sound = new PanToggle("Completion sound") { On = PanMotion.Sound };
-        var note = NativeUi.Text("Animations: a subtle lift on hover and press, nothing else moving. Sound: a little sizzle when an image finishes (on by default). Output folder is in the toolbar; models and storage are under Models.", 9.5f, muted: true);
+        var note = NativeUi.Text("Animations: the Complete! banner fades out; hover and press change colour only, nothing moves. Sound: a little sizzle when an image finishes (on by default). Output folder is in the toolbar; models and storage are under Models.", 9.5f, muted: true);
         var close = NativeUi.Button("Done", primary: true);
         close.Click += (_, _) => d.Close();
         d.Controls.AddRange(new Control[] { anim, sound, note, close });

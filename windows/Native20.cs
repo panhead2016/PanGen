@@ -11,8 +11,11 @@ using System.Windows.Forms;
 
 namespace LocalGenerator;
 
-/// PanGen 2.0 playful motion. One switch, honoured everywhere; timers
-/// are per-control, stop on leave/dispose, and never relayout a parent.
+/// PanGen 2.0 motion switch.  Hover and press are colour only
+/// everywhere -- no lift, offset, scale or hover timer ever moves a
+/// control or its paint (real Windows, 2026-12-17: the lift clipped
+/// top borders and jumped labels).  The switch rules the Complete!
+/// banner fade.
 public static class PanMotion
 {
     public static bool Enabled = true;
@@ -102,8 +105,8 @@ public sealed class PanCheckBox : Button
 }
 
 /// E1 toolbar / primary button: plain text, no icon glyphs (the
-/// Output folder button keeps the mockup's little folder), subtle
-/// lift on hover and press, nothing else moving.
+/// Output folder button keeps the mockup's little folder); hover
+/// and press change colour only, nothing moves.
 public sealed class PanPlayButton : Button
 {
     private readonly string _icon;
@@ -130,8 +133,7 @@ public sealed class PanPlayButton : Button
     {
         var g = e.Graphics; g.SmoothingMode = SmoothingMode.AntiAlias;
         PanPaint.FillBackdrop(g, this);
-        int lift = PanMotion.Enabled && Enabled && _hover && !_pressed ? PanPaint.Px(this, 1) : 0;
-        var bounds = new Rectangle(0, -lift, Width, Height);
+        var bounds = ClientRectangle;
         float radius = PanPaint.Scale(this, Primary ? 8f : 7f);
         if (Primary)
         {
@@ -150,7 +152,7 @@ public sealed class PanPlayButton : Button
             // The mockup's folder glyph, at its place: centre x=44
             // design, 38 wide (22/19 logical).
             int w = PanPaint.Px(this, 19), h = (int)(w * 0.74f);
-            int x = PanPaint.Px(this, 22) - w / 2, y = (Height - h) / 2 - lift;
+            int x = PanPaint.Px(this, 22) - w / 2, y = (Height - h) / 2;
             using var pen = new Pen(Theme.AccentText, Math.Max(1.2f, PanPaint.Scale(this, 1.5f)))
                 { StartCap = LineCap.Round, EndCap = LineCap.Round, LineJoin = LineJoin.Round };
             int tab = PanPaint.Px(this, 3);
@@ -163,7 +165,7 @@ public sealed class PanPlayButton : Button
             });
             int tx = PanPaint.Px(this, 41);
             TextRenderer.DrawText(g, Text, Font,
-                new Rectangle(tx, -lift, Math.Max(1, Width - tx), Height), Theme.Text,
+                new Rectangle(tx, 0, Math.Max(1, Width - tx), Height), Theme.Text,
                 TextFormatFlags.VerticalCenter | TextFormatFlags.NoPrefix | TextFormatFlags.EndEllipsis);
         }
         else

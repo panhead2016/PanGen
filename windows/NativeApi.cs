@@ -627,11 +627,21 @@ internal static class PanPaint
         return Theme.Bg;
     }
 
-    internal static void FillBackdrop(Graphics g, Control c)
+    /// Fill a rectangle opaquely, edge pixels included.  GDI+
+    /// anti-aliasing makes the top/left row of an integer rectangle
+    /// only partly opaque, so a hovered control kept a 1px ghost of
+    /// its old border there on real Windows (inactive tabs, 2026-12-17)
+    /// however often it repainted.  Backdrops are never anti-aliased.
+    internal static void FillExact(Graphics g, Rectangle r, Color color)
     {
-        using var brush = new SolidBrush(Backdrop(c));
-        g.FillRectangle(brush, c.ClientRectangle);
+        var smoothing = g.SmoothingMode;
+        g.SmoothingMode = SmoothingMode.None;
+        using (var brush = new SolidBrush(color)) g.FillRectangle(brush, r);
+        g.SmoothingMode = smoothing;
     }
+
+    internal static void FillBackdrop(Graphics g, Control c) =>
+        FillExact(g, c.ClientRectangle, Backdrop(c));
 
     internal static GraphicsPath Path(RectangleF r, float radius)
     {
@@ -876,8 +886,10 @@ public sealed class PanButton : Button
                 : hover ? PanPaint.Blend(BackColor, Color.White, 0.08f) : BackColor;
 
         float radius = PanPaint.Scale(this, 6f);
-        int lift = PanMotion.Enabled && Enabled && hover && !pressed ? PanPaint.Px(this, 1) : 0;
-        PanPaint.Surface(g, new Rectangle(0, -lift, Width, Height), radius, fill, line,
+        // Hover/press are colour only, in exactly these bounds: the
+        // old 1-unit lift painted the top border outside the control
+        // (clipped) and jumped the label (real Windows, 2026-12-17).
+        PanPaint.Surface(g, ClientRectangle, radius, fill, line,
             Math.Max(1f, PanPaint.Scale(this, 1f)));
         // Air inside the edge, more on the side the text hangs from
         // (Advanced is a left-aligned toggle).  Ui.ButtonSize already
@@ -889,7 +901,7 @@ public sealed class PanButton : Button
         int l = PanPaint.Px(this, left ? 14 : 8), r = PanPaint.Px(this, right ? 14 : 8);
         int v = PanPaint.Px(this, 3);
         TextRenderer.DrawText(g, Text, Font,
-            new Rectangle(l, v - lift, Math.Max(1, Width - l - r), Math.Max(1, Height - v * 2)),
+            new Rectangle(l, v, Math.Max(1, Width - l - r), Math.Max(1, Height - v * 2)),
             text, TextFormatFlags.WordBreak | TextFormatFlags.NoPrefix | PanPaint.Align(TextAlign));
         if (Focused && ShowFocusCues)
             PanPaint.FocusRing(g, this, radius, _primary ? Theme.AccentText : Theme.Accent);
@@ -967,14 +979,10 @@ public sealed class NativeChip : Button
 public sealed class PanTaskButton : Button
 {
     private readonly PanInteraction _state;
-    // Playful hover motion (2.0): each task icon does its own
-    // trick while hovered -- wallpaper expands/slides, the edit
-    // pencil scribbles, create sparkles twinkle, upscale arrows
-    // expand -- and the card lifts, then presses.  One timer per
-    // button, running only while hovered, honoured by the same
-    // Settings animations switch as every other playful motion.
-    private readonly System.Windows.Forms.Timer _animTimer = new() { Interval = 16 };
-    private float _animPhase;
+    // No hover timer: the E1 plain-text tab dropped the icon tricks
+    // but a 16ms timer still invalidated the tab for the whole hover,
+    // which flickered on real Windows (2026-12-17).  Hover is one
+    // repaint, colour only, through PanInteraction.
     private string _detail, _icon;
     private bool _active;
     public string Key { get; }
@@ -1014,42 +1022,23 @@ public sealed class PanTaskButton : Button
         SetStyle(PanPaint.Painted, true);
         DoubleBuffered = true;
         _state = new PanInteraction(this);
-        _animTimer.Tick += (_, _) =>
-        {
-            _animPhase += 0.022f;
-            if (_animPhase >= 1f) _animPhase -= 1f;
-            Invalidate();
-        };
-        MouseEnter += (_, _) =>
-        {
-            if (PanMotion.Enabled && Enabled)
-            {
-                _animPhase = 0;
-                _animTimer.Start();
-            }
-        };
-        MouseLeave += (_, _) => { _animTimer.Stop(); _animPhase = 0; Invalidate(); };
-        Disposed += (_, _) => _animTimer.Dispose();
     }
 
     protected override void OnPaint(PaintEventArgs e)
     {
         // E1: a plain-text tab.  No icon, no detail line -- the picked
         // tab is an amber-tinted pill, the rest are quiet text, and
-        // hover is a subtle lift only.
+        // hover is colour only, in exactly these bounds.
         var g = e.Graphics;
         g.SmoothingMode = SmoothingMode.AntiAlias;
         PanPaint.FillBackdrop(g, this);
-        int Px(int v) => PanPaint.Px(this, v);
-        int lift = !PanMotion.Enabled || !Enabled ? 0
-            : _state.Pressed ? -Px(1) : _state.Hover ? Px(1) : 0;
         float radius = PanPaint.Scale(this, 7f);
         if (_active || _state.Hover || _state.Pressed)
-            PanPaint.Surface(g, new Rectangle(0, -lift, Width, Height), radius,
+            PanPaint.Surface(g, ClientRectangle, radius,
                 _active ? Theme.AccentSoft : Theme.Surface,
                 _active ? Theme.Accent : Theme.Line,
                 Math.Max(1f, PanPaint.Scale(this, 1f)));
-        TextRenderer.DrawText(g, Text, Font, new Rectangle(0, -lift, Width, Height),
+        TextRenderer.DrawText(g, Text, Font, ClientRectangle,
             !Enabled ? PanPaint.DisabledText : _active || _state.Hover ? Theme.Text : Theme.Muted,
             TextFormatFlags.SingleLine | TextFormatFlags.EndEllipsis | TextFormatFlags.NoPrefix
                 | TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter);
@@ -1361,8 +1350,8 @@ public sealed class PanMark : Control
     {
         var g = e.Graphics;
         g.SmoothingMode = SmoothingMode.AntiAlias;
-        using (var behind = new SolidBrush(BackColor.A > 0 ? BackColor : PanPaint.Backdrop(this)))
-            g.FillRectangle(behind, ClientRectangle);
+        PanPaint.FillExact(g, ClientRectangle,
+            BackColor.A > 0 ? BackColor : PanPaint.Backdrop(this));
         int side = Math.Min(Width, Height);
         if (side <= 0) return;
         var tile = new Rectangle((Width - side) / 2, (Height - side) / 2, side, side);
@@ -1568,6 +1557,14 @@ internal sealed class PanComboBox : ComboBox
 
     protected override void WndProc(ref Message m)
     {
+        // WM_NCCALCSIZE: no non-client area at all.  Dropping WS_BORDER
+        // was not enough on real Windows -- the themed combo kept a
+        // pale 1px frame outside the client rectangle PaintChrome can
+        // reach, so the box looked square and cut at its top edge
+        // (2026-12-17).  Client = the whole control, and PaintChrome
+        // draws every pixel of it.  The dropdown list is its own
+        // window and keeps its own frame.
+        if (m.Msg == 0x0083) { m.Result = IntPtr.Zero; return; }
         base.WndProc(ref m);
         // WM_PAINT: the native control has just drawn the field and
         // its own light arrow button; ours goes over the top.
@@ -1777,22 +1774,23 @@ public sealed class NativeCard : Panel
         var g = e.Graphics;
         g.SmoothingMode = SmoothingMode.AntiAlias;
         PanPaint.FillBackdrop(g, this);
-        int lift = PanMotion.Enabled && _hover ? PanPaint.Px(this, 2) : 0;
-        PanPaint.Surface(g, new Rectangle(0,-lift,Width,Height), PanPaint.Scale(this, 9f),
+        // Colour only: lifting the card paint moved it behind its
+        // static children and clipped its top border (2026-12-17).
+        PanPaint.Surface(g, ClientRectangle, PanPaint.Scale(this, 9f),
             Theme.Surface,
             IsNew ? Theme.Accent : _hover ? PanPaint.HoverLine : Theme.Line,
             Math.Max(1f, PanPaint.Scale(this, IsNew ? 1.5f : 1f)));
         if (IsNew)
         {
             using var f = E1.Unit(this) is { } u ? Theme.FontPx((float)(13 * u), bold: true) : Theme.Font(8.5f, bold: true);
-            var r = new Rectangle(PanPaint.Px(this,18), PanPaint.Px(this,18)-lift, PanPaint.Px(this,58), PanPaint.Px(this,26));
+            var r = new Rectangle(PanPaint.Px(this,18), PanPaint.Px(this,18), PanPaint.Px(this,58), PanPaint.Px(this,26));
             PanPaint.Surface(g, r, PanPaint.Scale(this, 5f), PanPaint.Primary, null);
             TextRenderer.DrawText(g, "NEW", f, r, E1.OnAccent, TextFormatFlags.HorizontalCenter|TextFormatFlags.VerticalCenter|TextFormatFlags.NoPrefix);
         }
         if (Favorite)
         {
             using var f = Theme.Font(13f, bold: true);
-            TextRenderer.DrawText(g, "★", f, new Rectangle(Width-PanPaint.Px(this,34), PanPaint.Px(this,4)-lift, PanPaint.Px(this,30), PanPaint.Px(this,28)),
+            TextRenderer.DrawText(g, "★", f, new Rectangle(Width-PanPaint.Px(this,34), PanPaint.Px(this,4), PanPaint.Px(this,30), PanPaint.Px(this,28)),
                 Theme.Accent, TextFormatFlags.HorizontalCenter|TextFormatFlags.NoPrefix);
         }
     }

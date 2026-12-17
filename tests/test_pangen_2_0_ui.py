@@ -100,6 +100,31 @@ class PanGen20(unittest.TestCase):
         self.assertIn("_logBox.Visible = false;", inst)
         self.assertIn("if (!cancelled) { _logsShown = true;", inst)
 
+    def test_hover_and_boxes(self):
+        # Real Windows 2026-12-17: hover moved paint (clipped tops,
+        # jumped labels, a 16ms tab timer) and field labels grew
+        # over the boxes under them.  Hover/press are colour only.
+        import re
+        for f in (ROOT/"windows").glob("*.cs"):
+            src = f.read_text()
+            self.assertNotIn("-lift", src, f.name)
+            self.assertNotIn("_animTimer", src, f.name)
+            self.assertNotIn("_animPhase", src, f.name)
+            # No hover/press handler may set bounds or relayout.
+            for m in re.finditer(r"Mouse(Enter|Leave|Down|Up|Move)[^\n]*(?:\n[^\n]*){0,3}", src):
+                if "Scroll" in m.group(0) or "drag" in m.group(0).lower():
+                    continue
+                self.assertNotIn("SetBounds", m.group(0), f.name)
+        api = self.read("windows/NativeApi.cs")
+        self.assertIn("SmoothingMode.None", api)       # exact backdrop, no ghost fringe
+        self.assertIn("0x0083", api)                   # combo: no native non-client frame
+        self.assertIn("HandSized", self.read("windows/UiLayout.cs"))
+        app = self.read("windows/NativeApp.cs")
+        self.assertIn("Fixed(fields[i].Label", app)
+        self.assertIn("LayoutLogic.TwoColumns", app)
+        self.assertIn("LayoutLogic.PopupPlace", self.read("windows/NativeG1.cs"))
+        self.assertIn("LayoutLogic.DropDownWidth", self.read("windows/UiLayout.cs"))
+
     def test_docs(self):
         self.assertIn("# PanGen 2.0", self.read("README.md"))
         self.assertIn("## 2.0 —", self.read("CHANGELOG.md"))
