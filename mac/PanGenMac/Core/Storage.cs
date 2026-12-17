@@ -40,6 +40,7 @@ public static class AppPaths
     public static string EngineBinary => Path.Combine(EngineDir, "mlx-serve");
     public static string EngineModelDir => Path.Combine(DataDir, "engine-model-dir");
     public static string HistoryPath => Path.Combine(DataDir, "history.json");
+    public static string QueuePath => Path.Combine(DataDir, "queue.json");
 
     public static void Ensure()
     {
@@ -221,5 +222,45 @@ public sealed class HistoryStore
         entries.Insert(0, JsonSerializer.Deserialize<Dictionary<string, JsonElement>>(serialised)!);
         if (entries.Count > Cap) entries.RemoveRange(Cap, entries.Count - Cap);
         AtomicFile.WriteJson(_path, entries);
+    }
+
+    /// Remove one entry (History delete). The image file itself is the
+    /// caller's choice; this only edits history.json, atomically.
+    public bool Remove(string file, string outputDir)
+    {
+        var entries = Load();
+        var removed = entries.RemoveAll(e =>
+            e.TryGetValue("file", out var f) && f.GetString() == file &&
+            e.TryGetValue("output_dir", out var d) && d.GetString() == outputDir);
+        if (removed == 0) return false;
+        AtomicFile.WriteJson(_path, entries);
+        return true;
+    }
+}
+
+/// The queued photo paths, persisted so quitting (or a crash) does not
+/// lose the queue. Only paths are stored — originals are never copied —
+/// and paths that no longer exist are dropped on restore, never invented.
+public sealed class QueueStore
+{
+    private readonly string _path;
+    public QueueStore(string? path = null) => _path = path ?? AppPaths.QueuePath;
+
+    public List<string> Load()
+    {
+        try
+        {
+            if (!File.Exists(_path)) return new();
+            var list = JsonSerializer.Deserialize<List<string>>(File.ReadAllText(_path)) ?? new();
+            return list.Where(p => !string.IsNullOrWhiteSpace(p) && File.Exists(p))
+                       .Distinct().ToList();
+        }
+        catch { return new(); } // a corrupt queue file must never lock the app out
+    }
+
+    public void Save(IEnumerable<string> paths)
+    {
+        try { AtomicFile.WriteJson(_path, paths.Distinct().ToList()); }
+        catch { /* queue persistence must never break queueing */ }
     }
 }

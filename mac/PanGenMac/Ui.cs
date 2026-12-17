@@ -53,6 +53,23 @@ public sealed class MainWindow : Window
     private CancellationTokenSource? _cts;
     private CancellationTokenSource? _downloadCts;
     private bool _running;
+    private bool _downloading;
+    private bool _updating;
+    private readonly UpdateSettings _updateSettings = UpdateSettings.Load();
+    private UpdateRelease? _pendingUpdate;
+    private bool _updateDialogOpen;
+    private Button _pauseBtn = new() { Content = "Pause" };
+    private Button _retryFailedBtn = new() { Content = "Retry failed", IsEnabled = false };
+    private List<string> _lastFailedFiles = new();
+    private JobSettings? _lastSettings;
+    private string _lastFolder = "";
+    private List<Dictionary<string, JsonElement>> _historyEntries = new();
+    private readonly TextBlock _updateStatus = Wrap("", Palette.Muted);
+    private readonly CheckBox _checkStartup = new()
+    {
+        Content = "Check for Mac updates on launch (one quiet check; Windows releases are never offered)",
+    };
+    private bool Busy => _running || _downloading || _updating;
 
     // Views: 0 Make, 1 Models/Setup, 2 History, 3 Help, 4 About, 5 Settings.
     private readonly Panel _viewHost = new();
@@ -184,7 +201,7 @@ public sealed class MainWindow : Window
         _views.Add(BuildModelsView());
         _views.Add(BuildHistoryView());
         _views.Add(TextView(Copy.Help));
-        _views.Add(TextView(Copy.About));
+        _views.Add(BuildAboutView());
         _views.Add(BuildSettingsView());
         foreach (var v in _views) _viewHost.Children.Add(v);
 
@@ -235,7 +252,32 @@ public sealed class MainWindow : Window
         RefreshSetup();
         RefreshHistory();
         RestoreResults();
+        // Queue restore: paths only, originals never copied; missing
+        // files were already dropped by QueueStore.
+        _queue.AddRange(new QueueStore().Load().Where(Codec.LooksLikeImage));
+        RefreshQueue();
+        if (_queue.Count > 0)
+            _status.Text = $"Restored {_queue.Count} queued photo(s) from last time. Press Generate when ready.";
         Closing += (_, _) => { _cts?.Cancel(); _downloadCts?.Cancel(); _engine.Stop(); };
+        // One quiet background update check on launch (Mac pre-releases
+        // only). Silent if current/offline/rate-limited; never while busy.
+        if (_updateSettings.CheckOnStartup &&
+            Environment.GetEnvironmentVariable("PANGEN_QA_SHOT") is null &&
+            Environment.GetEnvironmentVariable("PANGEN_NO_UPDATE_CHECK") is null)
+        {
+            _ = Task.Run(async () =>
+            {
+                await Task.Delay(3000);
+                var update = await Updater.CheckAsync(PanGenVersion.Version,
+                    _updateSettings.SkippedVersion);
+                if (update is not null)
+                    Dispatcher.UIThread.Post(() =>
+                    {
+                        _pendingUpdate = update;
+                        MaybeShowPendingUpdate();
+                    });
+            });
+        }
     }
 
     /// QA screenshots: 0=Make, 1=Setup/Models, 2=History, 3=Help, 4=About (5=Settings).
@@ -529,9 +571,35 @@ public sealed class MainWindow : Window
             if (path is not null) AddPaths(new[] { path });
         }));
         dropContent.Children.Add(pickRow);
-        var queueRow = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8, HorizontalAlignment = HorizontalAlignment.Center };
+        var queueRow = new WrapPanel { Orientation = Orientation.Horizontal, HorizontalAlignment = HorizontalAlignment.Center };
+        _queueText.Margin = new Thickness(0, 0, 8, 6);
         queueRow.Children.Add(_queueText);
+        queueRow.Children.Add(Btn("Paste", async () => await TryPasteAsync(typingInTextBox: false)));
+        _pauseBtn = Btn("Pause", () =>
+        {
+            _jobs.Paused = !_jobs.Paused;
+            _pauseBtn.Content = _jobs.Paused ? "Resume" : "Pause";
+            _status.Text = _jobs.Paused
+                ? "Paused. The pass already generating will finish; the rest of the queue waits. Cancel still works."
+                : "Resumed.";
+        });
+        queueRow.Children.Add(_pauseBtn);
+        _retryFailedBtn = Btn("Retry failed", async () =>
+        {
+            if (_running) { _status.Text = "A job is already running — wait for it or cancel it first."; return; }
+            if (_lastSettings is null || _lastFailedFiles.Count == 0)
+            {
+                _status.Text = "Nothing failed in the last job.";
+                return;
+            }
+            var files = _lastFailedFiles.Where(File.Exists).ToList();
+            if (files.Count == 0) { _status.Text = "The failed photos are not there anymore."; return; }
+            await RunJobAsync(files, _lastSettings, _lastFolder);
+        });
+        _retryFailedBtn.IsEnabled = false;
+        queueRow.Children.Add(_retryFailedBtn);
         queueRow.Children.Add(Btn("Clear", () => { _queue.Clear(); RefreshQueue(); }));
+        foreach (var b in queueRow.Children.OfType<Button>()) b.Margin = new Thickness(0, 0, 6, 6);
         dropContent.Children.Add(queueRow);
         var dropPanel = new Border
         {
@@ -807,6 +875,7 @@ public sealed class MainWindow : Window
 
     private void RefreshQueue()
     {
+        new QueueStore().Save(_queue);
         _queueText.Text = _queue.Count == 0
             ? "No photos queued."
             : $"{_queue.Count} queued: " + string.Join(", ", _queue.Take(3).Select(Path.GetFileName)) +
@@ -912,6 +981,8 @@ public sealed class MainWindow : Window
     private async Task RunJobAsync(List<string> files, JobSettings settings, string folder, string toastSuffix = "")
     {
         _running = true;
+        _lastSettings = settings;
+        _lastFolder = folder;
         _cts = new CancellationTokenSource();
         _generate.IsEnabled = false; _cancel.IsEnabled = true;
         _status.Foreground = Palette.Text;
@@ -961,6 +1032,8 @@ public sealed class MainWindow : Window
                 ShowToast($"Finished — saved to {folder}{toastSuffix}", good: true);
             }
             _status.Foreground = outcome.Failures.Count > 0 && outcome.Saved.Count == 0 ? Palette.Bad : Palette.Text;
+            _lastFailedFiles = outcome.FailedFiles ?? new List<string>();
+            _retryFailedBtn.IsEnabled = _lastFailedFiles.Count > 0;
             QueueThumbs(newItems);
             RefreshProgress();
             RefreshHistory();
@@ -978,8 +1051,11 @@ public sealed class MainWindow : Window
         {
             _progressTile = null;
             _running = false;
+            _jobs.Paused = false;
+            _pauseBtn.Content = "Pause";
             _generate.IsEnabled = true; _cancel.IsEnabled = false;
             RebuildGrid();
+            MaybeShowPendingUpdate();
         }
     }
 
@@ -1387,47 +1463,110 @@ public sealed class MainWindow : Window
             // (the default we did not block); only image/file pastes queue.
             if (typingInTextBox && formats.Contains(DataFormats.Text)) return;
 
-            if (formats.Contains(DataFormats.Files) &&
-                await Clipboard.GetDataAsync(DataFormats.Files) is IEnumerable<IStorageItem> files)
+            if (formats.Contains(DataFormats.Files))
             {
-                var paths = files.Select(f => f.TryGetLocalPath()).Where(p => p is not null).Cast<string>().ToList();
-                if (paths.Count > 0)
+                try
                 {
-                    AddPaths(paths);
-                    ShowView(0);
-                    _status.Text = "Pasted file(s) added to the queue.";
-                    return;
+                    if (await Clipboard.GetDataAsync(DataFormats.Files) is IEnumerable<IStorageItem> files)
+                    {
+                        var paths = files.Select(f => f.TryGetLocalPath())
+                            .Where(p => p is not null).Cast<string>().ToList();
+                        var before = _queue.Count;
+                        if (paths.Count > 0) AddPaths(paths);
+                        if (_queue.Count > before)
+                        {
+                            ShowView(0);
+                            _status.Text = "Pasted file(s) added to the queue.";
+                            return;
+                        }
+                        if (paths.Count > 0)
+                        {
+                            _status.Text = "The pasted file(s) are not images PanGen can queue.";
+                            return;
+                        }
+                    }
                 }
+                catch (Exception ex) { Log.Write("Paste files failed: " + ex.Message); }
             }
 
+            // Image data in whatever format the source app offered. Each
+            // format is tried on its own: one app's odd format must not
+            // poison the paste. Bytes are sniffed for their real type so
+            // a JPEG paste is not saved as a lying .png.
             foreach (var format in formats)
             {
                 var f = format.ToLowerInvariant();
                 if (!f.Contains("png") && !f.Contains("jpeg") && !f.Contains("jpg") &&
-                    !f.Contains("image") && !f.Contains("bitmap") && !f.Contains("tiff")) continue;
-                var data = await Clipboard.GetDataAsync(format);
+                    !f.Contains("image") && !f.Contains("bitmap") && !f.Contains("tiff") &&
+                    !f.Contains("webp") && !f.Contains("gif") && !f.Contains("bmp")) continue;
+                object? data;
+                try { data = await Clipboard.GetDataAsync(format); }
+                catch (Exception ex)
+                {
+                    Log.Write($"Paste format {format} failed: {ex.Message}");
+                    continue;
+                }
                 var dir = Path.Combine(Path.GetTempPath(), "PanGen");
                 Directory.CreateDirectory(dir);
-                var path = Path.Combine(dir, $"paste-{DateTime.Now:yyyyMMdd-HHmmss}-{Guid.NewGuid():N}"[..40] + ".png");
+                var stem = Path.Combine(dir,
+                    $"paste-{DateTime.Now:yyyyMMdd-HHmmss}-{Guid.NewGuid():N}"[..40]);
+                string? path = null;
                 switch (data)
                 {
-                    case Bitmap bmp: bmp.Save(path); break;
-                    case byte[] bytes: await File.WriteAllBytesAsync(path, bytes); break;
-                    case Stream stream:
-                        await using (var fs = File.Create(path)) await stream.CopyToAsync(fs);
+                    case Bitmap bmp:
+                        path = stem + ".png";
+                        bmp.Save(path);
                         break;
-                    default: continue;
+                    case byte[] bytes when bytes.Length > 0:
+                        path = stem + SniffImageExtension(bytes);
+                        await File.WriteAllBytesAsync(path, bytes);
+                        break;
+                    case Stream stream:
+                    {
+                        using var ms = new MemoryStream();
+                        await stream.CopyToAsync(ms);
+                        var bytes = ms.ToArray();
+                        if (bytes.Length == 0) continue;
+                        path = stem + SniffImageExtension(bytes);
+                        await File.WriteAllBytesAsync(path, bytes);
+                        break;
+                    }
+                    default:
+                        continue;
+                }
+                if (Codec.TryDimensions(path) is null)
+                {
+                    try { File.Delete(path); } catch { /* best effort */ }
+                    _status.Text = "The pasted image could not be read as an image PanGen supports. " +
+                                   "Try copying it again, or drop the file instead.";
+                    continue;
                 }
                 AddPaths(new[] { path });
                 ShowView(0);
                 _status.Text = "Pasted image added to the queue.";
                 return;
             }
+            if (!typingInTextBox)
+                _status.Text = "Nothing to paste: the clipboard has no image or image file right now.";
         }
         catch (Exception ex)
         {
             Log.Write("Paste failed: " + ex.Message);
+            if (!typingInTextBox)
+                _status.Text = "Paste failed: " + ex.Message;
         }
+    }
+
+    private static string SniffImageExtension(byte[] b)
+    {
+        if (b.Length >= 8 && b[0] == 0x89 && b[1] == 0x50) return ".png";
+        if (b.Length >= 3 && b[0] == 0xFF && b[1] == 0xD8) return ".jpg";
+        if (b.Length >= 12 && b[0] == 'R' && b[1] == 'I' && b[8] == 'W') return ".webp";
+        if (b.Length >= 6 && b[0] == 'G' && b[1] == 'I' && b[2] == 'F') return ".gif";
+        if (b.Length >= 2 && b[0] == 'B' && b[1] == 'M') return ".bmp";
+        if (b.Length >= 4 && ((b[0] == 'I' && b[1] == 'I') || (b[0] == 'M' && b[1] == 'M')))
+            return ".tiff";
+        return ".png";
     }
 
     // ---------- Models view (downloads / setup) ----------
@@ -1456,7 +1595,7 @@ public sealed class MainWindow : Window
             $"Qwen-Image 2.1 4-bit: {Catalog.Human(Catalog.Qwen.TotalBytes)} — yes, that big — plus the {Catalog.Human(Catalog.Ausboss.Bytes)} outpaint LoRA. " +
             "Qwen powers Wallpaper and Best-quality Edit/Create. " +
             $"Klein 4B: {Catalog.Human(Catalog.Klein.TotalBytes)}, Apache-2.0, optional (the fast Edit/Create when Best quality is off). " +
-            "Pinned revisions, checksum-verified, resume from the bytes on disk, one connection in this beta so the big model takes a while.", Palette.Muted));
+            "Pinned revisions, checksum-verified, and downloaded in 64 MiB segments over up to 12 connections (one stream is throttled hard by the CDN). Partials resume — including a partial started by an older single-stream beta, whose bytes are kept as the prefix and never fetched again.", Palette.Muted));
         downloads.Children.Add(_licence);
         var links = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8 };
         links.Children.Add(Btn("Read the Qwen Research License", () => OpenPath(Catalog.QwenLicenceUrl)));
@@ -1549,6 +1688,12 @@ public sealed class MainWindow : Window
 
     private async Task DownloadAsync(string what)
     {
+        if (_downloading)
+        {
+            _setupStatus.Text = "A download is already running. Cancel it first if you want a different one.";
+            return;
+        }
+        _downloading = true;
         try
         {
             if (_mac.Blocker is { } blocker) { _setupStatus.Text = blocker; return; }
@@ -1578,7 +1723,9 @@ public sealed class MainWindow : Window
                     _downloadBar.Value = p.TotalBytes > 0 ? 100.0 * p.DoneBytes / p.TotalBytes : 0;
                     _setupStatus.Text = $"{p.File} — {Catalog.Human(p.DoneBytes)} of {Catalog.Human(p.TotalBytes)}" +
                         (p.BytesPerSecond > 0 ? $" · {Catalog.Human((long)p.BytesPerSecond)}/s" : "") +
-                        " · real bytes on disk; cancel keeps the partial.";
+                        (p.Eta is { } eta && eta > TimeSpan.Zero ? $" · ETA about {FormatTime(eta)}" : "") +
+                        (p.Connections > 1 ? $" · {p.Connections} connections" : "") +
+                        " · real bytes on disk; cancel keeps the partial and pressing download again resumes it.";
                 });
                 if (what == "engine" || !Engine.EngineInstalled && what != "engine")
                 {
@@ -1615,13 +1762,18 @@ public sealed class MainWindow : Window
         }
         catch (OperationCanceledException)
         {
-            _setupStatus.Text = "Download cancelled. The partial files were kept; pressing download again resumes them.";
+            _setupStatus.Text = "Download cancelled. The partial files were kept; pressing download again resumes them in segments, keeping every byte already here.";
         }
         catch (Exception ex)
         {
             _setupStatus.Text = "Download failed: " + ex.Message;
             _setupStatus.Foreground = Palette.Bad;
             Log.Write("Download error: " + ex);
+        }
+        finally
+        {
+            _downloading = false;
+            MaybeShowPendingUpdate();
         }
     }
 
@@ -1680,8 +1832,32 @@ public sealed class MainWindow : Window
         diag.Children.Add(diagButtons);
         panel.Children.Add(Card(diag));
 
+        var updates = new StackPanel { Spacing = 8 };
+        updates.Children.Add(new TextBlock { Text = "Updates", FontWeight = FontWeight.SemiBold, Foreground = Palette.Text });
+        updates.Children.Add(Wrap(
+            "PanGen checks GitHub for newer Mac betas only (mac-v* pre-releases) — never the Windows release. " +
+            "No account, no token, no telemetry. An update ZIP is verified by exact size and SHA-256 against GitHub " +
+            "before anything is replaced, PanGen.app is swapped in place, and your models, output, History and " +
+            "settings in Application Support are not touched. Builds stay ad-hoc signed and not notarized; the " +
+            "quarantine flag is removed from PanGen's own digest-verified update bundle only, so Gatekeeper does " +
+            "not block the update PanGen just verified.", Palette.Muted));
+        _checkStartup.IsChecked = _updateSettings.CheckOnStartup;
+        _checkStartup.IsCheckedChanged += (_, _) =>
+        {
+            _updateSettings.CheckOnStartup = _checkStartup.IsChecked == true;
+            _updateSettings.Save();
+        };
+        updates.Children.Add(_checkStartup);
+        var updateButtons = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8 };
+        updateButtons.Children.Add(Btn("Check for updates now", async () => await CheckForUpdatesAsync(manual: true)));
+        updateButtons.Children.Add(Btn("Open releases page", () =>
+            OpenPath("https://github.com/panhead2016/PanGen/releases")));
+        updates.Children.Add(updateButtons);
+        updates.Children.Add(_updateStatus);
+        panel.Children.Add(Card(updates));
+
         var about = new StackPanel { Spacing = 8 };
-        about.Children.Add(Wrap($"PanGen {PanGenVersion.Version} · {PanGenVersion.Untested}. No account, no telemetry, no updater.", Palette.Muted));
+        about.Children.Add(Wrap($"PanGen {PanGenVersion.Version} · {PanGenVersion.Untested}. No account, no telemetry.", Palette.Muted));
         about.Children.Add(Btn("About PanGen", () => ShowView(4)));
         panel.Children.Add(Card(about));
 
@@ -1691,6 +1867,12 @@ public sealed class MainWindow : Window
     private void RefreshSettings()
     {
         RefreshOutputStrip();
+        _checkStartup.IsChecked = _updateSettings.CheckOnStartup;
+        if (string.IsNullOrEmpty(_updateStatus.Text))
+            _updateStatus.Text = $"You are on {PanGenVersion.Version}." +
+                (_updateSettings.SkippedVersion is { } skipped
+                    ? $" Version {skipped} is skipped; a newer Mac beta will still be offered, and Check now ignores the skip."
+                    : "");
         _favCount.Text = _favorites.Count == 0
             ? "No favorites yet. Star a result from its inspector or right-click menu; favorites are kept in favorites.json in PanGen's app-data folder."
             : $"{_favorites.Count} favorite(s), kept in favorites.json in PanGen's app-data folder. The Favorites checkbox over the results grid filters to just these.";
@@ -1700,21 +1882,25 @@ public sealed class MainWindow : Window
     private Control BuildHistoryView()
     {
         var panel = new DockPanel { Margin = new Thickness(14, 12) };
-        var top = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8, Margin = new Thickness(0, 0, 0, 10) };
+        var top = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8 };
         top.Children.Add(new TextBlock
         {
             Text = "History", FontSize = 20, FontWeight = FontWeight.SemiBold,
             Foreground = Palette.Text, VerticalAlignment = VerticalAlignment.Center,
         });
         top.Children.Add(Btn("Refresh", RefreshHistory));
+        top.Children.Add(Btn("Rerun selected", RerunSelectedHistory));
+        top.Children.Add(Btn("Delete entry", () => DeleteSelectedHistory(deleteFile: false)));
+        top.Children.Add(Btn("Delete file + entry", () => DeleteSelectedHistory(deleteFile: true)));
         top.Children.Add(Btn("Open output folder", () => OpenPath(_output.Current)));
-        top.Children.Add(new TextBlock
-        {
-            Text = "Newest first. The latest finished images also restore into the results grid on launch. The original photo is never copied — only its name.",
-            Foreground = Palette.Muted, VerticalAlignment = VerticalAlignment.Center, TextWrapping = TextWrapping.Wrap,
-        });
-        DockPanel.SetDock(top, Dock.Top);
-        panel.Children.Add(top);
+        var header = new StackPanel { Spacing = 6, Margin = new Thickness(0, 0, 0, 10) };
+        header.Children.Add(top);
+        header.Children.Add(Wrap(
+            "Newest first. Select an entry to rerun its settings or delete it. " +
+            "The latest finished images also restore into the results grid on launch. " +
+            "The original photo is never copied — only its name.", Palette.Muted, 12));
+        DockPanel.SetDock(header, Dock.Top);
+        panel.Children.Add(header);
         _historyList.Background = Palette.Panel;
         panel.Children.Add(_historyList);
         return panel;
@@ -1725,6 +1911,7 @@ public sealed class MainWindow : Window
         try
         {
             var entries = new HistoryStore().Load();
+            _historyEntries = entries;
             _historyList.ItemsSource = entries.Count == 0
                 ? new[] { "Nothing yet. Finished images land here with the folder they are really in." }
                 : entries.Select(e =>
@@ -1736,6 +1923,282 @@ public sealed class MainWindow : Window
                 }).ToArray();
         }
         catch (Exception ex) { _historyList.ItemsSource = new[] { "History could not be read: " + ex.Message }; }
+    }
+
+    // ---------- About view (with manual update check) ----------
+    private Control BuildAboutView()
+    {
+        var panel = new DockPanel();
+        var top = new StackPanel
+        {
+            Orientation = Orientation.Horizontal, Spacing = 8,
+            Margin = new Thickness(18, 12, 18, 0),
+        };
+        top.Children.Add(Btn("Check for updates", async () => await CheckForUpdatesAsync(manual: true)));
+        top.Children.Add(Wrap("Mac betas only — Windows releases are never offered here.",
+            Palette.Muted, 12));
+        DockPanel.SetDock(top, Dock.Top);
+        panel.Children.Add(top);
+        panel.Children.Add(TextView(Copy.About));
+        return panel;
+    }
+
+    // ---------- updater ----------
+    private async Task CheckForUpdatesAsync(bool manual)
+    {
+        if (Busy)
+        {
+            if (manual)
+            {
+                _updateStatus.Text = "PanGen is busy (generating, downloading or updating). " +
+                                     "Updates are never offered mid-job — check again when it finishes.";
+                _status.Text = _updateStatus.Text;
+            }
+            return;
+        }
+        if (manual) _updateStatus.Text = "Checking GitHub for a newer Mac beta…";
+        // A manual check ignores a skipped version: the user asked.
+        var update = await Updater.CheckAsync(PanGenVersion.Version,
+            manual ? null : _updateSettings.SkippedVersion);
+        if (update is null)
+        {
+            if (manual)
+                _updateStatus.Text = $"You are on the latest Mac beta ({PanGenVersion.Version}), " +
+                                     "or GitHub could not be reached just now. Windows releases are never offered here.";
+            return;
+        }
+        _pendingUpdate = update;
+        _updateStatus.Text = $"PanGen {update.Version} for Mac is available ({Catalog.Human(update.AssetSize)}).";
+        MaybeShowPendingUpdate();
+    }
+
+    /// Show the update popup only when nothing is running. A check that
+    /// lands mid-job waits quietly until the job/download finishes.
+    private void MaybeShowPendingUpdate()
+    {
+        if (_pendingUpdate is null || _updateDialogOpen || Busy) return;
+        var update = _pendingUpdate;
+        _updateDialogOpen = true;
+        var status = Wrap(
+            $"PanGen {update.Version} for Mac is available ({Catalog.Human(update.AssetSize)}). " +
+            $"You are on {PanGenVersion.Version}.\n\n" +
+            "Update now downloads the exact ZIP from GitHub, verifies its size and SHA-256, " +
+            "replaces PanGen.app in place and relaunches. Your models, output, History and " +
+            "settings are not touched. The build is still ad-hoc signed and not notarized; " +
+            "the quarantine flag is removed from this digest-verified bundle only.", Palette.Text);
+        var bar = new ProgressBar { Minimum = 0, Maximum = 100, Height = 8, IsVisible = false,
+            Foreground = Palette.Accent, Background = Palette.Surface2 };
+        var buttons = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8 };
+        var dialog = new Window
+        {
+            Title = "PanGen update available",
+            Width = 520, Height = 320, CanResize = false,
+            Background = Palette.Bg,
+            WindowStartupLocation = WindowStartupLocation.CenterOwner,
+        };
+        var updateNow = Btn("Update now", async () =>
+            await UpdateNowAsync(update, dialog, status, bar, buttons), primary: true);
+        var later = Btn("Later", () =>
+        {
+            _pendingUpdate = null; // not again this session; next launch re-checks
+            dialog.Close();
+        });
+        var skip = Btn("Skip this version", () =>
+        {
+            _updateSettings.SkippedVersion = update.Version;
+            _updateSettings.Save();
+            _pendingUpdate = null;
+            _updateStatus.Text = $"Version {update.Version} skipped. A newer Mac beta will still be offered.";
+            dialog.Close();
+        });
+        buttons.Children.Add(updateNow);
+        buttons.Children.Add(later);
+        buttons.Children.Add(skip);
+        var stack = new StackPanel { Spacing = 12, Margin = new Thickness(18) };
+        stack.Children.Add(new TextBlock
+        {
+            Text = $"PanGen {update.Version} for Mac", FontSize = 18,
+            FontWeight = FontWeight.SemiBold, Foreground = Palette.Text,
+        });
+        stack.Children.Add(status);
+        stack.Children.Add(bar);
+        stack.Children.Add(buttons);
+        dialog.Content = stack;
+        dialog.Closed += (_, _) => _updateDialogOpen = false;
+        _ = dialog.ShowDialog(this);
+    }
+
+    private async Task UpdateNowAsync(UpdateRelease update, Window dialog, TextBlock status,
+        ProgressBar bar, StackPanel buttons)
+    {
+        if (Busy)
+        {
+            status.Text = "PanGen is busy (generating or downloading). Finish or cancel that first — " +
+                          "an update never interrupts a job.";
+            return;
+        }
+        _updating = true;
+        foreach (var b in buttons.Children.OfType<Button>()) b.IsEnabled = false;
+        bar.IsVisible = true;
+        try
+        {
+            var bundle = Updater.CurrentBundlePath();
+            if (bundle is null)
+            {
+                status.Text = "This copy of PanGen is not running from a PanGen.app bundle, so it " +
+                              "cannot replace itself in place. Download the ZIP from the releases " +
+                              "page and swap PanGen.app by hand — your models and settings stay put.";
+                return;
+            }
+            var staging = Path.Combine(AppPaths.DataDir, "Updates", update.Version);
+            status.Text = $"Downloading PanGen {update.Version} ({Catalog.Human(update.AssetSize)})…";
+            var zip = await Updater.DownloadVerified(update, staging, p =>
+                Dispatcher.UIThread.Post(() =>
+                {
+                    bar.Value = p.TotalBytes > 0 ? 100.0 * p.DoneBytes / p.TotalBytes : 0;
+                    status.Text = $"Downloading PanGen {update.Version} — " +
+                        $"{Catalog.Human(p.DoneBytes)} of {Catalog.Human(p.TotalBytes)}" +
+                        (p.BytesPerSecond > 0 ? $" · {Catalog.Human((long)p.BytesPerSecond)}/s" : "") +
+                        (p.Eta is { } eta && eta > TimeSpan.Zero ? $" · ETA about {FormatTime(eta)}" : "");
+                }), CancellationToken.None);
+            status.Text = "Download verified by size and SHA-256. Preparing the new app…";
+            var newApp = Updater.ExtractVerifiedApp(zip, staging, update.Version);
+            var logPath = Path.Combine(AppPaths.LogDir, "update.log");
+            Updater.LaunchSwap(bundle, newApp, staging, logPath);
+            status.Text = "Verified. PanGen will now quit, swap itself in place and relaunch. " +
+                          "Your models, output, History and settings are not touched.";
+            Log.Write($"Update to {update.Version} verified; swap launched.");
+            await Task.Delay(900);
+            _pendingUpdate = null;
+            dialog.Close();
+            _engine.Stop();
+            Close();
+        }
+        catch (Exception ex)
+        {
+            // Nothing was replaced: verification happens before any swap.
+            status.Text = "Update failed, and nothing was changed: " + ex.Message;
+            Log.Write("Update error: " + ex);
+            foreach (var b in buttons.Children.OfType<Button>()) b.IsEnabled = true;
+        }
+        finally
+        {
+            _updating = false;
+        }
+    }
+
+    // ---------- History rerun / delete ----------
+    private Dictionary<string, JsonElement>? SelectedHistoryEntry()
+    {
+        var i = _historyList.SelectedIndex;
+        return i >= 0 && i < _historyEntries.Count ? _historyEntries[i] : null;
+    }
+
+    private static string HistStr(Dictionary<string, JsonElement> e, string key) =>
+        e.TryGetValue(key, out var v) && v.ValueKind == JsonValueKind.String
+            ? v.GetString() ?? "" : "";
+
+    private void DeleteSelectedHistory(bool deleteFile)
+    {
+        var entry = SelectedHistoryEntry();
+        if (entry is null)
+        {
+            _status.Text = "Select a History entry first.";
+            return;
+        }
+        var file = HistStr(entry, "file");
+        var dir = HistStr(entry, "output_dir");
+        try
+        {
+            if (deleteFile && file.Length > 0 && dir.Length > 0)
+            {
+                var path = Path.Combine(dir, file);
+                if (File.Exists(path)) File.Delete(path);
+                if (File.Exists(path + ".json")) File.Delete(path + ".json");
+                var item = _results.FirstOrDefault(r => r.Path == path);
+                if (item is not null)
+                {
+                    _results.Remove(item);
+                    item.Thumb?.Dispose();
+                    if (_selected == item) { _selected = null; CloseInspector(); }
+                    RebuildGrid();
+                }
+                if (_favorites.Remove(path)) SaveFavorites();
+            }
+            new HistoryStore().Remove(file, dir);
+            RefreshHistory();
+            _status.Text = deleteFile
+                ? $"Deleted {file}, its sidecar and its History entry."
+                : $"Removed the History entry for {file}. The image file was not touched.";
+        }
+        catch (Exception ex)
+        {
+            _status.Text = $"Could not delete that History entry: {ex.Message}";
+            _status.Foreground = Palette.Bad;
+        }
+    }
+
+    /// Load a History entry's task/settings/prompt back into the Make
+    /// screen. The original photo is never copied into History, so
+    /// Wallpaper/Edit/Upscale ask for it again by name; Create is ready
+    /// to Generate as-is.
+    private void RerunSelectedHistory()
+    {
+        var entry = SelectedHistoryEntry();
+        if (entry is null)
+        {
+            _status.Text = "Select a History entry first.";
+            return;
+        }
+        var settings = entry.TryGetValue("settings", out var sEl) &&
+                       sEl.ValueKind == JsonValueKind.Object
+            ? sEl.EnumerateObject().ToDictionary(p => p.Name, p => p.Value)
+            : new Dictionary<string, JsonElement>();
+        string SStr(string key) =>
+            settings.TryGetValue(key, out var v) && v.ValueKind == JsonValueKind.String
+                ? v.GetString() ?? "" : "";
+        var task = SStr("task");
+        if (task.Length == 0) task = HistStr(entry, "route");
+        var taskIndex = Array.IndexOf(TaskKeys, task);
+        if (taskIndex < 0)
+        {
+            _status.Text = $"That History entry is a '{task}' job, which this Mac build cannot rerun.";
+            return;
+        }
+        SetTask(taskIndex);
+        var presetKey = SStr("output");
+        var presetIndex = Presets.All.ToList().FindIndex(p => p.Key == presetKey);
+        if (presetIndex >= 0) _preset.SelectedIndex = presetIndex;
+        _route.SelectedIndex = SStr("prompt_route") == Prompts.OriginalRoute ? 1 : 0;
+        if (settings.TryGetValue("attempts", out var attempts) &&
+            attempts.ValueKind == JsonValueKind.Number && attempts.TryGetInt32(out var n))
+            _attempts.SelectedIndex = Math.Clamp(n - 1, 0, 5);
+        if (settings.TryGetValue("exact_7680", out var exact) &&
+            exact.ValueKind is JsonValueKind.True or JsonValueKind.False)
+            _exact7680.IsChecked = exact.GetBoolean();
+        var sizeText = SStr("size");
+        var sizeIndex = Array.FindIndex(CreateSizes, s => s.ToString() == sizeText);
+        if (sizeIndex >= 0) _createSize.SelectedIndex = sizeIndex;
+        if (settings.TryGetValue("scale", out var scale) &&
+            scale.ValueKind == JsonValueKind.Number && scale.TryGetInt32(out var sc))
+            _resizeScale.SelectedIndex = Math.Clamp(sc - 2, 0, 2);
+        _bestQuality.IsChecked = task == "wallpaper"
+            ? SStr("mode") != "safe"
+            : settings.TryGetValue("best_quality", out var best) &&
+              best.ValueKind == JsonValueKind.True;
+        var prompt = HistStr(entry, "prompt");
+        _prompt.Text = prompt.Length > 0 ? prompt
+            : task == "wallpaper" ? Prompts.BackgroundPrompt : "";
+        _moreOptions.IsExpanded = task is "edit" or "create" || prompt.Length > 0;
+        RefreshTask();
+        ShowView(0);
+        var source = HistStr(entry, "source_name");
+        _status.Text = task == "create"
+            ? "Rerun ready — the Create prompt and settings are loaded. Press Generate."
+            : $"Rerun ready — settings loaded. Add the original photo again" +
+              (source.Length > 0 ? $" ({source})" : "") +
+              " (History never copies originals), then press Generate.";
+        _status.Foreground = Palette.Text;
     }
 
     private static Control TextView(string text) => new ScrollViewer

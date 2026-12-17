@@ -37,7 +37,10 @@ public static class EditCreateRequests
     }
 }
 
-public sealed record JobOutcome(List<string> Saved, List<string> Failures, bool Cancelled);
+/// Saved file names, plain failure messages, and the input files that
+/// failed (so the UI can offer retry-failed without parsing messages).
+public sealed record JobOutcome(List<string> Saved, List<string> Failures, bool Cancelled,
+    List<string>? FailedFiles = null);
 
 /// Generation orchestration: staged Qwen outpaint with the original
 /// composited back, Klein edit/create, plain Lanczos resize. One photo at a
@@ -51,6 +54,19 @@ public sealed class Jobs(Engine engine)
     public Action<string>? Status;
     public ProgressTracker? Tracker { get; private set; }
     public Action? ProgressChanged;
+
+    /// Pause gate: while true, the batch waits between photos/attempts
+    /// (a pass already generating finishes; cancel still works at once).
+    public volatile bool Paused;
+
+    private async Task WaitIfPaused(CancellationToken ct)
+    {
+        while (Paused)
+        {
+            ct.ThrowIfCancellationRequested();
+            await Task.Delay(200, ct);
+        }
+    }
 
     private void Say(string s) { Tracker?.SetPhase(s); Status?.Invoke(s); ProgressChanged?.Invoke(); }
 
@@ -86,6 +102,7 @@ public sealed class Jobs(Engine engine)
         Tracker = new ProgressTracker(PlannedPasses(files, s));
         var saved = new List<string>();
         var failures = new List<string>();
+        var failedFiles = new List<string>();
         var cancelled = false;
         try
         {
@@ -94,6 +111,7 @@ public sealed class Jobs(Engine engine)
                 for (var a = 0; a < s.Attempts; a++)
                 {
                     ct.ThrowIfCancellationRequested();
+                    await WaitIfPaused(ct);
                     try { saved.Add(await CreateOne(s, Seeds.Offset(s.Seed, a), outputFolder, ct)); }
                     catch (OperationCanceledException) { throw; }
                     catch (Exception ex) { failures.Add($"Create image attempt {a + 1}: {ex.Message}"); Log.Write("FAIL " + failures[^1]); }
@@ -110,6 +128,7 @@ public sealed class Jobs(Engine engine)
                     for (var a = 0; a < attempts; a++)
                     {
                         ct.ThrowIfCancellationRequested();
+                        await WaitIfPaused(ct);
                         var seed = Seeds.Offset(Seeds.Offset(s.Seed, k), a);
                         try
                         {
@@ -125,6 +144,7 @@ public sealed class Jobs(Engine engine)
                         catch (Exception ex)
                         {
                             failures.Add($"{name} ({(s.Task == "wallpaper" ? s.PresetKey : s.Task)}): {ex.Message}");
+                            if (!failedFiles.Contains(file)) failedFiles.Add(file);
                             Log.Write("FAIL " + failures[^1]);
                             if (ex is EngineException { GpuLost: true }) { engine.Stop(); }
                         }
@@ -136,7 +156,7 @@ public sealed class Jobs(Engine engine)
         {
             cancelled = true;
         }
-        return new JobOutcome(saved, failures, cancelled);
+        return new JobOutcome(saved, failures, cancelled, failedFiles);
     }
 
     private async Task<string> WallpaperWithFallback(string file, JobSettings s, long seed, string folder, CancellationToken ct)
@@ -145,9 +165,11 @@ public sealed class Jobs(Engine engine)
         {
             return await WallpaperOne(file, s, s.Mode, seed, folder, null, ct);
         }
-        catch (EngineException ex) when (ex.Memory && s.Mode == "standard")
+        catch (EngineException ex) when (ex.Memory && !ex.LoadRefusal && s.Mode == "standard")
         {
-            // Whole candidate once more in Safe, same route, prompt and seed,
+            // Canvas/activation OOM only (a load refusal never reaches
+            // here: smaller canvas, same refusal). Whole candidate once
+            // more in Safe, same route, prompt and seed,
             // labelled with the resolution actually generated. Never an
             // identical canvas, never a silent route/model switch.
             Say($"The engine ran out of memory ({ex.Message}) Retrying this photo once at the Safe ~0.6 MP size…");
@@ -156,8 +178,75 @@ public sealed class Jobs(Engine engine)
         }
     }
 
+    private sealed record WallpaperCandidate(RgbImage Final, RgbImage Photo,
+        Placement FinalPlacement, Dictionary<string, object?> Sidecar, long Seed, int Stages);
+
+    /// One wallpaper candidate, with the silent repetition-QC retry: a
+    /// flagged frame (plain photo, soft generated side, repeated bands)
+    /// earns exactly one more whole-candidate attempt at a stepped seed
+    /// and the least-banded frame is kept. Never surfaced in UI/status;
+    /// recorded in the sidecar and log only. A retry that fails keeps
+    /// the first frame. (Windows allows two retries; Mac beta does one.)
     private async Task<string> WallpaperOne(string file, JobSettings s, string mode, long seed,
         string folder, string? oomFrom, CancellationToken ct)
+    {
+        var first = await WallpaperCandidateOnce(file, s, mode, seed, oomFrom, ct);
+        var firstReading = RepetitionQc.Assess(first.Final, first.Photo, first.FinalPlacement);
+        var winner = first;
+        var winnerReading = firstReading;
+        var attempts = 1;
+        if (firstReading.Flagged)
+        {
+            Log.Write($"Repetition QC flagged {Path.GetFileName(file)} " +
+                      $"(score {firstReading.Score}); one silent retry.");
+            Tracker?.AddPasses(first.Stages);
+            try
+            {
+                var retrySeed = Seeds.Offset(seed, RepetitionQc.SeedStep);
+                var second = await WallpaperCandidateOnce(file, s, mode, retrySeed, oomFrom, ct);
+                attempts = 2;
+                var secondReading = RepetitionQc.Assess(second.Final, second.Photo,
+                    second.FinalPlacement);
+                Log.Write($"Repetition QC retry for {Path.GetFileName(file)}: " +
+                          $"score {secondReading.Score} vs {firstReading.Score}; " +
+                          (secondReading.Score < firstReading.Score
+                              ? "keeping the retry." : "keeping the first frame."));
+                if (secondReading.Score < firstReading.Score)
+                {
+                    winner = second;
+                    winnerReading = secondReading;
+                }
+            }
+            catch (OperationCanceledException) { throw; }
+            catch (Exception ex)
+            {
+                Log.Write($"Repetition QC retry failed for {Path.GetFileName(file)} " +
+                          $"({ex.Message}); keeping the first frame.");
+            }
+        }
+        winner.Sidecar["repetition_qc"] = winnerReading.ToSidecar(attempts, attempts > 1);
+        return SaveWallpaper(winner, file, s, mode, folder);
+    }
+
+    private string SaveWallpaper(WallpaperCandidate candidate, string file, JobSettings s,
+        string mode, string folder)
+    {
+        var preset = Presets.ByKey(s.PresetKey);
+        var routeToken = s.PromptRoute == Prompts.TrainingRoute ? "qwen-training-prompt" : "qwen-current";
+        var baseName = Naming.BaseName(Naming.SanitisedStem(file), $"{preset.Key}-{routeToken}-{mode}", DateTime.Now, candidate.Seed);
+        var unique = Naming.Unique(folder, baseName, _reserved, _history.KnowsFile);
+        var pngName = unique + ".png";
+        candidate.Sidecar["file"] = pngName;
+        candidate.Sidecar["output_dir"] = folder;
+        AtomicFile.WriteBytes(Path.Combine(folder, pngName), Codec.EncodePng(candidate.Final));
+        AtomicFile.WriteJson(Path.Combine(folder, pngName + ".json"), candidate.Sidecar);
+        Record(candidate.Sidecar, s, "wallpaper");
+        Log.Write($"Saved {pngName} ({candidate.Final.Size}, seed {candidate.Seed})");
+        return pngName;
+    }
+
+    private async Task<WallpaperCandidate> WallpaperCandidateOnce(string file, JobSettings s, string mode, long seed,
+        string? oomFrom, CancellationToken ct)
     {
         var preset = Presets.ByKey(s.PresetKey);
         var frame = Presets.Canvas(preset, mode);
@@ -261,11 +350,6 @@ public sealed class Jobs(Engine engine)
             ProgressChanged?.Invoke();
         }
 
-        var routeToken = s.PromptRoute == Prompts.TrainingRoute ? "qwen-training-prompt" : "qwen-current";
-        var baseName = Naming.BaseName(Naming.SanitisedStem(file), $"{preset.Key}-{routeToken}-{mode}", DateTime.Now, seed);
-        var unique = Naming.Unique(folder, baseName, _reserved, _history.KnowsFile);
-        var pngName = unique + ".png";
-        AtomicFile.WriteBytes(Path.Combine(folder, pngName), Codec.EncodePng(finalFrame!));
         var note = $"The generated area was made at {frame} native (about 1 MP a stage, because the engine conditions " +
                    $"Qwen references at about 1024x1024), then sized to {finalSize} with Lanczos and the original photo composited back. " +
                    (s.Exact7680 && preset.Key == "ultrawide" ? "7680x2160 here is sized up, not native generation and not an AI upscale. " : "") +
@@ -274,7 +358,7 @@ public sealed class Jobs(Engine engine)
         {
             ["app_version"] = PanGenVersion.Version, ["version"] = PanGenVersion.Version,
             ["untested"] = PanGenVersion.Untested + " when this build was made",
-            ["file"] = pngName, ["kind"] = "extend", ["output"] = preset.Key, ["preset"] = preset.Key,
+            ["kind"] = "extend", ["output"] = preset.Key, ["preset"] = preset.Key,
             ["mode"] = mode, ["canvas_mode"] = mode,
             ["model"] = "ddalcu/Qwen-Image-2.1-MLX-Serve-4bit + ausboss outpaint v2 LoRA",
             ["model_label"] = "Qwen-Image 2.1 4-bit + ausboss Outpaint LoRA v2",
@@ -304,13 +388,11 @@ public sealed class Jobs(Engine engine)
             ["outpaint_method"] = "whole photo on flat #808080, staged generative outpaint (>=45% known, at most 1.0x a side), original composited back; never cropped, no fills or cutouts",
             ["licence"] = "Qwen Research License (non-commercial use only)",
             ["input_transparency_flattened_on_white"] = flattened,
-            ["source_name"] = name, ["output_dir"] = folder,
+            ["source_name"] = name, ["output_dir"] = null, // set in SaveWallpaper
             ["oom_fallback_from"] = oomFrom,
         };
-        AtomicFile.WriteJson(Path.Combine(folder, pngName + ".json"), sidecar);
-        Record(sidecar, s, "wallpaper");
-        Log.Write($"Saved {pngName} ({finalSize}, native {frame}, {plan.Stages.Count} stage(s), seed {seed})");
-        return pngName;
+        return new WallpaperCandidate(finalFrame!, photo, finalPhotoPlacement, sidecar,
+            seed, plan.Stages.Count);
     }
 
     private async Task<string> EditOne(string file, JobSettings s, long seed, string folder, CancellationToken ct)

@@ -1,3 +1,6 @@
+using System.IO.Compression;
+using System.Net;
+using System.Text.Json;
 using PanGenMac.Core;
 
 var passed = 0; var failed = new List<string>();
@@ -445,7 +448,7 @@ Check("state size change restarts", !Downloader.StateMatches(new Downloader.Part
         qwenWide.W <= 1536 && Math.Abs((double)qwenWide.W / qwenWide.H - 6.0) < 0.6, qwenWide.ToString());
 }
 
-Eq("version", PanGenVersion.Version, "2.0-beta.1");
+Eq("version", PanGenVersion.Version, "2.0-beta.2");
 Check("untested label", PanGenVersion.Untested.Contains("UNTESTED ON REAL MAC HARDWARE"));
 
 // ---------- fake-engine end to end (Linux QA; NOT a real Mac or mlx-serve) ----------
@@ -542,7 +545,7 @@ if (Environment.GetEnvironmentVariable("PANGEN_FAKE_ENGINE") == "1" && File.Exis
     Eq("lanczos resize saved", resize.Saved.Count, 1);
     Eq("resize size", PanGenMac.Codec.Decode(Path.Combine(outFolder, resize.Saved[0])).Image.Size, new Size2(1440, 1800));
     Check("help/about carry version, drop text, untested",
-        PanGenMac.Copy.About.Contains("2.0-beta.1") && PanGenMac.Copy.DropTitle == "Drop an image or a whole folder here" &&
+        PanGenMac.Copy.About.Contains("2.0-beta.2") && PanGenMac.Copy.DropTitle == "Drop an image or a whole folder here" &&
         PanGenMac.Copy.Help.Contains("UNTESTED ON REAL MAC HARDWARE") && PanGenMac.Copy.Help.Contains("not an AI upscale"));
     engine.Stop();
     Directory.Delete(root, true);
@@ -570,13 +573,557 @@ if (Environment.GetEnvironmentVariable("PANGEN_FAKE_ENGINE") == "1" && File.Exis
         File.ReadAllText(Path.Combine(root, outcome.Saved[0] + ".json")).Contains("does not fake one"));
     Directory.Delete(root, true);
     Check("copy: version/drop/untested/no fake upscale",
-        PanGenMac.Copy.About.Contains("2.0-beta.1") &&
+        PanGenMac.Copy.About.Contains("2.0-beta.2") &&
         PanGenMac.Copy.DropTitle == "Drop an image or a whole folder here" &&
         PanGenMac.Copy.Help.Contains("UNTESTED ON REAL MAC HARDWARE") &&
         PanGenMac.Copy.Help.Contains("not an AI upscale") &&
         PanGenMac.Copy.About.Contains("panhead2016"));
 }
 
+
+// ---------- segmented downloader (beta.2) ----------
+{
+    Eq("segment count", Downloader.SegmentCount(100_003, 40_000, 10_000), 7);
+    Eq("segment start", Downloader.SegmentStart(40_000, 10_000, 3), 70_000L);
+    Eq("segment end clamps", Downloader.SegmentEnd(100_003, 40_000, 10_000, 6), 100_003L);
+    Eq("segment boundary 0", Downloader.SegmentBoundary(100_003, 40_000, 10_000, 0), 40_000L);
+    Eq("segment boundary 2", Downloader.SegmentBoundary(100_003, 40_000, 10_000, 2), 60_000L);
+    Eq("default segment 64MiB", Downloader.DefaultSegmentBytes, 64L * 1024 * 1024);
+    Eq("default connections 12", Downloader.DefaultMaxConnections, 12);
+    // A beta.1 single-stream state file has no segment fields.
+    var oldState = JsonSerializer.Deserialize<Downloader.PartState>(
+        "{\"Url\":\"https://example.invalid/m.bin\",\"RemoteBytes\":100003,\"Etag\":\"\\\"abc\\\"\"}");
+    Check("beta.1 state reads as plain prefix",
+        oldState is { SegmentBytes: 0, PrefixBytes: 0, AssembledSegments: 0 } &&
+        Downloader.StateMatches(oldState, "https://example.invalid/m.bin", 100_003, "\"abc\""));
+}
+
+{
+    var payload = new byte[100_003];
+    for (var i = 0; i < payload.Length; i++) payload[i] = (byte)(i * 31 % 251);
+    var sha = Convert.ToHexString(
+        System.Security.Cryptography.SHA256.HashData(payload)).ToLowerInvariant();
+    var url = "https://example.invalid/m.bin";
+    var remote = new RemoteFile("m.bin", payload.Length, sha, null);
+    string NewDir() => Directory.CreateDirectory(Path.Combine(Path.GetTempPath(),
+        "pangen-dl-" + Guid.NewGuid().ToString("N"))).FullName;
+
+    // THE fixture: a beta.1 single-stream partial (40,000 of 100,003
+    // bytes, beta.1 state format) resumes in beta.2 segmented, and no
+    // byte already on disk is fetched again.
+    {
+        var dir = NewDir();
+        var dest = Path.Combine(dir, "m.bin");
+        await File.WriteAllBytesAsync(dest + ".part", payload[..40_000]);
+        await File.WriteAllTextAsync(dest + ".part.json",
+            "{\"Url\":\"" + url + "\",\"RemoteBytes\":100003,\"Etag\":\"\\\"abc\\\"\"}");
+        var handler = new FakeDownloadHandler(payload);
+        var progress = new List<Downloader.Progress>();
+        using var dl = new Downloader(handler, segmentBytes: 10_000, maxConnections: 4,
+            retryDelay: (_, _) => TimeSpan.Zero);
+        await dl.Download(url, remote, dest, progress.Add, 0, payload.Length,
+            CancellationToken.None);
+        Check("resume-from-partial: final bytes exact",
+            (await File.ReadAllBytesAsync(dest)).SequenceEqual(payload));
+        var gets = handler.Requests.Where(r => r.Method == "GET").ToList();
+        Check("resume-from-partial: prefix never refetched",
+            gets.Count > 0 && gets.All(r => r.From >= 40_000),
+            string.Join(",", gets.Select(g => g.From)));
+        Check("resume-from-partial: segmented ranges",
+            gets.Count >= 6 && gets.All(r => r.To is not null));
+        Check("resume-from-partial: progress shows connections + ETA",
+            progress.Any(p => p.Connections > 1) && progress.Any(p => p.Eta is not null));
+        Check("resume-from-partial: state and parts cleaned",
+            !File.Exists(dest + ".part.json") && !Directory.Exists(dest + ".lgparts") &&
+            !File.Exists(dest + ".part"));
+        Directory.Delete(dir, true);
+    }
+
+    // Fresh segmented download, no partial.
+    {
+        var dir = NewDir();
+        var dest = Path.Combine(dir, "m.bin");
+        var handler = new FakeDownloadHandler(payload);
+        using var dl = new Downloader(handler, segmentBytes: 10_000, maxConnections: 4,
+            retryDelay: (_, _) => TimeSpan.Zero);
+        await dl.Download(url, remote, dest, null, 0, payload.Length, CancellationToken.None);
+        Check("fresh segmented: final bytes exact",
+            (await File.ReadAllBytesAsync(dest)).SequenceEqual(payload));
+        Check("fresh segmented: many ranges",
+            handler.Requests.Count(r => r.Method == "GET") >= 10);
+        Directory.Delete(dir, true);
+    }
+
+    // Segment-level resume: segment 0 assembled, segment 1 half-fetched.
+    {
+        var dir = NewDir();
+        var dest = Path.Combine(dir, "m.bin");
+        await File.WriteAllBytesAsync(dest + ".part", payload[..10_000]);
+        Directory.CreateDirectory(dest + ".lgparts");
+        await File.WriteAllBytesAsync(Path.Combine(dest + ".lgparts", "000001.part"),
+            payload[10_000..13_000]);
+        await File.WriteAllTextAsync(dest + ".part.json", JsonSerializer.Serialize(
+            new Downloader.PartState(url, payload.Length, "\"abc\"",
+                PrefixBytes: 0, SegmentBytes: 10_000, AssembledSegments: 1)));
+        var handler = new FakeDownloadHandler(payload);
+        using var dl = new Downloader(handler, segmentBytes: 10_000, maxConnections: 4,
+            retryDelay: (_, _) => TimeSpan.Zero);
+        await dl.Download(url, remote, dest, null, 0, payload.Length, CancellationToken.None);
+        var gets = handler.Requests.Where(r => r.Method == "GET").ToList();
+        Check("segment resume: assembled segment not refetched",
+            gets.All(r => r.From >= 13_000), string.Join(",", gets.Select(g => g.From)));
+        Check("segment resume: half segment resumes mid-segment",
+            gets.Any(r => r.From == 13_000));
+        Check("segment resume: final bytes exact",
+            (await File.ReadAllBytesAsync(dest)).SequenceEqual(payload));
+        Directory.Delete(dir, true);
+    }
+
+    // Crash mid-assembly: .part longer than state claims -> truncated
+    // back to the segment boundary, then completed correctly.
+    {
+        var dir = NewDir();
+        var dest = Path.Combine(dir, "m.bin");
+        var torn = payload[..15_000].ToArray();
+        for (var i = 10_000; i < torn.Length; i++) torn[i] = 0xEE; // torn tail
+        await File.WriteAllBytesAsync(dest + ".part", torn);
+        await File.WriteAllTextAsync(dest + ".part.json", JsonSerializer.Serialize(
+            new Downloader.PartState(url, payload.Length, "\"abc\"",
+                PrefixBytes: 0, SegmentBytes: 10_000, AssembledSegments: 1)));
+        var handler = new FakeDownloadHandler(payload);
+        using var dl = new Downloader(handler, segmentBytes: 10_000, maxConnections: 4,
+            retryDelay: (_, _) => TimeSpan.Zero);
+        await dl.Download(url, remote, dest, null, 0, payload.Length, CancellationToken.None);
+        Check("crash recovery: torn tail trimmed, final exact",
+            (await File.ReadAllBytesAsync(dest)).SequenceEqual(payload));
+        Directory.Delete(dir, true);
+    }
+
+    // Server ignores Range on segments: fall back to single stream,
+    // still resuming from the beta.1 prefix.
+    {
+        var dir = NewDir();
+        var dest = Path.Combine(dir, "m.bin");
+        await File.WriteAllBytesAsync(dest + ".part", payload[..40_000]);
+        await File.WriteAllTextAsync(dest + ".part.json",
+            "{\"Url\":\"" + url + "\",\"RemoteBytes\":100003,\"Etag\":\"\\\"abc\\\"\"}");
+        var handler = new FakeDownloadHandler(payload, rangeUnsupported: true);
+        using var dl = new Downloader(handler, segmentBytes: 10_000, maxConnections: 4,
+            retryDelay: (_, _) => TimeSpan.Zero);
+        await dl.Download(url, remote, dest, null, 0, payload.Length, CancellationToken.None);
+        Check("range fallback: final bytes exact",
+            (await File.ReadAllBytesAsync(dest)).SequenceEqual(payload));
+        Check("range fallback: single stream resumed at prefix",
+            handler.Requests.Any(r => r.Method == "GET" && r.From == 40_000 && r.To is null));
+        Directory.Delete(dir, true);
+    }
+
+    // Verification failure clears the partial instead of looping on it.
+    {
+        var dir = NewDir();
+        var dest = Path.Combine(dir, "m.bin");
+        var bad = new RemoteFile("m.bin", payload.Length, new string('0', 64), null);
+        var handler = new FakeDownloadHandler(payload);
+        using var dl = new Downloader(handler, segmentBytes: 10_000, maxConnections: 2,
+            retryDelay: (_, _) => TimeSpan.Zero);
+        var threw = false;
+        try
+        {
+            await dl.Download(url, bad, dest, null, 0, payload.Length, CancellationToken.None);
+        }
+        catch { threw = true; }
+        Check("verify failure throws and clears partial",
+            threw && !File.Exists(dest) && !File.Exists(dest + ".part") &&
+            !File.Exists(dest + ".part.json"));
+        Directory.Delete(dir, true);
+    }
+
+    // Small remainder stays single-stream and resumes.
+    {
+        var dir = NewDir();
+        var dest = Path.Combine(dir, "m.bin");
+        await File.WriteAllBytesAsync(dest + ".part", payload[..95_000]);
+        await File.WriteAllTextAsync(dest + ".part.json",
+            "{\"Url\":\"" + url + "\",\"RemoteBytes\":100003,\"Etag\":\"\\\"abc\\\"\"}");
+        var handler = new FakeDownloadHandler(payload);
+        using var dl = new Downloader(handler, segmentBytes: 10_000, maxConnections: 4,
+            retryDelay: (_, _) => TimeSpan.Zero);
+        await dl.Download(url, remote, dest, null, 0, payload.Length, CancellationToken.None);
+        Check("small remainder: one resumed stream",
+            handler.Requests.Count(r => r.Method == "GET") == 1 &&
+            handler.Requests.Any(r => r.From == 95_000 && r.To is null) &&
+            (await File.ReadAllBytesAsync(dest)).SequenceEqual(payload));
+        Directory.Delete(dir, true);
+    }
+}
+
+// ---------- updater (beta.2) ----------
+{
+    Check("version beta.2 > beta.1",
+        MacVersion.Parse("2.0-beta.2") > MacVersion.Parse("2.0-beta.1"));
+    Check("version mac-v prefix",
+        MacVersion.Parse("mac-v2.0-beta.2") == MacVersion.Parse("2.0-beta.2"));
+    Check("version beta.10 > beta.2 (numeric)",
+        MacVersion.Parse("2.0-beta.10") > MacVersion.Parse("2.0-beta.2"));
+    Check("version release > beta",
+        MacVersion.Parse("2.0") > MacVersion.Parse("2.0-beta.9"));
+    Check("version 2.1-beta.1 > 2.0",
+        MacVersion.Parse("2.1-beta.1") > MacVersion.Parse("2.0"));
+    Check("version junk refused",
+        MacVersion.Parse("latest") is null && MacVersion.Parse("2") is null &&
+        MacVersion.Parse("2.0-beta") is null && MacVersion.Parse("") is null &&
+        MacVersion.Parse(null) is null);
+
+    string ReleaseJson(string tag, bool prerelease, bool draft, string asset,
+        string digest, string assetUrl) =>
+        "{\"tag_name\":\"" + tag + "\",\"name\":\"PanGen " + tag + "\",\"draft\":" +
+        draft.ToString().ToLowerInvariant() + ",\"prerelease\":" +
+        prerelease.ToString().ToLowerInvariant() +
+        ",\"html_url\":\"https://github.com/panhead2016/PanGen/releases/tag/" + tag +
+        "\",\"assets\":[{\"name\":\"" + asset + "\",\"size\":39579209,\"digest\":\"" + digest +
+        "\",\"browser_download_url\":\"" + assetUrl + "\"}]}";
+    var goodSha = "sha256:" + new string('a', 64);
+    string AssetUrl(string tag, string asset) =>
+        "https://github.com/panhead2016/PanGen/releases/download/" + tag + "/" + asset;
+    var payloadJson = "[" + string.Join(",", new[]
+    {
+        // Windows Latest must never be a Mac update candidate.
+        ReleaseJson("v2.0", false, false, "PanGen-2.0.zip", goodSha, AssetUrl("v2.0", "PanGen-2.0.zip")),
+        ReleaseJson("mac-v2.0-beta.1", true, false, "PanGen-Mac-2.0-beta.1.zip", goodSha,
+            AssetUrl("mac-v2.0-beta.1", "PanGen-Mac-2.0-beta.1.zip")),
+        ReleaseJson("mac-v2.0-beta.2", true, false, "PanGen-Mac-2.0-beta.2.zip", goodSha,
+            AssetUrl("mac-v2.0-beta.2", "PanGen-Mac-2.0-beta.2.zip")),
+        ReleaseJson("mac-v2.0-beta.3", true, false, "PanGen-Mac-2.0-beta.3.zip", goodSha,
+            AssetUrl("mac-v2.0-beta.3", "PanGen-Mac-2.0-beta.3.zip")),
+        // Draft, non-prerelease, bad digest, wrong asset, foreign host: all skipped.
+        ReleaseJson("mac-v9.9-beta.1", true, true, "PanGen-Mac-9.9-beta.1.zip", goodSha,
+            AssetUrl("mac-v9.9-beta.1", "PanGen-Mac-9.9-beta.1.zip")),
+        ReleaseJson("mac-v9.8-beta.1", false, false, "PanGen-Mac-9.8-beta.1.zip", goodSha,
+            AssetUrl("mac-v9.8-beta.1", "PanGen-Mac-9.8-beta.1.zip")),
+        ReleaseJson("mac-v9.7-beta.1", true, false, "PanGen-Mac-9.7-beta.1.zip", "md5:abc",
+            AssetUrl("mac-v9.7-beta.1", "PanGen-Mac-9.7-beta.1.zip")),
+        ReleaseJson("mac-v9.6-beta.1", true, false, "Other.zip", goodSha,
+            AssetUrl("mac-v9.6-beta.1", "Other.zip")),
+        ReleaseJson("mac-v9.5-beta.1", true, false, "PanGen-Mac-9.5-beta.1.zip", goodSha,
+            "https://evil.example.invalid/PanGen-Mac-9.5-beta.1.zip"),
+    }) + "]";
+    var releases = Updater.ParseReleases(payloadJson);
+    Eq("updater filter keeps only mac prereleases", releases.Count, 3);
+    Check("updater never offers Windows",
+        releases.All(r => r.Tag.StartsWith("mac-v")));
+    Eq("updater beta.1 -> newest beta.3",
+        Updater.SelectUpdate(releases, MacVersion.Parse("2.0-beta.1")!.Value, null)?.Version,
+        "2.0-beta.3");
+    Eq("updater beta.1 -> beta.2 when beta.3 skipped",
+        Updater.SelectUpdate(releases, MacVersion.Parse("2.0-beta.1")!.Value, "2.0-beta.3")?.Version,
+        "2.0-beta.2");
+    Eq("updater skipped beta.2 still offers beta.3",
+        Updater.SelectUpdate(releases, MacVersion.Parse("2.0-beta.1")!.Value, "2.0-beta.2")?.Version,
+        "2.0-beta.3");
+    Check("updater current is silent",
+        Updater.SelectUpdate(releases, MacVersion.Parse("2.0-beta.3")!.Value, null) is null);
+    Throws("updater malformed payload", () => Updater.ParseReleases("{\"nope\":1}"));
+
+    // CheckAsync: rate-limited and malformed are silent; no auth sent.
+    var stub403 = new StubHandler(HttpStatusCode.Forbidden, "rate limited");
+    Check("updater 403 silent",
+        await Updater.CheckAsync("2.0-beta.1", null, stub403) is null && !stub403.SawAuth);
+    var stubBad = new StubHandler(HttpStatusCode.OK, "not json");
+    Check("updater malformed silent",
+        await Updater.CheckAsync("2.0-beta.1", null, stubBad) is null);
+    var stubGood = new StubHandler(HttpStatusCode.OK, payloadJson);
+    Eq("updater check finds beta.2 jump",
+        (await Updater.CheckAsync("2.0-beta.1", "2.0-beta.3", stubGood))?.Version, "2.0-beta.2");
+
+    // Settings: defaults, skip persistence, corrupt reads as defaults.
+    var dir = Directory.CreateDirectory(Path.Combine(Path.GetTempPath(),
+        "pangen-upd-" + Guid.NewGuid().ToString("N"))).FullName;
+    var settingsPath = Path.Combine(dir, "update-settings.json");
+    var fresh = UpdateSettings.Load(settingsPath);
+    Check("update settings default on, nothing skipped",
+        fresh.CheckOnStartup && fresh.SkippedVersion is null);
+    fresh.CheckOnStartup = false;
+    fresh.SkippedVersion = "2.0-beta.2";
+    fresh.Save();
+    var reloaded = UpdateSettings.Load(settingsPath);
+    Check("update settings persist skip + toggle",
+        !reloaded.CheckOnStartup && reloaded.SkippedVersion == "2.0-beta.2");
+    File.WriteAllText(settingsPath, "{corrupt");
+    Check("update settings corrupt = defaults",
+        UpdateSettings.Load(settingsPath).CheckOnStartup);
+
+    // Extract + verify a fake update ZIP; traversal refused.
+    string MakeZip(string path, string version, bool traversal = false)
+    {
+        using var zip = ZipFile.Open(path, ZipArchiveMode.Create);
+        void Add(string name, string content, int mode = 0)
+        {
+            var entry = zip.CreateEntry(name);
+            if (mode != 0) entry.ExternalAttributes = mode << 16;
+            using var w = new StreamWriter(entry.Open());
+            w.Write(content);
+        }
+        Add("PanGen.app/Contents/MacOS/PanGen", "fake-binary", 0b111_101_101);
+        Add("PanGen.app/Contents/Info.plist",
+            "<plist><dict><key>CFBundleVersion</key><string>2.0.0-" +
+            version[(version.IndexOf('-') + 1)..] + "</string><string>" + version +
+            "</string></dict></plist>");
+        if (traversal) Add("../evil.txt", "evil");
+        return path;
+    }
+    var zipPath = MakeZip(Path.Combine(dir, "PanGen-Mac-2.0-beta.2.zip"), "2.0-beta.2");
+    var extracted = Updater.ExtractVerifiedApp(zipPath, dir, "2.0-beta.2");
+    Check("extract verified app + executable bit",
+        File.Exists(Path.Combine(extracted, "Contents", "MacOS", "PanGen")) &&
+        (OperatingSystem.IsWindows() ||
+         File.GetUnixFileMode(Path.Combine(extracted, "Contents", "MacOS", "PanGen"))
+             .HasFlag(UnixFileMode.UserExecute)));
+    Throws("extract wrong version refused",
+        () => Updater.ExtractVerifiedApp(zipPath, dir, "2.0-beta.3"));
+    var evilZip = MakeZip(Path.Combine(dir, "evil.zip"), "2.0-beta.2", traversal: true);
+    Throws("extract traversal refused",
+        () => Updater.ExtractVerifiedApp(evilZip, dir, "2.0-beta.2"));
+    Check("extract traversal wrote nothing outside",
+        !File.Exists(Path.Combine(dir, "evil.txt")));
+
+    Eq("bundle path from MacOS dir",
+        Updater.CurrentBundlePath("/Applications/PanGen.app/Contents/MacOS"),
+        "/Applications/PanGen.app");
+    Check("bundle path null in dev run",
+        Updater.CurrentBundlePath("/home/dev/PanGenMac/bin/Release") is null);
+
+    // Swap script, really run: old bundle replaced in place, app data
+    // untouched, backup cleaned, paths with spaces quoted safely.
+    if (!OperatingSystem.IsWindows())
+    {
+        var root = Path.Combine(dir, "My Apps");
+        var current = Path.Combine(root, "PanGen.app");
+        var incoming = Path.Combine(dir, "incoming", "PanGen.app");
+        var appData = Path.Combine(dir, "Application Support", "PanGen");
+        foreach (var app in new[] { current, incoming })
+        {
+            Directory.CreateDirectory(Path.Combine(app, "Contents", "MacOS"));
+            File.WriteAllText(Path.Combine(app, "Contents", "MacOS", "PanGen"),
+                app == current ? "old" : "new");
+            File.SetUnixFileMode(Path.Combine(app, "Contents", "MacOS", "PanGen"),
+                UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute);
+        }
+        Directory.CreateDirectory(Path.Combine(appData, "Models"));
+        File.WriteAllText(Path.Combine(appData, "history.json"), "[{\"file\":\"keep.png\"}]");
+        var script = Updater.BuildSwapScript(current, incoming, waitForPid: 999999,
+            Path.Combine(dir, "update.log"), openCommand: "/bin/true",
+            xattrCommand: "/bin/true");
+        var scriptPath = Path.Combine(dir, "swap.sh");
+        File.WriteAllText(scriptPath, script);
+        using var proc = System.Diagnostics.Process.Start(
+            new System.Diagnostics.ProcessStartInfo("/bin/sh", scriptPath)
+            { UseShellExecute = false });
+        await proc!.WaitForExitAsync();
+        Eq("swap script exit code", proc.ExitCode, 0);
+        Eq("swap replaced app in place",
+            File.ReadAllText(Path.Combine(current, "Contents", "MacOS", "PanGen")), "new");
+        Check("swap preserved app data",
+            File.ReadAllText(Path.Combine(appData, "history.json")).Contains("keep.png"));
+        Check("swap cleaned backup and staging",
+            Directory.GetDirectories(root).All(d => d == current));
+    }
+    Directory.Delete(dir, true);
+}
+
+// ---------- history delete / queue restore / pause tracker ----------
+{
+    var dir = Directory.CreateDirectory(Path.Combine(Path.GetTempPath(),
+        "pangen-hist-" + Guid.NewGuid().ToString("N"))).FullName;
+    var history = new HistoryStore(Path.Combine(dir, "history.json"));
+    history.Add(new() { ["file"] = "a.png", ["output_dir"] = dir });
+    history.Add(new() { ["file"] = "b.png", ["output_dir"] = dir });
+    Check("history remove one", history.Remove("a.png", dir) &&
+        history.Load().Count == 1 && !history.Remove("a.png", dir));
+
+    var photo = Path.Combine(dir, "photo.png");
+    File.WriteAllBytes(photo, new byte[] { 1 });
+    var queue = new QueueStore(Path.Combine(dir, "queue.json"));
+    queue.Save(new[] { photo, Path.Combine(dir, "gone.png"), photo });
+    Eq("queue restore drops missing + dupes", queue.Load().Count, 1);
+    File.WriteAllText(Path.Combine(dir, "queue.json"), "{corrupt");
+    Eq("queue corrupt reads empty", queue.Load().Count, 0);
+
+    var tracker = new ProgressTracker(2);
+    tracker.PassCompleted();
+    tracker.AddPasses(2); // silent QC retry joins
+    Eq("tracker denominator grows", tracker.TotalPasses, 4);
+    Check("tracker percent honest after growth",
+        tracker.Percent is { } pct && pct < 50);
+    Directory.Delete(dir, true);
+}
+
+// ---------- repetition QC assessment ----------
+{
+    // Square plain photo bottom-anchored: placement 672x672 at y=800 in
+    // a 672x1472 frame; the generated top is where bands repeat.
+    var photo = new RgbImage(672, 672);
+    for (var y = 0; y < 672; y++)
+    for (var x = 0; x < 672; x++)
+        photo.Set(x, y, 232, 222, 205);
+    for (var y = 200; y < 620; y++) // subject block, below the top strip
+    for (var x = 260; x < 412; x++)
+        photo.Set(x, y, 70, 60, 90);
+    var placement = new Placement(0, 800, 672, 672);
+
+    RgbImage FrameWithTop(Func<int, (int, int, int)> topColour)
+    {
+        var frame = new RgbImage(672, 1472);
+        for (var y = 0; y < 1472; y++)
+        for (var x = 0; x < 672; x++)
+        {
+            var (r, g, b) = y < 800 ? topColour(y) : (232, 222, 205);
+            frame.Set(x, y, r, g, b);
+        }
+        frame.Paste(photo, 0, 800);
+        return frame;
+    }
+
+    // Repeated soft pink/lavender bands above the head: flagged.
+    var banded = FrameWithTop(y =>
+    {
+        var s = Math.Sin(y / 55.0);
+        return ((int)(215 + 30 * s), 200, (int)(215 - 30 * s));
+    });
+    var bandedReading = RepetitionQc.Assess(banded, photo, placement);
+    Check("repetition QC flags repeated bands", bandedReading.Flagged,
+        $"score {bandedReading.Score}");
+    Check("repetition QC score positive", bandedReading.Score > 0);
+
+    // Clean gradual gradient: no interior peak, not flagged.
+    var clean = FrameWithTop(y =>
+    {
+        var f = y / 800.0;
+        return ((int)(205 + 27 * f), (int)(195 + 27 * f), (int)(225 - 20 * f));
+    });
+    Check("repetition QC clean gradient passes",
+        !RepetitionQc.Assess(clean, photo, placement).Flagged);
+
+    // Busy photo (window frames): the check switches itself off.
+    var busy = new RgbImage(672, 672);
+    for (var y = 0; y < 672; y++)
+    for (var x = 0; x < 672; x++)
+    {
+        var frameLine = x % 84 < 8 || y % 84 < 8;
+        if (frameLine) busy.Set(x, y, 40, 35, 30);
+        else busy.Set(x, y, 180, 200, 220);
+    }
+    Check("repetition QC busy photo not second-guessed",
+        !RepetitionQc.Assess(banded, busy, placement).Flagged);
+}
+
+
+
+// ---------- engine resident-memory cap (real-Mac load refusal) ----------
+{
+    long GiB(double n) => (long)(n * 1073741824);
+    // Exact tiers.
+    Eq("cap 8GB tier", EngineMemory.CapMB(GiB(8)), 6144L);
+    Eq("cap 12GB tier", EngineMemory.CapMB(GiB(12)), 10240L);
+    Eq("cap 16GB tier", EngineMemory.CapMB(GiB(16)), 14336L);
+    Eq("cap 18GB tier", EngineMemory.CapMB(GiB(18)), 16384L);
+    Eq("cap 24GB tier", EngineMemory.CapMB(GiB(24)), 20480L);
+    Eq("cap 32GB tier", EngineMemory.CapMB(GiB(32)), 28672L);
+    Eq("cap 36GB tier", EngineMemory.CapMB(GiB(36)), 32768L);
+    Eq("cap 48GB tier", EngineMemory.CapMB(GiB(48)), 43008L);
+    Eq("cap 64GB tier", EngineMemory.CapMB(GiB(64)), 57344L);
+    Eq("cap unknown RAM = 16GB profile", EngineMemory.CapMB(0), 14336L);
+    Eq("cap argument format", EngineMemory.CapArgument(GiB(16)), "14336MB");
+    // Worst-case units: flag MB as decimal, model GB as GiB. The 16 GB
+    // cap must clear Qwen + LoRA — the exact failure from the real Mac
+    // (automatic cap 11.84 GB < Qwen estimate 12.43 GB).
+    var capBytesWorstCase = EngineMemory.CapMB(GiB(16)) * 1_000_000.0;
+    var qwenPlusLoraBytes = (EngineMemory.QwenEstimateGiB + EngineMemory.LoraGiB) * 1073741824;
+    Check("16GB cap > Qwen+LoRA estimate (worst-case units)",
+        capBytesWorstCase > qwenPlusLoraBytes,
+        $"{capBytesWorstCase / 1e9:0.00}GB vs {qwenPlusLoraBytes / 1e9:0.00}GB");
+    Check("16GB cap leaves macOS headroom",
+        EngineMemory.CapMB(GiB(16)) <= 14 * 1024 && GiB(16) - EngineMemory.CapMB(GiB(16)) * 1048576 >= GiB(2));
+    // Klein must load under every tier cap, down to 8 GB.
+    foreach (var ram in new[] { 8, 12, 16, 24, 32 })
+        Check($"Klein estimate under {ram}GB cap",
+            EngineMemory.CapMB(GiB(ram)) * 1_000_000.0 >
+            EngineMemory.KleinEstimateGiB * 1073741824);
+    Check("lowmem only on small/unknown RAM",
+        EngineMemory.LowMemory(GiB(16)) && EngineMemory.LowMemory(0) &&
+        !EngineMemory.LowMemory(GiB(32)));
+
+    // Load refusal classification: plain error, no Safe retry signal.
+    var refusal = PanGenMac.Engine.ErrorFrom(
+        "{\"error\":{\"message\":\"Refusing to load Qwen-Image-2.1-MLX-Serve-4bit: " +
+        "needs ~12.43 GB, more than --max-resident-mem 11.84 GB on its own. Raise the cap.\"," +
+        "\"code\":\"out_of_memory\"}}", 400, "/v1/load-model");
+    Check("load refusal classified, not canvas OOM",
+        refusal.LoadRefusal && !refusal.Memory);
+    Check("load refusal plain wording",
+        refusal.Message.Contains("memory-cap configuration problem") &&
+        refusal.Message.Contains("did not retry at a smaller size") &&
+        refusal.Message.Contains("12.43 GB"));
+    var canvasOom = PanGenMac.Engine.ErrorFrom(
+        "{\"error\":{\"message\":\"out of memory during denoise\",\"code\":\"out_of_memory\"}}",
+        400, "the image request");
+    Check("canvas OOM still signals Safe retry",
+        canvasOom.Memory && !canvasOom.LoadRefusal);
+}
+
 Console.WriteLine($"{passed} passed, {failed.Count} failed");
 foreach (var f in failed.Take(40)) Console.WriteLine("FAIL " + f);
 return failed.Count == 0 ? 0 : 1;
+
+sealed class FakeDownloadHandler(byte[] payload, bool rangeUnsupported = false)
+    : HttpMessageHandler
+{
+    public readonly List<(string Method, long? From, long? To)> Requests = new();
+    private readonly object _lock = new();
+    protected override Task<HttpResponseMessage> SendAsync(
+        HttpRequestMessage req, CancellationToken ct)
+    {
+        var range = req.Headers.Range?.Ranges.FirstOrDefault();
+        lock (_lock) Requests.Add((req.Method.Method, range?.From, range?.To));
+        var resp = new HttpResponseMessage(HttpStatusCode.OK);
+        resp.Headers.ETag = new System.Net.Http.Headers.EntityTagHeaderValue("\"abc\"");
+        if (req.Method == HttpMethod.Head)
+        {
+            resp.Content = new ByteArrayContent(Array.Empty<byte>());
+            resp.Content.Headers.ContentLength = payload.Length;
+            return Task.FromResult(resp);
+        }
+        if (range is null)
+        {
+            resp.Content = new ByteArrayContent(payload);
+            return Task.FromResult(resp);
+        }
+        if (rangeUnsupported && range.To is not null)
+        {
+            // Segment request answered 200: Range not honoured.
+            resp.Content = new ByteArrayContent(payload);
+            return Task.FromResult(resp);
+        }
+        var from = range.From ?? 0;
+        var to = Math.Min(range.To ?? payload.Length - 1, payload.Length - 1);
+        resp.StatusCode = HttpStatusCode.PartialContent;
+        resp.Content = new ByteArrayContent(payload[(int)from..(int)(to + 1)]);
+        resp.Content.Headers.ContentRange =
+            new System.Net.Http.Headers.ContentRangeHeaderValue(from, to, payload.Length);
+        return Task.FromResult(resp);
+    }
+}
+
+
+sealed class StubHandler(HttpStatusCode code, string body) : HttpMessageHandler
+{
+    public bool SawAuth;
+    protected override Task<HttpResponseMessage> SendAsync(
+        HttpRequestMessage req, CancellationToken ct)
+    {
+        SawAuth = req.Headers.Authorization is not null;
+        return Task.FromResult(new HttpResponseMessage(code)
+        {
+            Content = new StringContent(body),
+        });
+    }
+}

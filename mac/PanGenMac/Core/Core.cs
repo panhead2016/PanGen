@@ -5,7 +5,7 @@ namespace PanGenMac.Core;
 
 public static class PanGenVersion
 {
-    public const string Version = "2.0-beta.1";
+    public const string Version = "2.0-beta.2";
     public const string Product = "PanGen for Mac";
     public const string Publisher = "Panhead Industries";
     public const string Untested = "UNTESTED ON REAL MAC HARDWARE";
@@ -406,7 +406,7 @@ public sealed class ProgressTracker
         _passStarted = _started;
     }
 
-    public int TotalPasses { get; }
+    public int TotalPasses { get; private set; }
     public int CompletedPasses { get; private set; }
     public State Status { get; private set; } = State.Running;
     public string Phase { get; private set; } = "Starting";
@@ -429,7 +429,7 @@ public sealed class ProgressTracker
             var fraction = 0.0;
             if (HasStepFeed && Step is { } s && StepTotal is { } t && t > 0)
                 fraction = Math.Clamp((double)s / t, 0, 1);
-            return 100.0 * (CompletedPasses + fraction) / TotalPasses;
+            return Math.Min(100.0, 100.0 * (CompletedPasses + fraction) / TotalPasses);
         }
     }
 
@@ -468,6 +468,15 @@ public sealed class ProgressTracker
         CompletedPasses = Math.Min(TotalPasses, CompletedPasses + 1);
         Step = null; StepTotal = null; HasStepFeed = false;
         _lastStepAt = null; _lastStep = 0; _stepIntervals.Clear();
+    }
+
+    /// Grow the denominator when extra real passes join the job (the
+    /// silent repetition-QC retry). Progress stays honest; the reason
+    /// is never surfaced.
+    public void AddPasses(int extra)
+    {
+        if (Terminal || extra <= 0) return;
+        TotalPasses += extra;
     }
 
     /// ETA only from measured step intervals (at least 2) or finished-pass

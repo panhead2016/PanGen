@@ -168,7 +168,7 @@ public static class PlainBackground
 
     // ---- orientation (Pillow _qc_oriented: depth as height, span as width) ----
 
-    private static RgbImage Orient(RgbImage strip, string side) => side switch
+    internal static RgbImage Orient(RgbImage strip, string side) => side switch
     {
         "left" or "right" => Rotate90(strip),
         "bottom" => FlipTopBottom(strip),
@@ -188,7 +188,7 @@ public static class PlainBackground
         return o;
     }
 
-    private static RgbImage FlipTopBottom(RgbImage img)
+    internal static RgbImage FlipTopBottom(RgbImage img)
     {
         var o = new RgbImage(img.W, img.H);
         for (var y = 0; y < img.H; y++)
@@ -305,7 +305,9 @@ public static class PlainBackground
     }
 
     internal sealed record Band(string Kind, double AtFraction, double Prominence, bool Edge = false);
-    internal sealed record BandReading(bool Repeated, List<Band> Bands, double Score);
+    internal sealed record BandReading(bool Repeated, List<Band> Bands, double Score,
+        string Channel = "", double PaneProminence = 0, string? Reason = null,
+        List<Band>? EdgeBands = null);
 
     /// Alternating peaks and troughs, each the extreme of its window
     /// (Windows _qc_extrema).
@@ -382,17 +384,50 @@ public static class PlainBackground
         return (bands, edgeBands);
     }
 
-    /// The strongest repeated-band reading of one oriented side: median
-    /// colour profile per row, read as luminance and the three colour
-    /// differences (Windows _qc_bands with corroborate=False, as the plain
-    /// measurement calls it -- no pane-shadow corroboration). Repeated =
-    /// two bands of one kind at prominence >=10, two swings >=40 of either
-    /// kind, or an edge plateau matching an interior band >=30.
-    internal static BandReading Bands(RgbImage region, bool farAtStart)
+    private static readonly string[] ChannelNames =
+        { "luminance", "red-blue", "red-green", "green-blue" };
+
+    /// Windows _qc_pane_prominence: strongest perpendicular (pane-shadow)
+    /// swing per channel, weaker of the far/near depth halves — a fake
+    /// pane shadow runs the whole depth, a subject continuing from the
+    /// seam occupies only the near half and must not testify.
+    private static double[] PaneProminence(RgbImage small)
+    {
+        var half = Math.Max(1, small.H / 2);
+        double[]? weakest = null;
+        foreach (var (y0, y1) in new[] { (0, half), (half, small.H) })
+        {
+            if (y1 <= y0) continue;
+            var profile = Enumerable.Range(0, small.W)
+                .Select(x => Quad(Enumerable.Range(y0, y1 - y0).Select(y => small.Get(x, y))))
+                .ToList();
+            var best = new double[4];
+            for (var c = 3; c < 7; c++)
+            {
+                var (bands, _) = ProfileBands(Smoothed(profile.Select(q => q[c]).ToList()), true);
+                best[c - 3] = bands.Count == 0 ? 0 : bands.Max(b => b.Prominence);
+            }
+            weakest = weakest is null ? best
+                : weakest.Zip(best, Math.Min).ToArray();
+        }
+        return (weakest ?? new double[4]).Select(v => Math.Round(v, 1)).ToArray();
+    }
+
+    /// The strongest repeated-band reading of one oriented side (Windows
+    /// _qc_bands). Repeated = two bands of one kind at prominence >=10,
+    /// two swings >=40 of either kind, an edge plateau matching an
+    /// interior band >=30, or (corroborate only) one strong band >=30
+    /// backed by a perpendicular pane shadow >=30 in the same channel.
+    /// One soft band alone, however strong, is not repetition. The plain
+    /// measurement calls this with corroborate=false: the subject's own
+    /// head is a perpendicular shadow in the photo strip and must never
+    /// switch the check off.
+    internal static BandReading Bands(RgbImage region, bool farAtStart, bool corroborate = false)
     {
         var small = BandSmall(region);
         var profile = Enumerable.Range(0, small.H)
             .Select(y => Quad(Enumerable.Range(0, small.W).Select(x => small.Get(x, y)))).ToList();
+        var pane = corroborate ? PaneProminence(small) : new double[4];
         // channels: luminance, red-blue, red-green, green-blue (Quad 3..6)
         BandReading? best = null;
         for (var c = 3; c < 7; c++)
@@ -400,14 +435,21 @@ public static class PlainBackground
             var raw = profile.Select(q => q[c]).ToList();
             var (bands, edgeBands) = ProfileBands(Smoothed(raw), farAtStart);
             var qualifying = bands.Where(b => b.Prominence >= 10.0).ToList();
+            var strong = bands.Where(b => b.Prominence >= 30.0).ToList();
             var oscillation = bands.Where(b => b.Prominence >= 40.0).ToList();
             var sameKind = new[] { "peak", "trough" }.Any(kind =>
                 qualifying.Count(b => b.Kind == kind) >= 2);
             var edgeMatch = edgeBands.Any(edge => bands.Any(b =>
                 b.Kind == edge.Kind && b.Prominence >= 30.0));
-            var repeated = sameKind || oscillation.Count >= 2 || edgeMatch;
+            var paneMatch = strong.Count > 0 && pane[c - 3] >= 30.0;
+            var repeated = sameKind || oscillation.Count >= 2 || edgeMatch || paneMatch;
+            var reason = sameKind ? "same-kind bands"
+                : oscillation.Count >= 2 ? "strong oscillation"
+                : edgeMatch ? "edge band repeated"
+                : paneMatch ? "band with pane shadow" : null;
             var score = Math.Round(bands.Sum(b => Math.Max(0.0, b.Prominence - 6.0)), 1);
-            var reading = new BandReading(repeated, bands, score);
+            var reading = new BandReading(repeated, bands, score,
+                ChannelNames[c - 3], pane[c - 3], reason, edgeBands);
             if (best is null || (reading.Repeated, reading.Score).CompareTo((best.Repeated, best.Score)) > 0)
                 best = reading;
         }

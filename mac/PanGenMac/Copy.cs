@@ -20,7 +20,7 @@ public static class Copy
 
         © Panhead Industries. All rights reserved, and several lefts too.
 
-        No account, no telemetry, no updater: PanGen never checks for updates and never phones home. The only network traffic is the downloads you press in Models (the pinned mlx-serve engine and the models you choose), straight from GitHub and Hugging Face.
+        No account, no telemetry. PanGen checks GitHub once on launch for a newer Mac beta only (mac-v* pre-releases — never the Windows release; turn it off in Settings), and otherwise the only network traffic is the downloads you press in Models (the pinned mlx-serve engine and the models you choose), straight from GitHub and Hugging Face. An update ZIP is verified by exact size and SHA-256 before PanGen.app is replaced in place; models, output, History and settings are never touched by an update.
 
         The serious bit — third-party models and software stay their owners', under their own licences. panhead2016 does not own them, Panhead Industries does not own them, and the skillet has been formally advised not to claim otherwise:
 
@@ -63,15 +63,15 @@ public static class Copy
         Plain high-quality Lanczos resize, labelled as exactly that, including the inspector's Upscale 2x button. mlx-serve has no AI upscale endpoint (no Remacri), and PanGen does not fake one. This is the biggest Mac-vs-Windows gap and it is not hidden.
 
         NOT IN THIS BETA (MAC VS WINDOWS, PLAINLY)
-        No AI upscale (Lanczos only). No masks, no Fill, no Paint. No Cut out a logo, no Remove background. No updater. ZIP only — no DMG, no notarization, so Gatekeeper will have opinions on first launch. Stages generate at about 1 MP, weights are 4-bit, and the queue does not restore after quitting (finished files are already saved, and the results grid restores them).
+        No AI upscale (Lanczos only). No masks, no Fill, no Paint. No Cut out a logo, no Remove background. ZIP only — no DMG, no notarization, so Gatekeeper will have opinions on first launch (the in-app updater removes the quarantine flag from its own digest-verified bundle only). Stages generate at about 1 MP and weights are 4-bit.
 
         BATCH, OUTPUT, HISTORY
-        Drop a folder and photos run one at a time in queue order. One bad photo is named and skipped; the batch continues. Cancel keeps finished files. Originals are never touched. Everything out is PNG, with a .json sidecar saying what actually ran.
+        Drop a folder and photos run one at a time in queue order. One bad photo is named and skipped; the batch continues, and Retry failed re-runs just the failures. Pause waits between photos (the pass already generating finishes). The queue restores after quitting — paths only, originals are never copied. Cancel keeps finished files. Everything out is PNG, with a .json sidecar saying what actually ran. History can rerun a job's settings (add the original photo again — History never copies it) and delete entries, with or without the file.
 
         The output folder button over the results grid (and Settings) shows where new images go. Changing it never moves or deletes old images. If a saved custom folder goes missing (a disconnected drive), PanGen refuses to recreate it or write anywhere else until you change it or reset. History remembers which folder each result is really in; the original photo is never copied anywhere, only its name.
 
         DOWNLOADS
-        Engine about 98 MB. Qwen 11.21 GB — yes, that big — plus the 159 MB outpaint LoRA, behind the Qwen Research License checkbox. Qwen covers Wallpaper and Best-quality Edit/Create. Klein 4.62 GB, optional, for fast Edit/Create. Downloads resume from the bytes on disk, show real speed, and are checksum-verified before anything is installed. This beta downloads on one connection, so the big model takes a while. Models live in Application Support and are not re-downloaded on relaunch.
+        Engine about 98 MB. Qwen 11.21 GB — yes, that big — plus the 159 MB outpaint LoRA, behind the Qwen Research License checkbox. Qwen covers Wallpaper and Best-quality Edit/Create. Klein 4.62 GB, optional, for fast Edit/Create. Downloads run in 64 MiB segments over up to 12 connections (a single stream is throttled hard), resume from the bytes on disk — including a partial an older single-stream beta started, which is kept as the prefix and never fetched again — show real speed and ETA, and are checksum-verified before anything is installed. Models live in Application Support and are not re-downloaded on relaunch.
 
         PROGRESS
         Real steps from the engine only, no invented percentages. When a job fails, is cancelled or stops, the bar stops with it and the real message stays on screen.

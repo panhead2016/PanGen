@@ -7,10 +7,10 @@
     <AssemblyName>PanGen</AssemblyName>
     <RootNamespace>PanGenMac</RootNamespace>
     <Version>2.0.0</Version>
-    <InformationalVersion>2.0-beta.1</InformationalVersion>
+    <InformationalVersion>2.0-beta.2</InformationalVersion>
     <Company>Panhead Industries</Company>
     <Product>PanGen for Mac</Product>
-    <Description>PanGen for Mac 2.0-beta.1 - local image studio. UNTESTED ON REAL MAC HARDWARE.</Description>
+    <Description>PanGen for Mac 2.0-beta.2 - local image studio. UNTESTED ON REAL MAC HARDWARE.</Description>
   </PropertyGroup>
   <ItemGroup>
     <PackageReference Include="Avalonia" Version="11.2.8" />

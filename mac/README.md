@@ -1,6 +1,6 @@
 # PanGen for Mac
 
-**2.0-beta.1 — matches the Windows 2.0 D2 layout.** Cross-built on Linux
+**2.0-beta.2 — segmented downloads, auto-updater, engine memory-cap fix.** Cross-built on Linux
 (.NET 8 + Avalonia 11.2.8, osx-arm64 self-contained single-file publish,
 hand-assembled `.app`, rcodesign ad-hoc signature, ZIP only — no DMG,
 no notarization, no CI launch test). 1.0-beta.1 launched on a real Mac
@@ -56,9 +56,19 @@ Models are never bundled.
 ## What's out, plainly
 
 Mask/Fill repair, Paint, AI upscale (Upscale is Lanczos, labelled),
-Cut out a logo / Remove background, 1.75 MP canvases, an updater,
-segmented parallel downloads (one connection, real speed shown), DMG,
+Cut out a logo / Remove background, 1.75 MP canvases, DMG,
 notarization.
+
+New in 2.0-beta.2: downloads in 64 MiB segments over up to 12
+connections, resuming a beta.1 single-stream partial as the prefix
+(no byte refetched); a Mac-only auto-updater (mac-v* pre-releases,
+digest-verified ZIP, in-place PanGen.app swap, Application Support
+untouched, quarantine stripped from the verified bundle only); an
+explicit --max-resident-mem cap per RAM tier (14336MB on 16 GB —
+the automatic low-memory cap of 11.84 GB was below Qwen's 12.43 GB
+estimate and refused every load on a real Mac); History
+rerun/delete; queue restore + pause + retry-failed; silent
+repetition-QC retry (one, never surfaced); paste hardening.
 
 Port differences from Windows, stated in code and sidecars: Gaussian blur
 is a three-box approximation by sigma (not byte-exact Pillow), grain is

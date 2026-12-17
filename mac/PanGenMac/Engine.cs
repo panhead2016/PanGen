@@ -57,10 +57,16 @@ public sealed record MacInfo(string Chip, long RamBytes, string MacOsVersion, st
     }
 }
 
-public sealed class EngineException(string message, bool memory = false, bool gpuLost = false) : Exception(message)
+public sealed class EngineException(string message, bool memory = false, bool gpuLost = false,
+    bool loadRefusal = false) : Exception(message)
 {
+    /// Canvas/activation out-of-memory: a smaller (Safe) canvas may fit.
     public bool Memory { get; } = memory;
     public bool GpuLost { get; } = gpuLost;
+    /// The engine refused to LOAD the model (resident-memory cap below
+    /// the model's own size). Not a canvas problem: retrying smaller
+    /// burns minutes on the same refusal, so callers must not.
+    public bool LoadRefusal { get; } = loadRefusal;
 }
 
 /// Private loopback mlx-serve v26.12.4. One process, one resident model,
@@ -70,6 +76,7 @@ public sealed class EngineException(string message, bool memory = false, bool gp
 /// and PanGen never sends them pretending otherwise.
 public sealed class Engine : IDisposable
 {
+    private readonly MacInfo _mac = MacInfo.Detect();
     private Process? _process;
     private HttpClient? _http;
     private int _port;
@@ -140,14 +147,22 @@ public sealed class Engine : IDisposable
             "--port", _port.ToString(),
             "--strict-model-ids",
             "--max-resident-models", "1",
+            // Explicit cap, always: the automatic low-memory cap on a
+            // 16 GB Mac (11.84 GB) is below Qwen's own estimated size
+            // (12.43 GB) and refused every load on a real Mac. See
+            // EngineMemory for the per-RAM tiers and the arithmetic.
+            "--max-resident-mem", EngineMemory.CapArgument(_mac.RamBytes),
             "--no-w8a8",
             "--no-plugins",
             "--log-level", "info",
             "--log-file", EngineLogPath,
         }) psi.ArgumentList.Add(a);
-        psi.Environment["MLXSERVE_LOWMEM"] = "1";
+        var lowMem = EngineMemory.LowMemory(_mac.RamBytes);
+        psi.Environment["MLXSERVE_LOWMEM"] = lowMem ? "1" : "0";
         Log.Write($"Starting mlx-serve {PanGenVersion.EngineVersion} on 127.0.0.1:{_port} " +
-                  "(MLXSERVE_LOWMEM=1, one resident model, strict IDs, no w8a8, no plugins)");
+                  $"(MLXSERVE_LOWMEM={(lowMem ? "1" : "0")}, one resident model, " +
+                  $"--max-resident-mem {EngineMemory.CapArgument(_mac.RamBytes)} " +
+                  $"for {_mac.RamBytes / 1073741824.0:0.#} GiB RAM, strict IDs, no w8a8, no plugins)");
         status("Starting the mlx-serve engine…");
         _process = Process.Start(psi) ?? throw new EngineException("The engine process would not start.");
         _process.OutputDataReceived += (_, e) => { if (e.Data is not null) Log.Write("[engine] " + e.Data); };
@@ -216,8 +231,24 @@ public sealed class Engine : IDisposable
         catch { /* keep the raw body */ }
         if (message.Length > 600) message = message[..600] + "…";
         var gpu = message.Contains("gpu context lost", StringComparison.OrdinalIgnoreCase);
+        if (IsLoadRefusal(message))
+            return new EngineException(LoadRefusalMessage(message), loadRefusal: true);
         return new EngineException($"The engine refused {what} (HTTP {status}): {message}", memory, gpu);
     }
+
+    /// A load refusal is the resident-memory cap sitting below the
+    /// model's own size — a configuration problem, never a canvas one.
+    internal static bool IsLoadRefusal(string message) =>
+        message.Contains("Refusing to load", StringComparison.OrdinalIgnoreCase) ||
+        message.Contains("--max-resident-mem", StringComparison.OrdinalIgnoreCase) ||
+        message.Contains("max_resident_mem", StringComparison.OrdinalIgnoreCase);
+
+    internal static string LoadRefusalMessage(string engineMessage) =>
+        "The engine refused to load the model: " + engineMessage.Trim() +
+        " This is a memory-cap configuration problem, not your photo or the canvas size, " +
+        "so PanGen did not retry at a smaller size — that would hit the same refusal. " +
+        "Qwen needs a 16 GB Mac; on a smaller Mac use Klein (Best quality off) for Edit/Create. " +
+        "If this Mac has 16 GB or more, this is a PanGen bug: send Models → Copy diagnostics.";
 
     public async Task<string> EnsureModel(string modelDir, string label, Action<string> status, CancellationToken ct)
     {
@@ -293,6 +324,8 @@ public sealed class Engine : IDisposable
                         return DecodeResult(root.GetProperty("data")[0].GetProperty("b64_json").GetString()!, expected);
                     case "error":
                         var message = root.TryGetProperty("message", out var m) ? m.GetString() : "unknown engine error";
+                        if (message is not null && IsLoadRefusal(message))
+                            throw new EngineException(LoadRefusalMessage(message), loadRefusal: true);
                         var memory = root.TryGetProperty("code", out var c) && c.GetString() == "out_of_memory";
                         throw new EngineException($"The engine failed the image job: {message}", memory,
                             (message ?? "").Contains("gpu context lost", StringComparison.OrdinalIgnoreCase));
