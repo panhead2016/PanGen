@@ -272,10 +272,18 @@ public sealed class SplashForm : Form
             if (!Launcher.PortOpen(Logic.ComfyPort))
             {
                 Status("Starting ComfyUI on your GPU… (first start can take a minute)");
+                // No console window at all (2.0.1): not even a
+                // minimized one on the taskbar.  ComfyUI's output is
+                // pumped into PanGen's own log instead, so a failed
+                // start is still diagnosable from logs\launcher.log.
+                // Shutdown never needed the window: StopComfyAsync
+                // tries CloseMainWindow, gets false, and kills the
+                // proven process tree exactly as before.
                 var psi = new ProcessStartInfo(python)
                 {
-                    WorkingDirectory = comfy, UseShellExecute = true,
-                    WindowStyle = ProcessWindowStyle.Minimized,
+                    WorkingDirectory = comfy, UseShellExecute = false,
+                    CreateNoWindow = true,
+                    RedirectStandardOutput = true, RedirectStandardError = true,
                 };
                 // The script by absolute path, so a later launch (or
                 // this one's close, after a crash) can prove this
@@ -285,9 +293,19 @@ public sealed class SplashForm : Form
                 args.AddRange(Logic.ComfyVramArgs(profile));
                 foreach (var a in args) psi.ArgumentList.Add(a);
                 _cts.Token.ThrowIfCancellationRequested();
-                _processes.TrackComfy(Process.Start(psi));
+                var comfyProcess = Process.Start(psi);
+                if (comfyProcess != null)
+                {
+                    comfyProcess.OutputDataReceived += (_, e) =>
+                    { if (e.Data != null) _log.Write("ComfyUI: " + e.Data); };
+                    comfyProcess.ErrorDataReceived += (_, e) =>
+                    { if (e.Data != null) _log.Write("ComfyUI: " + e.Data); };
+                    comfyProcess.BeginOutputReadLine();
+                    comfyProcess.BeginErrorReadLine();
+                }
+                _processes.TrackComfy(comfyProcess);
                 await WaitForAsync(() => Launcher.PortOpen(Logic.ComfyPort), TimeSpan.FromMinutes(5),
-                    "ComfyUI did not start within 5 minutes. Check its minimized window — an out-of-date Nvidia driver is the usual cause.",
+                    "ComfyUI did not start within 5 minutes. Its output is in logs\\launcher.log — an out-of-date Nvidia driver is the usual cause.",
                     _cts.Token);
             }
             else

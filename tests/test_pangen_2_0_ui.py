@@ -288,6 +288,29 @@ class PanGen20(unittest.TestCase):
         self.assertEqual(consts["WALLPAPER_MODEL_ORDER"]["16gb"][0],
                          "qwen_v2_training_prompt")
 
+    def test_comfyui_has_no_window(self):
+        # 2.0.1: ComfyUI starts with no console window at all --
+        # not even a minimized taskbar button.  Its output is
+        # pumped into PanGen's own log (logs\launcher.log) so a
+        # failed start is still diagnosable, and the timeout
+        # message points at the log instead of a window that no
+        # longer exists.  Shutdown never needed the window:
+        # StopComfyAsync already falls back to a process-tree kill
+        # when CloseMainWindow finds nothing to close.
+        launcher = self.read("windows/Launcher.cs")
+        self.assertIn("WorkingDirectory = comfy, UseShellExecute = false", launcher)
+        self.assertIn("CreateNoWindow = true", launcher)
+        self.assertIn("RedirectStandardOutput = true, RedirectStandardError = true", launcher)
+        self.assertIn('_log.Write("ComfyUI: " + e.Data)', launcher)
+        self.assertIn("BeginOutputReadLine()", launcher)
+        self.assertIn("BeginErrorReadLine()", launcher)
+        self.assertNotIn("ProcessWindowStyle.Minimized", launcher)
+        self.assertNotIn("Check its minimized window", launcher)
+        self.assertIn(r"Its output is in logs\\launcher.log", launcher)
+        lifecycle = self.read("windows/BackendLifecycle.cs")
+        self.assertIn("process.Kill(entireProcessTree: true)", lifecycle)
+        self.assertIn("process.CloseMainWindow()", lifecycle)
+
     def test_no_run_headings(self):
         # 2026-12-18: the run heading rows ("Wallpaper · prompt...",
         # "Upscale · (no prompt needed)", "Batch · N photos...") are

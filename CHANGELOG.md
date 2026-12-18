@@ -641,6 +641,7 @@ A bug-fix release, and the first one the auto-updater will offer to existing 2.0
 - **Saved prompts change only the prompt words:** applying a saved prompt used to restore everything it was saved with — model, size, seed, the lot — silently moving settings you had deliberately changed since. It now changes only the prompt text; the record still stores its settings, and History Rerun (a different feature) still restores full settings as it always has.
 
 ### Fixed
+- **ComfyUI's console window is gone:** it used to sit minimized on the taskbar for as long as PanGen ran. It now starts with no window at all; its output goes to logs\launcher.log instead, so a failed start is still diagnosable (the startup timeout message points there now). Closing PanGen still stops ComfyUI the same way — the shutdown already fell back to stopping its process tree when there was no window to close.
 - The text heading rows that each run used to add to the Results list ("Wallpaper · …", "Upscale · (no prompt needed)", "Batch · N photos to run…") are gone. They piled up at the bottom of the list as a log nobody read, and adding one scrolled the view down to it — away from the newest picture at the top — so a batch meant scrolling back up after every run. Results now hold pictures and progress tiles only, newest first, and nothing scrolls the view away from the top.
 - A batch failure banner now appears at the top of the list, where the newest card stands, instead of at the bottom (still capped like the cards, oldest trimmed first).
 
