@@ -3,9 +3,9 @@ ROOT = pathlib.Path(__file__).resolve().parents[1]
 class PanGen20(unittest.TestCase):
     def read(self, p): return (ROOT/p).read_text()
     def test_version(self):
-        self.assertIn('Version = "2.0.2"', self.read("windows/Logic.cs"))
-        self.assertIn('VERSION = "2.0.2"', self.read("app/wallpaper_app.py"))
-        self.assertIn('VERSION="2.0.2"', self.read("windows/build.sh"))
+        self.assertIn('Version = "2.0.3"', self.read("windows/Logic.cs"))
+        self.assertIn('VERSION = "2.0.3"', self.read("app/wallpaper_app.py"))
+        self.assertIn('VERSION="2.0.3"', self.read("windows/build.sh"))
     def test_ui_spec(self):
         app = self.read("windows/NativeApp.cs"); ui = self.read("windows/Native20.cs")
         for s in ["Cut out a logo","Drop an image or a whole folder here",
@@ -350,6 +350,96 @@ class PanGen20(unittest.TestCase):
         self.assertIn("_lockSnapshot", lock)
         layout = app.split("private void LayoutComposerCore()")[1].split("private readonly List<(Label Label, Control Field")[0]
         self.assertIn("ApplyRunningLock();", layout)
+
+    def test_delete_all_button(self):
+        # 2.0.3: a Delete all button in the Results header, next to
+        # Favorites.  It previews the scope (count + folder) from the
+        # backend, confirms with the stakes named and No as the
+        # default, then deletes through /delete-all -- the backend
+        # route that walks the folder through delete_result() itself.
+        # The running guard is the shared MutationBlock, the batch
+        # scrub is the single Delete's, and the outcome line reports
+        # deleted and kept counts.
+        app = self.read("windows/NativeApp.cs")
+        self.assertIn('NativeUi.Button("Delete all", danger: true)', app)
+        self.assertIn("_deleteAll.Click += async (_, _) => await DeleteAllResultsAsync();", app)
+        self.assertIn("_deleteAll.SetBounds(", app)
+        handler = app.split("private async Task DeleteAllResultsAsync()")[1]
+        handler = handler.split("private async Task CompareAsync")[0]
+        self.assertIn("MutationBlock()", handler)
+        self.assertIn('"/delete-all"', handler)
+        self.assertIn('["preview"] = true', handler)
+        self.assertIn("NativeDelete.AllConfirmText(count, rows, folder)", handler)
+        self.assertIn("MessageBoxDefaultButton.Button2", handler)
+        self.assertIn("NativeDelete.AllDeletedNames(answer)", handler)
+        self.assertIn("NativeDelete.AllRemovedIds(answer)", handler)
+        self.assertIn("NativeDelete.ScrubBatch(_batch, n)", handler)
+        self.assertIn("NativeDelete.AllOutcomeText(", handler)
+        self.assertIn("Nothing to delete", handler)
+        logic = self.read("windows/NativeLogic.cs")
+        for name in ["AllConfirmText", "AllDeletedNames", "AllRemovedIds",
+                     "AllOutcomeText"]:
+            self.assertIn(name, logic)
+        backend = self.read("app/wallpaper_app.py")
+        self.assertIn("def delete_all_results(", backend)
+        self.assertIn('"/delete-all"', backend)
+        # One delete path only: Delete all goes through
+        # delete_result() per file, never a second deleter.
+        body = backend.split("def delete_all_results(")[1]
+        body = body.split("def load_presets(")[0]
+        self.assertIn("delete_result(name, entry_id", body)
+
+    def test_viewer_wheel_zoom(self):
+        # 2.0.3: the full-size viewer zooms with the mouse wheel,
+        # from the full-resolution file it already loads.  The
+        # canvas is its own control (the card preview stays
+        # fit-only), the math is NativeViewerZoom, a fresh viewer
+        # starts at fit, and the wheel is handled on the canvas so
+        # it cannot scroll the Results behind the dialog.
+        app = self.read("windows/NativeApp.cs")
+        self.assertIn("new NativeViewerCanvas", app)
+        viewer = app.split("private void ShowFullSize")[1]
+        viewer = viewer.split("private sealed class DropPanel")[0]
+        self.assertIn("pic.SetImage(bmp)", viewer)
+        self.assertIn("OutputAsync(file)", viewer)
+        dialogs = self.read("windows/NativeDialogs.cs")
+        self.assertIn("class NativeViewerCanvas", dialogs)
+        canvas = dialogs.split("class NativeViewerCanvas")[1]
+        canvas = canvas.split("public static class NativeLimits")[0]
+        self.assertIn("OnMouseWheel", canvas)
+        self.assertIn("NativeViewerZoom.Wheel(Zoom, e.Delta)", canvas)
+        self.assertIn("OnMouseDoubleClick", canvas)
+        self.assertIn("NativeViewerZoom.Toggle(", canvas)
+        self.assertIn("NativeViewerZoom.ClampPan(", canvas)
+        # Reset on open: a new image starts at fit, pan zeroed.
+        self.assertIn("Zoom = 1; _tx = 0; _ty = 0;", canvas)
+        self.assertIn("Cursors.Hand", canvas)
+        logic = self.read("windows/NativeLogic.cs")
+        for name in ["NativeViewerZoom", "Wheel", "ZoomAt", "ClampPan", "Toggle"]:
+            self.assertIn(name, logic)
+        self.assertIn("public const double Max = 8;", logic)
+
+    def test_trio_button(self):
+        # 2.0.3: one click in the Also make area sets the trio on
+        # the controls (Size = iPhone, iPad + Ultrawide ticked,
+        # Mac unticked) and presses Generate -- the visible state
+        # is the payload, both from the same NativePayload
+        # constants, and BatchOutputs expands them to exactly the
+        # three sizes.
+        app = self.read("windows/NativeApp.cs")
+        self.assertIn('NativeUi.Button("iPhone + iPad + Ultrawide")', app)
+        self.assertIn("_trioButton.Click += async (_, _) => await GenerateTrioAsync();", app)
+        self.assertIn("_trioButton.Visible = also;", app)
+        self.assertIn("_trioButton.SetBounds(0, y, width, D(68))", app)
+        handler = app.split("private async Task GenerateTrioAsync()")[1]
+        handler = handler.split("private async Task GenerateAsync")[0]
+        self.assertIn("if (_running || _generateStarting) return;", handler)
+        self.assertIn("SelectKey(_output, NativePayload.TrioPrimary)", handler)
+        self.assertIn("NativePayload.TrioAlsoMake.Contains(key)", handler)
+        self.assertIn("await GenerateAsync(onlyFailed: false);", handler)
+        logic = self.read("windows/NativeLogic.cs")
+        self.assertIn('TrioPrimary = "iphone"', logic)
+        self.assertIn('TrioAlsoMake = { "ipad", "ultrawide" }', logic)
 
     def test_docs(self):
         self.assertIn("# PanGen 2.0", self.read("README.md"))

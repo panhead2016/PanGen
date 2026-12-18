@@ -1,6 +1,6 @@
-# PanGen 2.0.2
+# PanGen 2.0.3
 
-Version 2.0.2.
+Version 2.0.3.
 
 One local workspace to **edit, create, extend, paint an area, AI-upscale,
 remove a background, and batch-generate** images on your own PC through
@@ -121,7 +121,7 @@ again. More in [Troubleshooting](#troubleshooting) below.
 
 ## The program
 
-Run **`PanGen-Setup-2.0.2.exe`** to install or add models, then start
+Run **`PanGen-Setup-2.0.3.exe`** to install or add models, then start
 **`PanGen.exe`**. It is **its own native Windows app** — a real
 program window, with no browser, no web page, and no browser engine
 inside it. Behind the scenes it starts ComfyUI (minimised, so its log is
@@ -147,7 +147,7 @@ stable Setup and update mode both refuse an AMD beta folder (amd-* profile
 or a beta version registered for that exact folder).
 
 PanGen was called Local Generator before 2026-12-14. Point
-**PanGen-Setup-2.0.2.exe** at the same folder (an old AppData install is also
+**PanGen-Setup-2.0.3.exe** at the same folder (an old AppData install is also
 detected and reused in place): `install.json`, ComfyUI, models,
 downloads, output and `app-data/` (history, saved prompts, batch queue)
 all stay where they are and finished models are skipped at exact size.
@@ -271,8 +271,11 @@ before exists), **Open folder**, **Save a copy**, **Use as next input**
 and **···** stay on every tile; ··· holds Make another size, Edit this,
 Favorite, Set as wallpaper, Copy image, any logo intermediate or
 best-effort transparent save, Details and Delete. Clicking the picture
-opens it full-size with details underneath. No inspector, no
-right-click menu. The whole program is cast iron and amber.
+opens it full-size with details underneath; there, the mouse wheel
+zooms in on the picture (from the full-resolution file, up to 8x fit),
+drag pans while zoomed, and double-click switches between fit and
+100%. No inspector, no right-click menu. The whole program is cast
+iron and amber.
 
 PNG, JPG, WebP, BMP, GIF and TIFF sources all preview as the actual
 picture — in the image area, batch queue, Paint area, and before/after.
@@ -342,7 +345,10 @@ folder**. A queue appears in the same workspace — no separate tab — sorted
 by name, with thumbnails, remove, move up/down, add more, and clear. One
 prompt, task, and output size applies to all of them. Candidates means
 candidates per image, and an Extend batch can also make extra fixed frames
-per photo (for example iPhone + Ultrawide + Mac) from Advanced. Edit
+per photo (for example iPhone + Ultrawide + Mac) from Advanced. The
+**iPhone + iPad + Ultrawide** button in that same area does the whole
+setup in one click — Size to iPhone, iPad and Ultrawide ticked, Mac
+unticked, exactly as the composer then shows — and starts the run. Edit
 batches stay original-size, because an edit prompt and a background
 prompt are different things. **Cut out a logo, Upscale and Remove background apply to the
 whole queue** too (done is recorded per tool setting, so a 2x RealESRGAN
@@ -684,14 +690,18 @@ real photo; other tools copy no original, so tweaking those means adding the
 photo again. Clearing History is not a disk clear-out.
 **Delete**, on a result card or in History, asks once and then removes the
 history entry and the actual output PNG (with its sidecar, thumbnail and
-transparent companion or Cut out a logo stage-1 intermediate); **Remove record only** and **Clear history list**
+transparent companion or Cut out a logo stage-1 intermediate); **Delete all**, in the
+Results header, does the same for every result in the current output folder at
+once — one confirmation naming the file count and the folder — and a file that
+will not delete (locked, in use) keeps its card and History entry and is named
+in the outcome line; **Remove record only** and **Clear history list**
 keep the PNGs. Only safe output-folder PNG names can be deleted this way —
 never inputs, models or anything outside `output/`.
 Removing a record or clearing the list never deletes an output PNG. A
 missing JSON file reads as empty; a corrupt one is first preserved beside
 it as a content-hashed `.corrupt-*.bak` backup that later writes do not
 overwrite. Output PNGs, sidecars and JSON writes are atomic, and new
-sidecars/History entries carry PanGen 2.0.2; old entries keep their recorded version.
+sidecars/History entries carry PanGen 2.0.3; old entries keep their recorded version.
 
 **Results pane restore (1.6.2):** opening PanGen puts the latest 60 finished
 images back into the main results pane as working cards, built by the same
@@ -812,7 +822,7 @@ canvases are guarded, solid-background flood fill votes on the whole border
 instead of trusting a subject in one corner, and background cancellation is
 checked before saving. The loopback backend rejects foreign browser origins
 and non-loopback hosts, serves only strict non-hidden output PNGs (no
-traversal or symlinks), and `/health` reports version 2.0.2, build hash,
+traversal or symlinks), and `/health` reports version 2.0.3, build hash,
 profile and startup/current config fingerprints.
 
 ## Licences
@@ -833,7 +843,7 @@ profile and startup/current config fingerprints.
   candidates to 1, and close and reopen PanGen after an OOM. On 8 GB, watch system
   RAM too; heavy disk swapping means close everything else.
 - **A model is missing:** open **Models** in the app and download the pack
-  there, or run `PanGen-Setup-2.0.2.exe` again and turn on the exact
+  there, or run `PanGen-Setup-2.0.3.exe` again and turn on the exact
   toggle the error names. Either way partials resume and finished files
   are skipped at exact size. If a newly downloaded model does not appear
   in the chooser, close and reopen PanGen; a newly installed

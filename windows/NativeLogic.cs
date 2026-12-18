@@ -1409,6 +1409,15 @@ public static class NativePayload
         var a => NativeCatalog.ToolActions.Contains(a) ? a : "original",
     };
 
+    /// The one-click trio (2.0.3): iPhone is the size, iPad and
+    /// Ultrawide ride in Also make, Mac stays out.  The composer
+    /// button writes exactly this onto the Size picker and the
+    /// Also make checks before it presses Generate, so what the
+    /// composer shows is what runs: three sizes per photo, and
+    /// BatchOutputs below expands them to exactly those three.
+    public const string TrioPrimary = "iphone";
+    public static readonly string[] TrioAlsoMake = { "ipad", "ultrawide" };
+
     /// Outputs one batch photo owes, given the server's route.
     public static List<string> BatchOutputs(string routeKind, string? preset, NativeSettings s)
     {
@@ -1974,6 +1983,56 @@ public static class NativeDelete
         + (isCurrentInput
             ? "\r\n\r\nIt is also your current input image, so the input will be cleared."
             : "");
+
+    /// The Delete all confirmation (2.0.3): how many files, in which
+    /// folder, and what else goes with them -- Results, the History
+    /// entries and the stored originals -- said before it happens,
+    /// with the cannot-be-undone plain.  When every file is already
+    /// gone but History rows still point at the folder, the count
+    /// line says that instead of pretending there are files.
+    public static string AllConfirmText(int files, int historyRows, string folder) =>
+        (files > 0
+            ? $"Delete all {files} files in {folder}?\r\n\r\n"
+            : $"No result files are left in {folder}, but {historyRows} History entries still point there.\r\n\r\n")
+        + "This clears Results and removes their History entries and stored originals. It cannot be undone.";
+
+    /// Every file name one Delete all really removed, companions
+    /// included, as the backend lists them in deleted_files.
+    public static List<string> AllDeletedNames(JsonObject? answer)
+    {
+        var names = new List<string>();
+        foreach (var v in (NativeJson.Arr(answer, "deleted_files") ?? new JsonArray())
+                     .OfType<JsonValue>())
+            if (v.TryGetValue<string>(out var name)
+                && !string.IsNullOrWhiteSpace(name) && !names.Contains(name))
+                names.Add(name);
+        return names;
+    }
+
+    /// The History ids one Delete all removed, so the window can
+    /// mark exactly those results gone (a same-named result in
+    /// another folder is a different result and stays).
+    public static List<string> AllRemovedIds(JsonObject? answer)
+    {
+        var ids = new List<string>();
+        foreach (var v in (NativeJson.Arr(answer, "removed_ids") ?? new JsonArray())
+                     .OfType<JsonValue>())
+            if (v.TryGetValue<string>(out var id)
+                && !string.IsNullOrWhiteSpace(id) && !ids.Contains(id))
+                ids.Add(id);
+        return ids;
+    }
+
+    /// The Delete all outcome line: the count and the folder when it
+    /// all went, and when some files would not delete, how many were
+    /// kept -- with the first one's name and reason, never swallowed.
+    public static string AllOutcomeText(int deleted, string folder,
+        int failedCount, string? firstFailure) =>
+        failedCount == 0
+            ? $"Deleted {deleted} files from {folder} and cleared Results."
+            : $"Deleted {deleted} files from {folder}. {failedCount} couldn't be deleted, "
+              + $"so {(failedCount == 1 ? "its result and History entry were" : "their results and History entries were")} kept"
+              + (string.IsNullOrWhiteSpace(firstFailure) ? "." : $" — {firstFailure}");
 
     /// Take every reference to `file` out of the batch: the ZIP list
     /// and each frame's recorded results.  CompletedOutputs and
@@ -2841,6 +2900,52 @@ public static class NativeCompareZoom
             ? zoom * fitWidth / finalWidth * 100 : zoom * 100;
         return Math.Round(percent) + "%";
     }
+}
+
+/// The full-size viewer's zoom (2.0.3), in the compare viewer's
+/// terms: zoom 1 is Fit, the wheel steps it, and pan offsets are
+/// control pixels relative to the fit rectangle, never positive.
+/// The cap is 8x the fit size -- past that a finished file has no
+/// more detail to show.  A fresh viewer always starts at Fit.
+public static class NativeViewerZoom
+{
+    public const double Min = 1;
+    public const double Max = 8;
+
+    public static double Clamp(double zoom) => Math.Clamp(zoom, Min, Max);
+
+    /// One wheel notch multiplies by 1.2, the compare viewer's
+    /// step; fractional deltas from high-resolution wheels scale
+    /// the step instead of being rounded away, so zooming is
+    /// smooth rather than notchy.
+    public static double Wheel(double zoom, int delta) =>
+        Clamp(zoom * Math.Pow(1.2, delta / 120.0));
+
+    /// The pan that keeps the image point under (cx, cy) exactly
+    /// under it across a zoom change; back at Fit the pan is zero.
+    public static (double Tx, double Ty) ZoomAt(
+        double zoom, double newZoom, double fitX, double fitY,
+        double tx, double ty, double cx, double cy, double fitW, double fitH)
+    {
+        double px = (cx - fitX - tx) / zoom, py = (cy - fitY - ty) / zoom;
+        double nx = cx - fitX - px * newZoom, ny = cy - fitY - py * newZoom;
+        if (newZoom <= Min) { nx = 0; ny = 0; }
+        return ClampPan(nx, ny, fitW, fitH, newZoom);
+    }
+
+    /// Pan never shows past the picture's edges: at zoom z the
+    /// picture is z times the fit size, so each offset lives in
+    /// [fit * (1 - z), 0].
+    public static (double Tx, double Ty) ClampPan(
+        double tx, double ty, double fitW, double fitH, double zoom) => (
+        Math.Clamp(tx, fitW * (1 - zoom), 0),
+        Math.Clamp(ty, fitH * (1 - zoom), 0));
+
+    /// Double-click: Fit goes to 100% (one file pixel per screen
+    /// pixel, via the compare viewer's Native), anything zoomed
+    /// goes back to Fit.
+    public static double Toggle(double zoom, double nativeZoom) =>
+        zoom > 1.001 ? Min : Clamp(Math.Max(1, nativeZoom));
 }
 
 /// Truthful batch counts for the queue title and Generate button.

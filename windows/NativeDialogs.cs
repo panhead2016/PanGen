@@ -546,6 +546,155 @@ public sealed class NativeCompareDialog : Form
     }
 }
 
+/// The full-size viewer's picture (2.0.3): the finished file
+/// itself, at fit when the viewer opens.  The mouse wheel zooms
+/// in on the point under the cursor -- from the full-resolution
+/// bitmap, so zooming in really reveals detail -- drag pans
+/// while zoomed, and double-click toggles fit <-> 100%.  The
+/// zoom math is NativeViewerZoom; this control only holds the
+/// state and paints.  The details and Close live outside it and
+/// never move, and the wheel is swallowed here so it can never
+/// scroll the Results list behind the viewer.
+public sealed class NativeViewerCanvas : Control
+{
+    private Bitmap? _image;
+    private bool _transparent;
+    private double _tx, _ty;          // pan, in control pixels, <= 0
+    private bool _dragging;
+    private Point _dragStart;
+    private double _dragTx, _dragTy;
+
+    public double Zoom { get; private set; } = 1;
+
+    public NativeViewerCanvas()
+    {
+        DoubleBuffered = true;
+        BackColor = E1.PictureWell;
+        SetStyle(ControlStyles.ResizeRedraw | ControlStyles.Selectable, true);
+    }
+
+    /// A bitmap this control now owns (the previous one is
+    /// disposed).  A fresh picture always starts at fit:
+    /// reopening the viewer never inherits a zoom.
+    public void SetImage(Bitmap? image)
+    {
+        if (!ReferenceEquals(_image, image)) _image?.Dispose();
+        _image = image;
+        _transparent = image != null && NativeImages.HasTransparency(image);
+        Zoom = 1; _tx = 0; _ty = 0; _dragging = false;
+        UpdateCursor();
+        Invalidate();
+    }
+
+    private RectangleF Fit()
+    {
+        if (_image == null || Width <= 0 || Height <= 0) return RectangleF.Empty;
+        var scale = Math.Min((double)Width / _image.Width, (double)Height / _image.Height);
+        float w = (float)(_image.Width * scale), h = (float)(_image.Height * scale);
+        return new RectangleF((Width - w) / 2, (Height - h) / 2, w, h);
+    }
+
+    private void UpdateCursor() =>
+        Cursor = _dragging ? Cursors.SizeAll
+            : Zoom > 1 ? Cursors.Hand : Cursors.Default;
+
+    public void SetZoom(double zoom, Point? centre)
+    {
+        if (_image == null) return;
+        var fit = Fit();
+        double next = NativeViewerZoom.Clamp(zoom);
+        double cx = centre?.X ?? Width / 2.0, cy = centre?.Y ?? Height / 2.0;
+        (_tx, _ty) = NativeViewerZoom.ZoomAt(Zoom, next,
+            fit.X, fit.Y, _tx, _ty, cx, cy, fit.Width, fit.Height);
+        Zoom = next;
+        UpdateCursor();
+        Invalidate();
+    }
+
+    protected override void OnPaint(PaintEventArgs e)
+    {
+        var g = e.Graphics;
+        PanPaint.FillBackdrop(g, this);
+        PanPaint.Surface(g, ClientRectangle, PanPaint.Scale(this, 6f),
+            BackColor.A > 0 ? BackColor : Theme.Field, null);
+        if (_image == null || ClientSize.Width <= 0 || ClientSize.Height <= 0) return;
+        var fit = Fit();
+        var scene = new RectangleF(
+            fit.X + (float)_tx, fit.Y + (float)_ty,
+            fit.Width * (float)Zoom, fit.Height * (float)Zoom);
+        var oldClip = g.Clip;
+        using (var path = PanPaint.Path(ClientRectangle, PanPaint.Scale(this, 6f))) g.SetClip(path);
+        if (_transparent) NativeImages.DrawCheckerboard(g, Rectangle.Round(scene), Ui.Px(this, 16));
+        g.InterpolationMode = InterpolationMode.HighQualityBicubic;
+        g.PixelOffsetMode = PixelOffsetMode.Half;
+        g.CompositingQuality = CompositingQuality.HighQuality;
+        g.DrawImage(_image, scene);
+        g.Clip = oldClip;
+    }
+
+    protected override void OnMouseWheel(MouseEventArgs e)
+    {
+        // Handled here and never passed on: the wheel zooms this
+        // picture, it does not scroll anything else.
+        if (_image != null)
+            SetZoom(NativeViewerZoom.Wheel(Zoom, e.Delta), e.Location);
+    }
+
+    protected override void OnMouseDown(MouseEventArgs e)
+    {
+        Focus();
+        if (e.Button == MouseButtons.Left && Zoom > 1)
+        {
+            _dragging = true;
+            _dragStart = e.Location; _dragTx = _tx; _dragTy = _ty;
+            UpdateCursor();
+        }
+        base.OnMouseDown(e);
+    }
+
+    protected override void OnMouseMove(MouseEventArgs e)
+    {
+        if (_dragging)
+        {
+            var fit = Fit();
+            (_tx, _ty) = NativeViewerZoom.ClampPan(
+                _dragTx + e.X - _dragStart.X, _dragTy + e.Y - _dragStart.Y,
+                fit.Width, fit.Height, Zoom);
+            Invalidate();
+        }
+        base.OnMouseMove(e);
+    }
+
+    protected override void OnMouseUp(MouseEventArgs e)
+    {
+        if (_dragging) { _dragging = false; UpdateCursor(); }
+        base.OnMouseUp(e);
+    }
+
+    protected override void OnMouseDoubleClick(MouseEventArgs e)
+    {
+        if (_image == null) return;
+        var fit = Fit();
+        SetZoom(NativeViewerZoom.Toggle(Zoom,
+            NativeCompareZoom.Native(fit.Width, _image.Width)), e.Location);
+    }
+
+    protected override void OnResize(EventArgs e)
+    {
+        var fit = Fit();
+        if (fit != RectangleF.Empty)
+            (_tx, _ty) = NativeViewerZoom.ClampPan(_tx, _ty, fit.Width, fit.Height, Zoom);
+        base.OnResize(e);
+    }
+
+    protected override void Dispose(bool disposing)
+    {
+        if (disposing) _image?.Dispose();
+        _image = null;
+        base.Dispose(disposing);
+    }
+}
+
 public static class NativeLimits
 {
     /// Help & limits, About, and Patch notes tabs -- discoverable

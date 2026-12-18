@@ -42,7 +42,7 @@ def _install(root, *names, partial=()):
 
 class CatalogTests(unittest.TestCase):
     def test_version_and_12gb_pack_exact(self):
-        self.assertEqual(w.VERSION, "2.0.2")
+        self.assertEqual(w.VERSION, "2.0.3")
         pack = w.MODEL_PACKS["qwen_edit"]
         self.assertEqual(pack["label"], "Qwen 2.1 Edit (12GB)")
         self.assertEqual(pack["profiles"], ["12gb"])

@@ -61,9 +61,9 @@ COMFY_URL = os.environ.get("COMFYUI_URL", "http://127.0.0.1:8188").rstrip("/")
 HOST = "127.0.0.1"
 PORT = int(os.environ.get("WALLPAPER_APP_PORT", "8765"))
 # The one backend version.  The native program carries the same release
-# as Windows metadata 2.0.2; BACKEND_BUILD below still distinguishes
+# as Windows metadata 2.0.3; BACKEND_BUILD below still distinguishes
 # stale code within a version, because a version string alone cannot.
-VERSION = "2.0.2"
+VERSION = "2.0.3"
 
 # This file's hash, taken once at import.  The launcher hashes the
 # installed app/wallpaper_app.py on disk and compares, so a backend left
@@ -7360,6 +7360,95 @@ def delete_result(name, entry_id=None, output_dir=None, data_dir=None):
         return result
 
 
+def _delete_all_targets(folder, data_dir=None):
+    """The Delete all scope, as (name, history id) pairs.
+
+    Every strict output PNG sitting in `folder`, plus the history
+    rows recorded in this folder whose file is already gone -- Results
+    restores its cards from those rows, so clearing Results means
+    they go too.  Rows recorded in another folder are never in scope,
+    and a same-named file elsewhere is a different result.  An entry
+    with no recorded folder counts as this folder's, exactly the
+    default delete_result() applies when it is aimed at one folder.
+    """
+    entries = _read_json_list(_data_path("history.json", data_dir))
+    by_file = {}
+    rows = 0
+    for entry in entries:
+        name = _safe_output_name(entry.get("file"))
+        if name and _same_folder(_entry_output_dir(entry, folder), folder):
+            rows += 1
+            entry_id = entry.get("id")
+            by_file.setdefault(
+                name, entry_id if isinstance(entry_id, str) and entry_id
+                else None)
+    names = set(by_file)
+    try:
+        children = list(folder.iterdir())
+    except OSError:
+        children = []
+    for child in children:
+        name = _safe_output_name(child.name)
+        if name and child.is_file() and not child.is_symlink():
+            names.add(name)
+    return ([(name, by_file.get(name)) for name in sorted(names)], rows)
+
+
+def delete_all_results(output_dir=None, data_dir=None, preview=False):
+    """Delete every PanGen result in the current output folder.
+
+    The Delete all button's route (2.0.3): each file goes through
+    delete_result() itself, so companions, intermediates, sidecars,
+    thumbnails and stored originals follow the single-delete rules
+    exactly -- including the shared-owner case, where a file another
+    surviving entry owns as its own result is kept.  A file Windows
+    refuses (locked, in use) keeps its history row and is reported
+    in `failed`, never swallowed; everything else still deletes.
+    preview=True only counts the scope, for the confirmation.
+    """
+    if output_dir is not None:
+        folder = Path(output_dir).resolve()
+    else:
+        folder = require_output_folder(data_dir)
+    targets, rows = _delete_all_targets(folder, data_dir)
+    on_disk = [name for name, _ in targets if (folder / name).is_file()]
+    if preview:
+        return {"ok": True, "folder": str(folder), "count": len(on_disk),
+                "history_rows": rows, "files": on_disk}
+    scope_ids = {e.get("id") for e in
+                 _read_json_list(_data_path("history.json", data_dir))
+                 if _safe_output_name(e.get("file"))
+                 and _same_folder(_entry_output_dir(e, folder), folder)
+                 and isinstance(e.get("id"), str) and e.get("id")}
+    deleted, failed = [], []
+    removed_history = 0
+    for name, entry_id in targets:
+        existed = (folder / name).is_file()
+        try:
+            answer = delete_result(name, entry_id, output_dir=folder,
+                                   data_dir=data_dir)
+        except (ValueError, OSError) as exc:
+            failed.append({"file": name, "error": str(exc)})
+            continue
+        removed_history += answer.get("removed_history", 0)
+        if existed and answer.get("deleted_file"):
+            deleted.append(name)
+        for key, flag in (("transparent_files", "deleted_transparent_file"),
+                          ("intermediate_files",
+                           "deleted_intermediate_file")):
+            if answer.get(flag):
+                for other in answer.get(key) or []:
+                    if other not in deleted:
+                        deleted.append(other)
+    remaining = {e.get("id") for e in
+                 _read_json_list(_data_path("history.json", data_dir))}
+    return {"ok": True, "folder": str(folder), "deleted_files": deleted,
+            "deleted_count": len(deleted),
+            "removed_history": removed_history,
+            "removed_ids": sorted(scope_ids - remaining),
+            "failed": failed}
+
+
 def load_presets(data_dir=None):
     return _read_json_list(_data_path("presets.json", data_dir))
 
@@ -11262,7 +11351,7 @@ class Handler(BaseHTTPRequestHandler):
                              "/open-output", "/history", "/presets",
                              "/set-wallpaper", "/models/download",
                              "/models/remove", "/decode-webp",
-                             "/delete-result", "/output-folder",
+                             "/delete-result", "/delete-all", "/output-folder",
                              "/upscale-identify",
                              "/result-data/clear-wallpaper-state",
                              "/shutdown-backend") and not model_cancel:
@@ -11401,6 +11490,23 @@ class Handler(BaseHTTPRequestHandler):
                 self._send(400, {"ok": False, "error": str(exc)})
             except OSError as exc:
                 self._send(409, {"ok": False, "error": str(exc)})
+            return
+        if self.path == "/delete-all":
+            # The Delete all button (2.0.3): every result in the
+            # current output folder, each through delete_result().
+            # preview counts the scope for the confirmation and
+            # deletes nothing; a locked file lands in the answer's
+            # failed list with its history row kept, never a 409
+            # that would abandon the rest of the folder.
+            if not isinstance(payload, dict):
+                self._send(400, {"ok": False,
+                                 "error": "That request was not valid."})
+                return
+            try:
+                self._send(200, delete_all_results(
+                    preview=payload.get("preview") is True))
+            except ValueError as exc:
+                self._send(400, {"ok": False, "error": str(exc)})
             return
         if self.path in ("/upscale-identify",
                          "/result-data/clear-wallpaper-state"):

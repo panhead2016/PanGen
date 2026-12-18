@@ -198,6 +198,21 @@ static class NativeLogicTests
         Check(NativePayload.BatchOutputs("extend", "iphone", settings)
                   .SequenceEqual(new[] { "iphone", "mac", "3840" }),
               "extend batch owes the preset plus also-make, preset not repeated, shapes dropped");
+        // The one-click trio (2.0.3): the settings the button
+        // writes onto the controls owe exactly iPhone + iPad +
+        // Ultrawide per photo -- Mac is not among them.
+        var trio = new NativeSettings
+        {
+            Action = "extend",
+            Output = NativePayload.TrioPrimary,
+            AlsoMake = NativePayload.TrioAlsoMake
+                .Where(k => k != NativePayload.TrioPrimary).ToList(),
+        };
+        Check(NativePayload.TrioPrimary == "iphone"
+              && NativePayload.TrioAlsoMake.SequenceEqual(new[] { "ipad", "ultrawide" })
+              && NativePayload.BatchOutputs("extend", NativePayload.TrioPrimary, trio)
+                  .SequenceEqual(new[] { "iphone", "ipad", "ultrawide" }),
+              "the trio button's settings owe exactly iPhone, iPad and Ultrawide, never Mac");
         Check(NativePayload.BatchOutputs("edit", null, settings).SequenceEqual(new[] { "original" }),
               "edit batch stays original-size whatever also-make says");
         var auto = new NativeSettings { UpscaleScale = "4" };
@@ -1061,6 +1076,47 @@ static class NativeLogicTests
               && !NativeDelete.ConfirmText("logo.png", false).Contains("intermediate"),
               "a delete scrubs transparent and intermediate companions alike, and says so first");
 
+        // Delete all (2.0.3): one confirmation for the whole folder,
+        // naming the count, the folder and the undo warning; the
+        // answer's deleted names and removed ids read back exactly;
+        // the outcome line reports kept files with a reason.
+        Check(NativeDelete.AllConfirmText(44, 40, @"C:\PanGen\output")
+                  .Contains("Delete all 44 files in C:\\PanGen\\output?")
+              && NativeDelete.AllConfirmText(44, 40, @"C:\PanGen\output")
+                  .Contains("clears Results")
+              && NativeDelete.AllConfirmText(44, 40, @"C:\PanGen\output")
+                  .Contains("It cannot be undone.")
+              && NativeDelete.AllConfirmText(0, 3, @"C:\PanGen\output")
+                  .Contains("No result files are left")
+              && NativeDelete.AllConfirmText(0, 3, @"C:\PanGen\output")
+                  .Contains("3 History entries still point there"),
+              "delete all confirmation names the count, the folder, and the undo warning");
+        Check(NativeDelete.AllDeletedNames(Wire(new JsonObject
+                  {
+                      ["deleted_files"] = new JsonArray("a.png", "a-transparent.png", "a.png"),
+                  })).SequenceEqual(new[] { "a.png", "a-transparent.png" })
+              && NativeDelete.AllDeletedNames(new JsonObject()).Count == 0
+              && NativeDelete.AllRemovedIds(Wire(new JsonObject
+                  {
+                      ["removed_ids"] = new JsonArray("id1", "id2"),
+                  })).SequenceEqual(new[] { "id1", "id2" })
+              && NativeDelete.AllRemovedIds(null).Count == 0,
+              "delete all reads back the deleted names and removed history ids, deduped");
+        Check(NativeDelete.AllOutcomeText(44, @"C:\PanGen\output", 0, null)
+                  == "Deleted 44 files from C:\\PanGen\\output and cleared Results."
+              && NativeDelete.AllOutcomeText(43, @"C:\PanGen\output", 1,
+                      "locked.png: That file is in use.")
+                  .Contains("Deleted 43 files")
+              && NativeDelete.AllOutcomeText(43, @"C:\PanGen\output", 1,
+                      "locked.png: That file is in use.")
+                  .Contains("1 couldn't be deleted")
+              && NativeDelete.AllOutcomeText(43, @"C:\PanGen\output", 1,
+                      "locked.png: That file is in use.")
+                  .Contains("locked.png: That file is in use.")
+              && NativeDelete.AllOutcomeText(40, @"C:\PanGen\output", 4, null)
+                  .Contains("their results and History entries were kept"),
+              "delete all outcome line reports deleted and kept, with the first reason");
+
         // ---- transparent previews (panhead2016, 2026-12-14) ------------------
         // An upscaled transparent RAD logo showed magenta/cyan/gray
         // bars: the thumbnail dropped alpha in the backend, and the
@@ -1802,6 +1858,33 @@ static class NativeLogicTests
               && NativeJobResume.Classify(0, "timed out") == NativeJobLookup.Transient
               && NativeJobResume.Classify(500, "boom") == NativeJobLookup.Transient,
               "Fit is not 100%; neutral next steps; transient is not unknown");
+        // The full-size viewer's zoom (2.0.3): fit is the floor,
+        // 8x the cap, the wheel steps 1.2 a notch, the point under
+        // the cursor stays under it, pan clamps at the edges, and
+        // the double-click toggle goes fit -> 100% -> fit.
+        Check(NativeViewerZoom.Clamp(0.5) == 1
+              && NativeViewerZoom.Clamp(3) == 3
+              && NativeViewerZoom.Clamp(40) == NativeViewerZoom.Max
+              && NativeViewerZoom.Max == 8
+              && Math.Abs(NativeViewerZoom.Wheel(1, 120) - 1.2) < 1e-9
+              && Math.Abs(NativeViewerZoom.Wheel(2, -120) - 2 / 1.2) < 1e-9
+              && NativeViewerZoom.Wheel(1, 120 * 40) == NativeViewerZoom.Max
+              && NativeViewerZoom.Wheel(1, -120) == 1,
+              "viewer zoom clamps to fit..8x and the wheel steps a smooth 1.2 a notch");
+        var zoomed = NativeViewerZoom.ZoomAt(1, 2, 100, 50, 0, 0, 400, 300, 1600, 900);
+        Check(Math.Abs((400 - 100 - zoomed.Tx) / 2 - (400 - 100)) < 1e-9
+              && Math.Abs((300 - 50 - zoomed.Ty) / 2 - (300 - 50)) < 1e-9
+              && zoomed.Tx == -300 && zoomed.Ty == -250,
+              "zooming keeps the image point under the cursor exactly under it");
+        Check(NativeViewerZoom.ZoomAt(3, 1, 100, 50, -500, -400, 400, 300, 1600, 900) == (0.0, 0.0)
+              && NativeViewerZoom.ClampPan(-99999, 50, 1600, 900, 2) == (-1600.0, 0.0)
+              && NativeViewerZoom.ClampPan(0, 0, 1600, 900, 1) == (0.0, 0.0),
+              "back at fit the pan is zero; pan never shows past the picture's edges");
+        Check(NativeViewerZoom.Toggle(1, 2.35) == 2.35
+              && NativeViewerZoom.Toggle(2.35, 2.35) == 1
+              && NativeViewerZoom.Toggle(1, 0.4) == 1
+              && NativeViewerZoom.Toggle(1, 30) == NativeViewerZoom.Max,
+              "double-click toggles fit <-> 100%, clamped like any other zoom");
         Check(NativeText.Progress(new JsonObject
               {
                   ["status"] = "running",

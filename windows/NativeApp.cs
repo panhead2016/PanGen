@@ -124,6 +124,7 @@ public sealed class NativeMainForm : Form
     private Action? _openPresets;
     private Action? _openLimits;
     private readonly PanCheckBox _favoritesOnly = new("Favorites");
+    private readonly Button _deleteAll;
     private NativeCard? _selectedCard;
     // F1b: the green Complete! banner above Results, its ~6 second
     // timer and short fade, and how many images landed in this burst.
@@ -779,6 +780,8 @@ public sealed class NativeMainForm : Form
         _hint = NativeUi.Text("", muted: true);
         _hint.TextAlign = ContentAlignment.MiddleCenter;
         _resultsSub = NativeUi.Text("Newest first · latest 60 restored · History has everything", muted: true);
+        _deleteAll = NativeUi.Button("Delete all", danger: true);
+        _deleteAll.Click += async (_, _) => await DeleteAllResultsAsync();
         _composer.Controls.AddRange(new Control[]
         {
             _promptCard, _otherSizesLabel, _optionsLabel, _attemptsLabel,
@@ -880,7 +883,7 @@ public sealed class NativeMainForm : Form
         _right.Controls.AddRange(new Control[]
             { _resultsTitle, _resultsSub, _outputLink,
               _outputFolderLabel, _outputFolderPath, _outputFolderNote,
-              _outputFolderButtons, _banner, _progressPanel, _queuePanel, _favoritesOnly, _complete, _resultsScroll });
+              _outputFolderButtons, _banner, _progressPanel, _queuePanel, _favoritesOnly, _deleteAll, _complete, _resultsScroll });
         _favoritesOnly.On = false;
         _favoritesOnly.OnChanged += (_, _) => ApplyResultFilter();
 
@@ -1208,6 +1211,7 @@ public sealed class NativeMainForm : Form
         _resultsTitle.Font = DF(40, bold: true); _resultsTitle.ForeColor = Theme.Text;
         _resultsSub.Font = DF(26);
         _favoritesOnly.Font = DF(28, semibold: true);
+        _deleteAll.Font = DF(27, semibold: true);
         foreach (var b in new[] { _pickButton, _folderButton, _pasteButton, _clearInput })
             if (b != null) b.Font = DF(27, semibold: true);
         foreach (var b in _sizeButtons) b.Font = DF(30, semibold: true);
@@ -1227,7 +1231,7 @@ public sealed class NativeMainForm : Form
         { c.Font = DF(28, semibold: true); c.BackColor = Theme.Surface; c.ForeColor = Theme.Text; }
         _go.Font = DF(36, bold: true);
         _hint.Font = DF(25);
-        foreach (var b in new[] { _cancel, _pauseButton, _cancelAllButton, _useBackgroundPrompt, _autoButton })
+        foreach (var b in new[] { _cancel, _pauseButton, _cancelAllButton, _useBackgroundPrompt, _autoButton, _trioButton })
             b.Font = DF(27, semibold: true);
         foreach (var l in new[] { _routeNote, _routeDetail, _sizeDetail, _modelNote,
                      _modelFixed, _editModelNote, _logoCaption, _maskState, _advancedNote,
@@ -1986,6 +1990,7 @@ public sealed class NativeMainForm : Form
     private Label _advancedNote = null!;
     private Label _alsoMakeLabel = null!;
     private Label _alsoMakeNote = null!;
+    private Button _trioButton = null!;
     private Label _advancedLabel = null!;
     private Label _technicalLabel = null!;
     private Label _routeCaption = null!;
@@ -2013,6 +2018,8 @@ public sealed class NativeMainForm : Form
             + "Guidance 30 is the official FLUX Fill value and does not apply to Qwen or Klein.\r\n\r\n"
             + "Edits have no strength, denoise, negative prompt, or CFG control: the official graphs do not support them meaningfully.");
         _alsoMakeLabel = Section("Also make for each photo");
+        _trioButton = NativeUi.Button("iPhone + iPad + Ultrawide");
+        _trioButton.Click += async (_, _) => await GenerateTrioAsync();
         _alsoMakeNote = Caption(
             "Extra fixed frames per photo, on top of the output size above.\r\n\r\n"
             + "Extend batches only — an Edit prompt and a background prompt are different things, so Edit batches stay original-size.\r\n\r\n"
@@ -2028,7 +2035,8 @@ public sealed class NativeMainForm : Form
               _autoButton, _routeNote, _routeDetail, _sizeDetail, _modelNote, _modelFixed,
               _advancedLabel, _technicalLabel, _routeCaption, _sizeCaption,
               _modelCaption, _backendCaption,
-              _advancedNote, _transparent, _ultra7680, _fallback, _alsoMakeLabel, _alsoMakeNote });
+              _advancedNote, _transparent, _ultra7680, _fallback, _alsoMakeLabel, _alsoMakeNote,
+              _trioButton });
         foreach (var check in _alsoMake.Values) _advanced.Controls.Add(check);
     }
 
@@ -2122,6 +2130,7 @@ public sealed class NativeMainForm : Form
             }
 
             _alsoMakeLabel.Visible = _alsoMakeNote.Visible = also;
+            _trioButton.Visible = also;
             foreach (var check in _alsoMake.Values) check.Visible = also;
             if (also)
             {
@@ -2129,6 +2138,8 @@ public sealed class NativeMainForm : Form
                 _alsoMakeLabel.Text = "ALSO MAKE FOR EACH PHOTO";
                 Fixed(_alsoMakeLabel, 0, y, width, D(34));
                 y += D(50);
+                _trioButton.SetBounds(0, y, width, D(68));
+                y += D(68) + D(18);
                 int cx = 0, rowHeight = 0;
                 foreach (var check in _alsoMake.Values)
                 {
@@ -2153,6 +2164,7 @@ public sealed class NativeMainForm : Form
         else
         {
             _alsoMakeLabel.Visible = _alsoMakeNote.Visible = false;
+            _trioButton.Visible = false;
             foreach (var check in _alsoMake.Values) check.Visible = false;
         }
 
@@ -2237,8 +2249,9 @@ public sealed class NativeMainForm : Form
             y += D(86 + 30);
         }
         _resultsTitle.Text = "Results";
-        Fixed(_resultsTitle, x, y - D(6), width - D(300), D(56));
-        Fixed(_resultsSub, x, y + D(54), width - D(300), D(38));
+        Fixed(_resultsTitle, x, y - D(6), width - D(560), D(56));
+        Fixed(_resultsSub, x, y + D(54), width - D(560), D(38));
+        _deleteAll.SetBounds(x + width - D(260) - D(252), y + D(2), D(236), D(72));
         _favoritesOnly.SetBounds(x + width - D(260), y + D(2), D(260), D(72));
         y += D(122);
         _outputLink.Visible = false;
@@ -4555,6 +4568,96 @@ public sealed class NativeMainForm : Form
         return true;
     }
 
+    /// Delete all (2.0.3): every result in the current output
+    /// folder, in one confirmation that names the count and the
+    /// folder first.  The backend walks the folder through the same
+    /// delete_result() the single Delete uses, so companions,
+    /// stored originals and the shared-owner rule behave
+    /// identically; a file that will not delete keeps its card and
+    /// its History entry and is named in the outcome line.  A card
+    /// for a same-named result in another folder is a different
+    /// result and stays.
+    private async Task DeleteAllResultsAsync()
+    {
+        if (MutationBlock() is { } blocked) { Status(blocked); return; }
+        JsonObject preview;
+        try
+        {
+            preview = await _api.PostAsync("/delete-all",
+                new JsonObject { ["preview"] = true });
+        }
+        catch (Exception e) { Status(e.Message); return; }
+        string folder = NativeJson.Str(preview, "folder") ?? _outputFolder;
+        int count = (int)(NativeJson.Long(preview, "count") ?? 0);
+        int rows = (int)(NativeJson.Long(preview, "history_rows") ?? 0);
+        if (count == 0 && rows == 0)
+        {
+            Status($"Nothing to delete — no PanGen results are recorded in {folder}.");
+            return;
+        }
+        if (MessageBox.Show(this, NativeDelete.AllConfirmText(count, rows, folder),
+                Logic.AppName, MessageBoxButtons.YesNo, MessageBoxIcon.Warning,
+                MessageBoxDefaultButton.Button2) != DialogResult.Yes)
+            return;
+        JsonObject answer;
+        try { answer = await _api.PostAsync("/delete-all", new JsonObject()); }
+        catch (Exception e)
+        {
+            MessageBox.Show(this, e.Message, Logic.AppName,
+                MessageBoxButtons.OK, MessageBoxIcon.Warning);
+            return;
+        }
+        folder = NativeJson.Str(answer, "folder") ?? folder;
+        var deletedNames = NativeDelete.AllDeletedNames(answer);
+        var deletedSet = new HashSet<string>(deletedNames);
+        foreach (var id in NativeDelete.AllRemovedIds(answer))
+            _removedResults.Add("id:" + id.Trim().ToLowerInvariant());
+        var doomed = _results.Controls.OfType<NativeCard>()
+            .Where(c => deletedSet.Contains(c.FileName)
+                && NativeExplorerFolder.SameFolder(
+                    NativeOutputFolder.ResultFolder(
+                        NativeJson.Str(c.Result, "output_dir"), _outputFolder, _root),
+                    folder))
+            .ToList();
+        foreach (var card in doomed)
+        {
+            _results.Controls.Remove(card);
+            card.Dispose();
+        }
+        PruneRestoredHeading();
+        if (!_results.Controls.OfType<NativeCard>().Any()
+            && !_results.Controls.Cast<Control>().Any(c => (string?)c.Tag == "failure"))
+        {
+            // Nothing left: the quiet empty side comes back.
+            _resultsEmpty.Visible = true;
+        }
+        // The batch scrub is the single Delete's, over every name
+        // the backend reports removed, companions included.
+        if (deletedNames.Sum(n => NativeDelete.ScrubBatch(_batch, n)) > 0)
+        {
+            PersistBatch();
+            for (int i = 0; i < _batch.Count && i < _queue.Rows.Count; i++)
+            {
+                _queue.Rows[i].Cells[2].Value = _batch[i].Detail;
+                _queue.Rows[i].Cells[2].ToolTipText = _batch[i].Detail;
+            }
+            var files = _batch.SelectMany(i => i.ResultFiles).Distinct().Count();
+            _zipButton.Enabled = files > 0;
+            _zipButton.Text = files > 0 ? $"Download all ZIP ({files} files)" : "Download all ZIP";
+        }
+        if (_input?.OutputFile is { } inputFile && deletedSet.Contains(inputFile))
+            ClearInput();
+        LayoutRight();
+        _resultsScroll.SyncScrollbars(0);   // an emptied list starts at the top
+        var failed = NativeJson.Arr(answer, "failed") ?? new JsonArray();
+        string? firstFailure = null;
+        if (failed.Count > 0 && failed[0] is JsonObject first)
+            firstFailure = $"{NativeJson.Str(first, "file")}: {NativeJson.Str(first, "error")}";
+        Status(NativeDelete.AllOutcomeText(
+            (int)(NativeJson.Long(answer, "deleted_count") ?? deletedNames.Count),
+            folder, failed.Count, firstFailure));
+    }
+
     private async Task CompareAsync(JsonObject result, BeforeSource before)
     {
         var file = NativeJson.Str(result, "file") ?? "";
@@ -4956,6 +5059,30 @@ public sealed class NativeMainForm : Form
             && (!int.TryParse(_upscaleWidth.Text.Trim(), out var w) || w < 16))
             return "Custom upscale width must be a whole number of pixels (16 or more).";
         return null;
+    }
+
+    /// The one-click trio (2.0.3): iPhone as the size, iPad and
+    /// Ultrawide ticked in Also make, Mac and every other frame
+    /// unticked -- written onto the controls first, so the
+    /// composer shows exactly what will run -- then Generate
+    /// itself, with all of Generate's own guards (a queue must be
+    /// loaded, the numbers must parse, the route must be live).
+    /// Attempts and the 7680x2160 ultrawide resize ride along
+    /// exactly as they do for a hand-set Also make run.
+    private async Task GenerateTrioAsync()
+    {
+        if (_running || _generateStarting) return;
+        _applying = true;
+        try
+        {
+            SelectKey(_output, NativePayload.TrioPrimary);
+            foreach (var (key, check) in _alsoMake)
+                check.Checked = NativePayload.TrioAlsoMake.Contains(key);
+        }
+        finally { _applying = false; }
+        UpdateSizeDetail();
+        ScheduleBatchSave();
+        await GenerateAsync(onlyFailed: false);
     }
 
     private async Task GenerateAsync(bool onlyFailed)
@@ -5596,6 +5723,7 @@ public sealed class NativeMainForm : Form
     /// Clicking the picture (or Spacebar, or Details): the image as
     /// big as the window allows, its details underneath, and no
     /// duplicate action buttons -- the tile behind it holds those.
+    /// The wheel zooms the picture (2.0.3), from the full file.
     private void ShowFullSize(NativeCard card)
     {
         _selectedCard = card;
@@ -5615,7 +5743,8 @@ public sealed class NativeMainForm : Form
         var meta = NativeUi.Text(card.MetaText, muted: true);
         meta.Font = DF(25);
         meta.TextAlign = ContentAlignment.TopLeft;
-        var pic = new NativeImagePreview { BackColor = E1.PictureWell };
+        var pic = new NativeViewerCanvas { BackColor = E1.PictureWell };
+        pic.MouseEnter += (_, _) => { if (!pic.IsDisposed) pic.Focus(); };
         var close = NativeUi.Button("Close");
         close.Font = DF(27, semibold: true);
         close.Click += (_, _) => d.Close();
@@ -5634,6 +5763,7 @@ public sealed class NativeMainForm : Form
         d.Resize += (_, _) => Layout();
         Layout();
         string file = card.FileName;
+        d.Shown += (_, _) => pic.Focus();
         d.Shown += (_, _) => _ = Task.Run(async () =>
         {
             // The finished file itself, not the thumbnail: this is the
