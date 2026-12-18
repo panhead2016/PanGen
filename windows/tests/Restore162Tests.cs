@@ -240,6 +240,19 @@ public static class Restore162Tests
               && app.Contains("PruneRestoredHeading();"),
               "1.6.2 wiring: unawaited after resume, retries, shared builder, one layout, 3 thumbs");
 
+        // 2.0 in-place (2026-12-18): no run heading rows in Results
+        // and no scroll-to-bottom; a failure banner takes the top
+        // slot a new card takes and trims oldest-last like the cards.
+        string failure = app[app.IndexOf("private void AddFailure")..];
+        failure = failure[..failure.IndexOf("/// One built card")];
+        Check(!app.Contains("AddRunTitle") && !app.Contains("\"run-title\"")
+              && !app.Contains("ScrollResults")
+              && failure.Contains("SetChildIndex(label")
+              && failure.Contains("GetChildIndex(_resultsEmpty) + 1")
+              && failure.Contains("TakeLast")
+              && failure.Contains("_resultsScroll.SyncScrollbars(0)"),
+              "2.0 no-headings: no run-title controls, failure banner at the top");
+
         // Independent review (2026-12-16): corrupt types and overflow.
         // A record whose fields are the wrong types still selects by
         // its one safe name and reads back without throwing; huge

@@ -2323,7 +2323,7 @@ public sealed class NativeMainForm : Form
                     card.Width = content;
                     if (card is Label l)
                     {
-                        l.Font = (string?)l.Tag == "run-title" ? DF(30, semibold: true) : DF(25);
+                        l.Font = DF(25);
                         if (card is ResponsiveLabel r) r.FitHeight();
                         else l.Height = Ui.MeasureHeight(l, l.Text, content);
                     }
@@ -4012,22 +4012,6 @@ public sealed class NativeMainForm : Form
 
     // ---- results ---------------------------------------------------------------
 
-    private static string ShortPrompt(string prompt) => NativeText.ShortPrompt(prompt);
-
-    private void AddRunTitle(string text)
-    {
-        _resultsEmpty.Visible = false;
-        var label = NativeUi.Text(text, 11f, bold: true);
-        label.AutoSize = false;
-        label.Width = Math.Max(S(180), _results.Width - S(4));
-        label.TextAlign = ContentAlignment.TopLeft;
-        label.Margin = new Padding(0, S(14), 0, S(4));
-        label.Tag = "run-title";
-        _results.Controls.Add(label);
-        LayoutRight();
-        ScrollResults();
-    }
-
     private void AddFailure(string title, string message)
     {
         _resultsEmpty.Visible = false;
@@ -4041,30 +4025,26 @@ public sealed class NativeMainForm : Form
         label.Width = Math.Max(S(180), _results.Width - S(4));
         label.Tag = "failure";
         _results.Controls.Add(label);
+        // Top of the list, where the newest card stands: a failure
+        // the user has to scroll down to find is one they never see,
+        // and nothing may scroll the view away from the top.
+        _results.Controls.SetChildIndex(label,
+            _results.Controls.GetChildIndex(_resultsEmpty) + 1);
         // Failures are capped like cards: a bad 2,000-photo night
-        // must not leave 2,000 live labels either.  The queue and
-        // its saved errors remain the full record.
+        // must not leave 2,000 live labels either.  Newest first, so
+        // the oldest are at the end.  The queue and its saved errors
+        // remain the full record.
         var failures = _results.Controls.Cast<Control>()
             .Where(c => (string?)c.Tag == "failure").ToList();
-        foreach (var old in failures.Take(NativeResultCard.CardsToTrim(failures.Count)))
+        foreach (var old in failures.TakeLast(NativeResultCard.CardsToTrim(failures.Count)))
         {
             _results.Controls.Remove(old);
             old.Dispose();
         }
         _resultsLayoutKey = null;
         LayoutRight();
-        ScrollResults();
+        _resultsScroll.SyncScrollbars(0);
     }
-
-    private void ScrollResults() => BeginInvoke(() =>
-    {
-        // VerticalScroll.Maximum is the content height, not the last
-        // scroll position: using it scrolled a short results list past
-        // its own title (rendered 2026-12-14).
-        int max = Math.Max(0, _results.Height - _resultsScroll.ClientSize.Height);
-        _resultsScroll.SyncScrollbars(max);
-        Ui.RepaintHosts(_resultsScroll, _results);
-    });
 
     /// One built card and the parts its thumbnail still has to fill.
     private sealed record ResultCardParts(
@@ -4526,14 +4506,7 @@ public sealed class NativeMainForm : Form
         if (!_results.Controls.OfType<NativeCard>().Any()
             && !_results.Controls.Cast<Control>().Any(c => (string?)c.Tag == "failure"))
         {
-            // Nothing left to title: the run headings go too, and the
-            // quiet empty side comes back.
-            foreach (var title in _results.Controls.Cast<Control>()
-                         .Where(c => (string?)c.Tag == "run-title").ToList())
-            {
-                _results.Controls.Remove(title);
-                title.Dispose();
-            }
+            // Nothing left: the quiet empty side comes back.
             _resultsEmpty.Visible = true;
         }
         // The backend also deletes companions no row points at -- a
@@ -5005,10 +4978,6 @@ public sealed class NativeMainForm : Form
                 var k => char.ToUpperInvariant(k[0]) + k[1..],
             };
             AddProgressTile(label);
-            AddRunTitle(label + "  ·  "
-                + (prompt.Trim() != "" ? ShortPrompt(prompt)
-                    : routeKind == "extend" ? "(background only)"
-                    : routeKind == "logo" ? "(no extra instructions)" : "(no prompt needed)"));
             var outcome = await RunJobAsync(body, null,
                 result => AddResult(result, before, routeKind));
             if (outcome.Status is "error" or "transient") Status(outcome.Message);
@@ -5050,13 +5019,6 @@ public sealed class NativeMainForm : Form
         int skipped = _batch.Count - plans.Count;
         PersistBatch();   // the saved queue is current before hour one
         int totalUnits = plans.Sum(p => p.Todo.Count);
-        AddRunTitle($"Batch  ·  {plans.Count} photos to run"
-            + (skipped > 0 ? $"  ·  {skipped} skipped (already done or not failed)" : "")
-            + "  ·  " + string.Join(", ", outputs) + "  ·  "
-            + (prompt.Trim() != "" ? ShortPrompt(prompt)
-                : routeKind == "extend" ? "(background only)"
-                : routeKind == "logo" ? "(no extra instructions)" : "(no prompt needed)"));
-
         AddProgressTile("Batch", plans.Count);
         _batchRunning = true;
         _cancelCurrent = false; _cancelAll = false; _pauseAfterCurrent = false;
@@ -5331,13 +5293,15 @@ public sealed class NativeMainForm : Form
     private void ShowSettings()
     {
         using var d = new Form();
-        NativeUi.StyleDialog(d, "Settings", 520, 460);
+        NativeUi.StyleDialog(d, "Settings", 520, 560);
         var anim = new PanToggle("Animations") { On = PanMotion.Enabled };
         var sound = new PanToggle("Completion sound") { On = PanMotion.Sound };
+        var checkUpdates = NativeUi.Button("Check for updates");
+        var updateStatus = NativeUi.Text("", 9.5f, muted: true);
         var note = NativeUi.Text("Animations: the Complete! banner fades out; hover and press change colour only, nothing moves. Sound: a little sizzle when an image finishes (on by default). Output folder is in the toolbar; models and storage are under Models.", 9.5f, muted: true);
         var close = NativeUi.Button("Done", primary: true);
         close.Click += (_, _) => d.Close();
-        d.Controls.AddRange(new Control[] { anim, sound, note, close });
+        d.Controls.AddRange(new Control[] { anim, sound, checkUpdates, updateStatus, note, close });
         void Layout()
         {
             // Measured at the real DPI: fixed 96-DPI boxes clipped
@@ -5348,6 +5312,12 @@ public sealed class NativeMainForm : Form
             y += Ui.Px(d, 64);
             sound.SetBounds(m, y, Math.Min(w, Ui.Px(d, 420)), Ui.Px(d, 52));
             y += Ui.Px(d, 68);
+            var checkSize = Ui.ButtonSize(checkUpdates, w);
+            int checkHeight = Math.Max(Ui.Px(d, 44), checkSize.Height);
+            checkUpdates.SetBounds(m, y, checkSize.Width, checkHeight);
+            y += checkHeight + Ui.Px(d, 10);
+            if (updateStatus.Text != "")
+                y += FitLabel(updateStatus, w, m, y) + Ui.Px(d, 10);
             y += FitLabel(note, w, m, y) + Ui.Px(d, 16);
             var closeSize = Ui.ButtonSize(close, w);
             close.SetBounds(m, y, closeSize.Width, Math.Max(Ui.Px(d, 44), closeSize.Height));
@@ -5355,6 +5325,33 @@ public sealed class NativeMainForm : Form
         d.Resize += (_, _) => Layout(); Layout();
         anim.OnChanged += (_, _) => { PanMotion.Enabled = anim.On; ScheduleUiState(); };
         sound.OnChanged += (_, _) => { PanMotion.Sound = sound.On; ScheduleUiState(); };
+        // The same check the launch makes and About asks for, on the
+        // same coordinator: a manual check ignores Skip and the
+        // startup tick, and always answers -- a newer release opens
+        // the usual update popup (Settings gets out of its way
+        // first), anything else is said plainly under the button.
+        checkUpdates.Click += async (_, _) =>
+        {
+            checkUpdates.Enabled = false;
+            updateStatus.Text = "Checking GitHub…";
+            updateStatus.ForeColor = Theme.Muted;
+            Layout();
+            var result = await _updates.CheckManuallyAsync();
+            if (d.IsDisposed) return;
+            if (result.Release is { } release)
+            {
+                d.Close();
+                _updates.Prompt(release);
+                return;
+            }
+            checkUpdates.Enabled = true;
+            updateStatus.Text = result.Kind == UpdateCheckKind.Failed
+                ? result.Error ?? "GitHub could not be reached. Try again later."
+                : $"You're up to date — PanGen {Logic.Version} is the latest release.";
+            updateStatus.ForeColor = result.Kind == UpdateCheckKind.Failed
+                ? NativeUi.Bad : NativeUi.Good;
+            Layout();
+        };
         d.ShowDialog(this);
     }
 

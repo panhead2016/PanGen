@@ -3,9 +3,9 @@ ROOT = pathlib.Path(__file__).resolve().parents[1]
 class PanGen20(unittest.TestCase):
     def read(self, p): return (ROOT/p).read_text()
     def test_version(self):
-        self.assertIn('Version = "2.0"', self.read("windows/Logic.cs"))
-        self.assertIn('VERSION = "2.0"', self.read("app/wallpaper_app.py"))
-        self.assertIn('VERSION="2.0"', self.read("windows/build.sh"))
+        self.assertIn('Version = "2.0.1"', self.read("windows/Logic.cs"))
+        self.assertIn('VERSION = "2.0.1"', self.read("app/wallpaper_app.py"))
+        self.assertIn('VERSION="2.0.1"', self.read("windows/build.sh"))
     def test_ui_spec(self):
         app = self.read("windows/NativeApp.cs"); ui = self.read("windows/Native20.cs")
         for s in ["Cut out a logo","Drop an image or a whole folder here",
@@ -221,6 +221,48 @@ class PanGen20(unittest.TestCase):
                       self.read("windows/NativeDialogs.cs"))
         self.assertNotIn("Best quality", self.read("windows/NativeDialogs.cs"))
         self.assertNotIn("Best quality", self.read("README.md"))
+
+    def test_settings_check_for_updates(self):
+        # 2.0.1: Settings gets its own Check for updates button, on
+        # the same coordinator as the launch check and About's
+        # button -- one check path, never a second one.  The button
+        # disables while it asks, a newer release opens the usual
+        # update popup, and up-to-date / failure are said plainly.
+        app = self.read("windows/NativeApp.cs")
+        settings = app.split("private void ShowSettings()")[1]
+        settings = settings.split("private void ApplyResultFilter")[0]
+        self.assertIn('NativeUi.Button("Check for updates")', settings)
+        self.assertIn("checkUpdates.Enabled = false;", settings)
+        self.assertIn("await _updates.CheckManuallyAsync()", settings)
+        self.assertIn("_updates.Prompt(release);", settings)
+        self.assertIn("You're up to date \u2014 PanGen {Logic.Version} is the latest release.",
+                      settings)
+        self.assertIn('result.Error ?? "GitHub could not be reached. Try again later."',
+                      settings)
+        # About keeps its own button on the same coordinator.
+        dialogs = self.read("windows/NativeDialogs.cs")
+        self.assertIn('NativeUi.Button("Check for updates", primary: true)', dialogs)
+        self.assertIn("updates.CheckManuallyAsync()", dialogs)
+
+    def test_no_run_headings(self):
+        # 2026-12-18: the run heading rows ("Wallpaper · prompt...",
+        # "Upscale · (no prompt needed)", "Batch · N photos...") are
+        # gone from Results -- they piled up at the bottom of the
+        # list as a log, and adding one scrolled the view down to it,
+        # away from the newest picture at the top.  Failure banners
+        # land at the top instead, trimmed oldest-last like cards,
+        # and nothing scrolls the view away from the top.
+        app = self.read("windows/NativeApp.cs")
+        self.assertNotIn("AddRunTitle", app)
+        self.assertNotIn('"run-title"', app)
+        self.assertNotIn("ScrollResults", app)
+        self.assertNotIn("_resultsScroll.SyncScrollbars(max)", app)
+        failure = app.split("private void AddFailure")[1]
+        failure = failure.split("/// One built card")[0]
+        self.assertIn("SetChildIndex(label", failure)
+        self.assertIn("GetChildIndex(_resultsEmpty) + 1", failure)
+        self.assertIn("TakeLast", failure)
+        self.assertIn("_resultsScroll.SyncScrollbars(0)", failure)
 
     def test_docs(self):
         self.assertIn("# PanGen 2.0", self.read("README.md"))

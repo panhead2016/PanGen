@@ -57,6 +57,10 @@ static class UpdateTests
               && V("1.10") < V("2.0") && V("v1.5") == V("1.5") && V("1.5") == V("1.5.0")
               && V("1.5.1") > V("1.5") && V("2.0") > V("1.99"),
               "versions compare numerically: 1.4 < 1.5 < 1.9 < 1.10 < 2.0");
+        Check(V("2.0.1") > V("2.0") && V("2.0.1") > V("2.0.0")
+              && UpdateRules.ShouldPrompt(V("2.0.1"), V("2.0"), null)
+              && !UpdateRules.ShouldPrompt(V("2.0"), V("2.0.1"), null),
+              "2.0.1 is newer than 2.0, so a 2.0 install is offered it (and never the reverse)");
         Check(V("v1.10").ToString() == "1.10" && V("V2.0").ToString() == "2.0"
               && new[] { "", "1", "1.x", "1.5-beta", "v1.6.2.3", "latest", "1.5 ", null }
                   .Count(s => PanVersion.TryParse(s, out _)) == 1,
@@ -179,6 +183,15 @@ static class UpdateTests
                   && (await CheckWith((_, _) => Task.FromResult(Json(ReleaseJson(prerelease: true))))).Result.Kind
                       == UpdateCheckKind.UpToDate,
                   "same, older and prerelease: up to date, no popup");
+            var setup201 = Asset("PanGen-Setup-2.0.1.exe", setup.Length, "sha256:" + sha);
+            var (available201, _) = await CheckWith((_, _) =>
+                Task.FromResult(Json(ReleaseJson(tag: "v2.0.1", assets: setup201))), current: "2.0");
+            Check(available201.Kind == UpdateCheckKind.Available
+                  && available201.Release!.VersionText == "2.0.1"
+                  && available201.Release.SetupAsset?.Name == "PanGen-Setup-2.0.1.exe"
+                  && (await CheckWith((_, _) => Task.FromResult(Json(ReleaseJson(tag: "v2.0.1"))),
+                      current: "2.0.1")).Result.Kind == UpdateCheckKind.UpToDate,
+                  "2.0.1: offered to a 2.0 install with its exact Setup asset; a 2.0.1 install is up to date");
             var limited = (await CheckWith((_, _) =>
                 Task.FromResult(Json("{}", HttpStatusCode.Forbidden)))).Result;
             var malformed = (await CheckWith((_, _) =>
