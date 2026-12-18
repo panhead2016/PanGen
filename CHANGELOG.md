@@ -8,8 +8,8 @@ A panhead2016 production from Panhead Industries. All rights reserved, and sever
 - Each separately packaged and delivered rebuild gets its own 0.x number, including builds that turned out broken and separately delivered hotfixes. Plans, research, and unbuilt ideas do not get version numbers.
 - **1.0** was the first numbered release.
 - **1.1, 1.2, 1.3, 1.4, 1.5, 1.5.1, 1.6, 1.6.1, 1.6.2, 1.6.3, 1.6.4, 1.6.5…** are smaller releases and bugfixes. An AMD **1.6-beta.1** pre-release also exists; stable 1.6 was Qwen Edit, 1.6.1 fixed the upscale, 1.6.2 restores the results pane and adds a plain-background repetition check, 1.6.3 fixes that check's missed band shape, 1.6.4 changes the plain-background method itself, 1.6.5 adds Qwen Create, **2.0** is the left-panel/results rework, and the existing AMD **1.7-beta.1** pre-release stays as-is (not renumbered).
-- **2.0** is the current major release; **2.0.1** is its first bug-fix release.
-- These notes end at **PanGen 2.0.1**.
+- **2.0** is the current major release; **2.0.1** and **2.0.2** are its bug-fix releases so far.
+- These notes end at **PanGen 2.0.2**.
 
 Model weights have always downloaded separately rather than being bundled with the program. Outputs are PNG.
 
@@ -647,5 +647,20 @@ A bug-fix release, and the first one the auto-updater will offer to existing 2.0
 
 ### Unchanged
 - History still records every run's task, prompt and seed exactly as before — the headings were only ever a Results-list display. Generation, models, prompts, the Complete! banner, progress tiles and the batch panel are untouched.
+
+© Panhead Industries. All rights reserved, and several lefts too. No pans were harmed. Third-party models and software remain their owners', under their own licences.
+
+---
+
+## 2.0.2 — Cancel works again
+**December 18, 2026**
+
+A bug-fix release. The auto-updater offers it to 2.0.1 installs (2.0.2 is newer than 2.0.1).
+
+### Fixed
+- **Cancel generation could not be clicked while a job ran.** The button was on screen the whole time, painted muted, and clicking it did nothing — so a run you wanted to stop could only be waited out. Cause: while a job runs, PanGen locks the settings panel so the settings on screen stay the settings that were sent, and it did that by switching the whole panel off — in Windows, switching a panel off switches off everything inside it, Cancel included. The lock is now applied control by control, and the action row (Cancel generation, and Pause / Cancel all in a batch) is never part of it: Cancel stays in its full colours and clickable for the whole run, while the prompt, size, model and the rest stay locked exactly as before. The panel can also be scrolled while a job runs; the settings in it still can't be changed.
+
+### Unchanged
+- Everything else: generation, models, prompts, the batch panel, History, and the backend's cancel path itself (it was wired correctly — the button simply could never be pressed). The other Cancel buttons — model downloads, the installer, the update popup — were checked and were never affected by this.
 
 © Panhead Industries. All rights reserved, and several lefts too. No pans were harmed. Third-party models and software remain their owners', under their own licences.

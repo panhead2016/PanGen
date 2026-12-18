@@ -1,6 +1,6 @@
-# PanGen 2.0.1
+# PanGen 2.0.2
 
-Version 2.0.1.
+Version 2.0.2.
 
 One local workspace to **edit, create, extend, paint an area, AI-upscale,
 remove a background, and batch-generate** images on your own PC through
@@ -121,7 +121,7 @@ again. More in [Troubleshooting](#troubleshooting) below.
 
 ## The program
 
-Run **`PanGen-Setup-2.0.1.exe`** to install or add models, then start
+Run **`PanGen-Setup-2.0.2.exe`** to install or add models, then start
 **`PanGen.exe`**. It is **its own native Windows app** — a real
 program window, with no browser, no web page, and no browser engine
 inside it. Behind the scenes it starts ComfyUI (minimised, so its log is
@@ -147,7 +147,7 @@ stable Setup and update mode both refuse an AMD beta folder (amd-* profile
 or a beta version registered for that exact folder).
 
 PanGen was called Local Generator before 2026-12-14. Point
-**PanGen-Setup-2.0.1.exe** at the same folder (an old AppData install is also
+**PanGen-Setup-2.0.2.exe** at the same folder (an old AppData install is also
 detected and reused in place): `install.json`, ComfyUI, models,
 downloads, output and `app-data/` (history, saved prompts, batch queue)
 all stay where they are and finished models are skipped at exact size.
@@ -691,7 +691,7 @@ Removing a record or clearing the list never deletes an output PNG. A
 missing JSON file reads as empty; a corrupt one is first preserved beside
 it as a content-hashed `.corrupt-*.bak` backup that later writes do not
 overwrite. Output PNGs, sidecars and JSON writes are atomic, and new
-sidecars/History entries carry PanGen 2.0.1; old entries keep their recorded version.
+sidecars/History entries carry PanGen 2.0.2; old entries keep their recorded version.
 
 **Results pane restore (1.6.2):** opening PanGen puts the latest 60 finished
 images back into the main results pane as working cards, built by the same
@@ -812,7 +812,7 @@ canvases are guarded, solid-background flood fill votes on the whole border
 instead of trusting a subject in one corner, and background cancellation is
 checked before saving. The loopback backend rejects foreign browser origins
 and non-loopback hosts, serves only strict non-hidden output PNGs (no
-traversal or symlinks), and `/health` reports version 2.0.1, build hash,
+traversal or symlinks), and `/health` reports version 2.0.2, build hash,
 profile and startup/current config fingerprints.
 
 ## Licences
@@ -833,7 +833,7 @@ profile and startup/current config fingerprints.
   candidates to 1, and close and reopen PanGen after an OOM. On 8 GB, watch system
   RAM too; heavy disk swapping means close everything else.
 - **A model is missing:** open **Models** in the app and download the pack
-  there, or run `PanGen-Setup-2.0.1.exe` again and turn on the exact
+  there, or run `PanGen-Setup-2.0.2.exe` again and turn on the exact
   toggle the error names. Either way partials resume and finished files
   are skipped at exact size. If a newly downloaded model does not appear
   in the chooser, close and reopen PanGen; a newly installed

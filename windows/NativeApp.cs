@@ -1976,6 +1976,9 @@ public sealed class NativeMainForm : Form
             _leftScroll.ScrollTo(scrollY);
         }
         _composerGeometry = ComposerGeometry();
+        // A control this pass just added to the composer joins the
+        // running lock (or not) with the rest of the settings.
+        ApplyRunningLock();
         Ui.RepaintHosts(_leftScroll, _composer, _maskPanel, _upscalePanel, _backgroundPanel, _logoPanel, _advanced);
     }
 
@@ -4883,12 +4886,53 @@ public sealed class NativeMainForm : Form
         }
     }
 
+    // The settings lock's memory: each composer child's Enabled as it
+    // was when the lock took it, so unlocking hands back exactly that
+    // (a control another feature disabled for its own reasons -- the
+    // edit-model picker while it is pending -- stays disabled).
+    private readonly Dictionary<Control, bool> _lockSnapshot = new();
+
+    /// <summary>
+    /// Lock or unlock the composer settings, one control at a time.
+    /// The panel itself always stays enabled: disabling a container
+    /// disables every child in WinForms, and until 2.0.2 SetRunning
+    /// disabled _leftScroll -- which muted the Cancel button and made
+    /// it unclickable for the whole run, the exact opposite of the
+    /// lock's intent.  The action row (_go is SetRunning's own line;
+    /// _cancel, _pauseButton and _cancelAllButton must stay live so a
+    /// run can always be stopped) is never touched here.  LayoutComposer
+    /// re-applies the lock after placing controls, so a control the
+    /// layout adds mid-run is born locked too.
+    /// </summary>
+    private void ApplyRunningLock()
+    {
+        if (_running)
+        {
+            foreach (Control child in _composer.Controls)
+            {
+                if (child == _go || child == _cancel || child == _pauseButton
+                    || child == _cancelAllButton) continue;
+                if (!_lockSnapshot.ContainsKey(child))
+                    _lockSnapshot[child] = child.Enabled;
+                child.Enabled = false;
+            }
+        }
+        else if (_lockSnapshot.Count > 0)
+        {
+            foreach (var (child, wasEnabled) in _lockSnapshot)
+                if (!child.IsDisposed) child.Enabled = wasEnabled;
+            _lockSnapshot.Clear();
+        }
+    }
+
     private void SetRunning(bool running, bool batch = false)
     {
         _running = running;
         // The composer locks while a job runs, so the settings on screen
-        // stay the settings that were sent.  Cancel and the results stay live.
-        _leftScroll.Enabled = !running;
+        // stay the settings that were sent.  Cancel and the results stay
+        // live: the lock is per control (ApplyRunningLock), never the
+        // container -- a disabled container takes its children with it.
+        ApplyRunningLock();
         _outputFolderChange.Enabled = !running;
         _outputFolderReset.Enabled = !running;
         _go.Enabled = !running && !_generateStarting && _routeError == null;

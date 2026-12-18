@@ -3,9 +3,9 @@ ROOT = pathlib.Path(__file__).resolve().parents[1]
 class PanGen20(unittest.TestCase):
     def read(self, p): return (ROOT/p).read_text()
     def test_version(self):
-        self.assertIn('Version = "2.0.1"', self.read("windows/Logic.cs"))
-        self.assertIn('VERSION = "2.0.1"', self.read("app/wallpaper_app.py"))
-        self.assertIn('VERSION="2.0.1"', self.read("windows/build.sh"))
+        self.assertIn('Version = "2.0.2"', self.read("windows/Logic.cs"))
+        self.assertIn('VERSION = "2.0.2"', self.read("app/wallpaper_app.py"))
+        self.assertIn('VERSION="2.0.2"', self.read("windows/build.sh"))
     def test_ui_spec(self):
         app = self.read("windows/NativeApp.cs"); ui = self.read("windows/Native20.cs")
         for s in ["Cut out a logo","Drop an image or a whole folder here",
@@ -330,6 +330,26 @@ class PanGen20(unittest.TestCase):
         self.assertIn("GetChildIndex(_resultsEmpty) + 1", failure)
         self.assertIn("TakeLast", failure)
         self.assertIn("_resultsScroll.SyncScrollbars(0)", failure)
+
+    def test_cancel_stays_clickable_while_running(self):
+        # 2.0.2: the 2.0.1 report -- Cancel generation was
+        # visible but "wasn't even clickable" for the whole run.
+        # SetRunning disabled _leftScroll, and a disabled container
+        # disables every child in WinForms, the action row included:
+        # the exact opposite of the lock's intent.  The lock is now
+        # per control (ApplyRunningLock) and never touches Cancel,
+        # Pause or Cancel all; the layout re-applies it so controls
+        # added mid-run are born locked.
+        app = self.read("windows/NativeApp.cs")
+        self.assertNotIn("_leftScroll.Enabled", app)
+        self.assertIn("private void ApplyRunningLock()", app)
+        self.assertIn("ApplyRunningLock();", app.split("private void SetRunning")[1].split("private string? ValidateNumbers")[0])
+        lock = app.split("private void ApplyRunningLock()")[1].split("private void SetRunning")[0]
+        for spared in ["_cancel", "_pauseButton", "_cancelAllButton"]:
+            self.assertIn(spared, lock)
+        self.assertIn("_lockSnapshot", lock)
+        layout = app.split("private void LayoutComposerCore()")[1].split("private readonly List<(Label Label, Control Field")[0]
+        self.assertIn("ApplyRunningLock();", layout)
 
     def test_docs(self):
         self.assertIn("# PanGen 2.0", self.read("README.md"))
