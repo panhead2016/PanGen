@@ -70,7 +70,7 @@ class RouteContractTests(TempDirs, unittest.TestCase):
                          ("q3_k_s", "q6_k", "q8_0"))
         labels = {
             "qwen_outpaint": "Qwen v2 · Original — staged whole-scene (v7)",
-            "qwen_v2_training_prompt": "Qwen v2 — staged whole-scene",
+            "qwen_v2_training_prompt": "Qwen v2 · Recommended — staged whole-scene",
             "qwen_v1_zoom_out": "Qwen v1 · Big zoom-out (test) — older LoRA for very large extensions",
         }
         variants = {"qwen_outpaint": ("current", "qwen"),

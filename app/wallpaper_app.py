@@ -318,7 +318,8 @@ WALLPAPER_MODEL_DEFS = {
         "note": "5.24 GB. The 8GB and 12GB default (Q6_K at 9.86 GB would spill on 12GB). Softer generated detail, much less VRAM.",
     },
     # Three explicit Qwen routes.  Qwen v2 (called Training prompt
-    # until 1.5.1, display name only) became the 16 GB
+    # until 1.5.1, display name only; labelled Qwen v2 · Recommended
+    # from 2.0.1, still display only) became the 16 GB
     # default in 1.1 after real-GPU hard tests; Qwen v2 · Original keeps
     # the development-v7/1.0 Current behaviour byte for byte in prompt,
     # geometry and workflow as a manual fallback.  V1 remains a test.
@@ -337,7 +338,7 @@ WALLPAPER_MODEL_DEFS = {
         "engine": "qwen", "qwen_variant": "training", "size_table": "qwen",
         "auto_steps": 25, "prompt_route": "training",
         "filename_token": "qwen-training-prompt",
-        "label": "Qwen v2 \u2014 staged whole-scene",
+        "label": "Qwen v2 \u00b7 Recommended \u2014 staged whole-scene",
         "note": "The 16 GB default after real-GPU hard tests. The Qwen v2 · Original LoRA, geometry, seeds, steps and workflow; the prompt changes to ausboss's training format. A blank or untouched default prompt sends the trigger alone, plus one plain-background Scene sentence when the photo measures plain beside a large extension (which also extends in one stage when inside the training kept range); your own words are sent verbatim after 'Scene:' (a description of the whole picture fits the training captions best), with no PanGen edge-completion instruction. Extreme frames can still need another seed. Qwen Research License: non-commercial use only.",
     },
     "qwen_v1_zoom_out": {
@@ -11004,7 +11005,7 @@ def _ui_info():
                 "NOT full-res generation; the real photo is still "
                 "composited back at final size.")
     else:
-        note = ("16GB+ profile: Qwen v2 generates the "
+        note = ("16GB+ profile: Qwen v2 \u00b7 Recommended generates the "
                 "whole scene at about 1.75 MP a stage (Safe about 1 MP), "
                 "staging automatically when a frame is too extreme for "
                 "one pass; Qwen v2 · Original is the manual v7 fallback, "

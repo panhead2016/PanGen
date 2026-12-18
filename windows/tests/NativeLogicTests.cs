@@ -1640,7 +1640,7 @@ static class NativeLogicTests
         // ---- PanGen 1.1: model variants, state, filters, counts ------
         var variants = Wire(new JsonArray(
             new JsonObject { ["key"] = "qwen_v2_training_prompt", ["engine"] = "qwen",
-                ["label"] = "Qwen v2 — staged whole-scene", ["installed"] = true, ["default"] = true,
+                ["label"] = "Qwen v2 · Recommended — staged whole-scene", ["installed"] = true, ["default"] = true,
                 ["qwen_variant"] = "training", ["size_table"] = "qwen", ["auto_steps"] = 25 },
             new JsonObject { ["key"] = "qwen_outpaint", ["engine"] = "qwen",
                 ["label"] = "Qwen v2 · Original — staged whole-scene (v7)", ["installed"] = true,
@@ -1651,12 +1651,16 @@ static class NativeLogicTests
             new JsonObject { ["key"] = "q6_k", ["engine"] = "flux",
                 ["label"] = "FLUX.1 Fill Q6_K", ["installed"] = true, ["auto_steps"] = 28 }));
         Check(variants.OfType<JsonObject>().Select(NativeModels.ShortLabel).SequenceEqual(new[]
-                { "Qwen v2", "Qwen v2 · Original",
+                { "Qwen v2 · Recommended", "Qwen v2 · Original",
                   "Qwen v1 · Big zoom-out (test)", "FLUX.1 Fill Q6_K" })
               && NativeModels.SizeTable(variants[2] as JsonObject) == "qwen_v1"
               && NativeModels.SizeTable(variants[0] as JsonObject) == "qwen"
               && NativeModels.SizeTable(variants[3] as JsonObject) == null,
               "model order and prefixes kept; v1 has its own size table");
+        Check(NativeModels.PickKey(variants.OfType<JsonObject>(), "qwen_v2_training_prompt", null)
+                  == "qwen_v2_training_prompt"
+              && NativeModels.ShortLabel(variants[0] as JsonObject) == "Qwen v2 · Recommended",
+              "2.0.1 rename is display-only: a pick saved by key under the old label still selects the same route");
         string VariantDetail(string key, string res = "standard") => NativeText.SizeDetail(
             new JsonObject { ["route"] = "extend", ["preset"] = "ultrawide" },
             new NativeSettings { Action = "extend", Model = key, Resolution = res },

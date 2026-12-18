@@ -876,6 +876,14 @@ Check(Logic.ChooseInstallDir("exe", true, "old", true, "new", true) == "exe"
           && src.Contains("You're up to date — PanGen {Logic.Version} is the latest release.")
           && src.Contains("GitHub could not be reached. Try again later."),
           "Settings Check for updates: same coordinator, plain answers, popup for a real update");
+    // Saved prompts apply their words only (2.0.1): the record
+    // still stores settings, but applying one never moves the
+    // model, the size or anything else.  Rerun keeps full restore.
+    Check(src.Contains("(_, prompt) => { _pendingRerun = null; ApplyPresetPrompt(prompt);")
+          && src.Contains("private void ApplyPresetPrompt(string prompt)")
+          && !src.Contains("ApplySettings(settings, prompt, legacy: true)")
+          && src.Contains("ApplySettings(rerun.Settings.ToJson(), rerun.Prompt);"),
+          "saved prompts change only the prompt text; History Rerun still restores settings");
     // Rerun (panhead2016, 2026-12-15: "Rerun just doesnt work"): decided
     // whole before History closes, applied after it, the prompt and
     // seed into the real controls, Generate named in the banner, and

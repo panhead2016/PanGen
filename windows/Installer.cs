@@ -341,7 +341,7 @@ public sealed class InstallerForm : Form
             _packs[p] = c; Add(c, 4);
         }
         PackBox(Pack.Qwen, "Qwen 2.1 Outpaint — wallpapers + smarter Edit, 16 GB only   ·   ~17.6 GB\r\n" +
-                           "Edit and Cut out a logo from the base model, plus Qwen v2 wallpapers by default, the Qwen v2 · Original fallback and Qwen v1 · Big zoom-out (test). Qwen Research License (non-commercial).");
+                           "Edit and Cut out a logo from the base model, plus Qwen v2 · Recommended wallpapers by default, the Qwen v2 · Original fallback and Qwen v1 · Big zoom-out (test). Qwen Research License (non-commercial).");
         PackBox(Pack.QwenEdit, "Qwen 2.1 Edit (12GB) — optional, unticked   ·   17.29 GB\r\n" +
                                "Smarter Edit and Cut out a logo only, about 1 MP and slow; no Qwen wallpaper. Measured on real RTX 3060 12 GB cards with 32 GB RAM (16 GB RAM untested), not yet run in PanGen on a real GPU. Qwen Research License (non-commercial).");
         PackBox(Pack.Klein, "FLUX.2 Klein 4B — fast Edit + Create, recommended   ·   ~12.5 GB\r\n" +

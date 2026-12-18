@@ -61,7 +61,7 @@ class PanGen11Tests(unittest.TestCase):
                           "v1": "qwen_v1_zoom_out"})
         self.assertTrue(w.WALLPAPER_MODEL_DEFS[
             "qwen_v2_training_prompt"]["label"].startswith(
-                "Qwen v2 —"))
+                "Qwen v2 · Recommended —"))
         self.assertTrue(w.WALLPAPER_MODEL_DEFS[
             "qwen_outpaint"]["label"].startswith(
                 "Qwen v2 · Original —"))

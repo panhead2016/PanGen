@@ -64,7 +64,7 @@ and are not the stable download.
    to the technical detail below Generate. The **Model** dropdown in
    **Options** is the only model choice, and **Generate** sits
    directly under it: Wallpaper offers every model your card profile
-   has (on 16 GB, Qwen v2 by default, Qwen v2 · Original, the Qwen v1
+   has (on 16 GB, Qwen v2 · Recommended by default, Qwen v2 · Original, the Qwen v1
    test and the FLUX.1 Fill Q6_K/Q8_0/Q3_K_S quantizations; FLUX.1
    Fill below 16 GB), and Edit, Cut out a logo and Create each offer
    Qwen or Klein (fast), remembered separately (Klein only on 8 GB).
@@ -487,10 +487,10 @@ The specialised outpaint pipeline, not Klein:
   (pixel-exact beyond it), so the photo's rectangle does not show.
   Anything the crop cut off -- fingers, hair, clothing, furniture,
   buildings, landscape, on any edge -- is asked for completed naturally
-  on Qwen v2 · Original and FLUX; Qwen v2 and the v1 test
+  on Qwen v2 · Original and FLUX; Qwen v2 · Recommended and the v1 test
   deliberately omit PanGen's extra instruction. The seam repair never erases that
   continuation. This is automatic, single and batch.
-- For Qwen v2 (the default), either leave the default alone or
+- For Qwen v2 · Recommended (the default), either leave the default alone or
   describe the whole picture in your own words. For Qwen v2 · Original,
   describe the background, for example "wooden dock, calm lake, green
   trees, overcast sky"; PanGen adds its edge-completion instruction.
@@ -508,7 +508,7 @@ The specialised outpaint pipeline, not Klein:
   earlier one finished. The status line says the coverage and stage count
   before it starts; expect about a pass a stage. The v2 Qwen sizes below are
   the final stage (v1 always uses the Safe column), and the sidecar records every stage behind it.
-- **Three explicit Qwen routes on 16 GB.** **Qwen v2 — staged whole-scene** (ausboss's prompt format) is the default after
+- **Three explicit Qwen routes on 16 GB.** **Qwen v2 · Recommended — staged whole-scene** (ausboss's prompt format) is the default after
   real-GPU hard tests and changes only the words:
   a blank or untouched PanGen background default sends ausboss's trigger
   alone, while your own prompt is outer-trimmed and otherwise sent
@@ -523,11 +523,11 @@ The specialised outpaint pipeline, not Klein:
   native resolution. The original photo is composited back through the
   same seam on every route. No route is silently substituted, and an
   out-of-memory Safe retry stays on the route you picked (v1, already on
-  its Safe canvas, is not retried identically). If Qwen v2 is
+  its Safe canvas, is not retried identically). If Qwen v2 · Recommended is
   unavailable, an installed FLUX model is the default; v1 becomes
   default only if it is the only usable wallpaper route. Required files
   are checked per route, so a missing v1 LoRA does not make v2 missing.
-  A 1.0 window remembered on Current moves once to Qwen v2;
+  A 1.0 window remembered on Current moves once to Qwen v2 · Recommended;
   later explicit model choices stay put, and History Rerun restores the
   exact internal route recorded for an old result. Progress, filenames,
   sidecars and History name the actual route, files, prompt sent, passes

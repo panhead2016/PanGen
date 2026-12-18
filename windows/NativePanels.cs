@@ -387,7 +387,7 @@ public sealed class NativePresetsDialog : Form
         NativeUi.StyleDialog(this, "Saved prompts", 880, 600);
 
         var note = NativeUi.Text(
-            "A name, the prompt, and the current settings (action, size, model, seed, the lot), kept in app-data\\presets.json. Saving the same name again replaces it.",
+            "A name, the prompt, and the current settings (action, size, model, seed, the lot), kept in app-data\\presets.json. Saving the same name again replaces it. Applying a saved prompt changes only the prompt words — the model, size and every other setting stay as they are (History Rerun is what restores settings).",
             9.5f, muted: true);
         note.Dock = DockStyle.Top; Ui.LogicalPadding(note, new Padding(16, 10, 16, 0));
         note.TextAlign = ContentAlignment.TopLeft;

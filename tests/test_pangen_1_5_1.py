@@ -23,7 +23,7 @@ class CleanModelNameTests(unittest.TestCase):
     def test_labels_clean_ids_and_tokens_unchanged(self):
         defs = w.WALLPAPER_MODEL_DEFS
         self.assertEqual(defs["qwen_v2_training_prompt"]["label"],
-                         "Qwen v2 — staged whole-scene")
+                         "Qwen v2 \u00b7 Recommended — staged whole-scene")
         self.assertEqual(defs["qwen_outpaint"]["label"],
                          "Qwen v2 · Original — staged whole-scene (v7)")
         self.assertEqual(
@@ -33,7 +33,7 @@ class CleanModelNameTests(unittest.TestCase):
         self.assertEqual(
             [defs[k]["label"].split(" — ")[0] for k in
              ("qwen_v2_training_prompt", "qwen_outpaint", "qwen_v1_zoom_out")],
-            ["Qwen v2", "Qwen v2 · Original", "Qwen v1 · Big zoom-out (test)"])
+            ["Qwen v2 · Recommended", "Qwen v2 · Original", "Qwen v1 · Big zoom-out (test)"])
         self.assertIn("ausboss's training format",
                       defs["qwen_v2_training_prompt"]["note"])
         self.assertEqual(w.QWEN_VARIANT_KEYS,

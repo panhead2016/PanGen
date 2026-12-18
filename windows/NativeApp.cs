@@ -370,7 +370,7 @@ public sealed class NativeMainForm : Form
         {
             using var d = new NativePresetsDialog(_api,
                 () => (_prompt!.Text, CaptureConcreteSettings()),
-                (settings, prompt) => { _pendingRerun = null; ApplySettings(settings, prompt, legacy: true); Status("Saved prompt applied."); },
+                (_, prompt) => { _pendingRerun = null; ApplyPresetPrompt(prompt); Status("Saved prompt applied."); },
                 MutationBlock);
             d.ShowDialog(this);
         };
@@ -2689,6 +2689,21 @@ public sealed class NativeMainForm : Form
             NativeJson.Str(_route, "route") ?? _routeErrorKind,
             NativeJson.Str(_route, "edit_model_key"),
             NativeJson.Str(_route, "create_model_key"));
+
+    /// A saved prompt brings back its words and nothing else
+    /// (2.0.1): the record still stores the settings it was saved
+    /// with, but applying one must not move the model, the size or
+    /// any other setting — the words land in the prompt box exactly
+    /// as ApplySettings would land them, and that is all.  History
+    /// Rerun is the feature that restores settings; it still does.
+    private void ApplyPresetPrompt(string prompt)
+    {
+        RememberPrompt();
+        _prompt.Text = prompt;
+        if (CurrentTask() == "wallpaper")
+            _prompt.Text = NativeTasks.PrefillWallpaperPrompt(_prompt.Text);
+        RememberPrompt();
+    }
 
     private void ApplySettings(JsonObject? json, string? prompt, bool engage = true,
         bool legacy = false)

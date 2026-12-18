@@ -214,7 +214,7 @@ class PanGen20(unittest.TestCase):
             "q6_k": "FLUX.1 Fill Q6_K", "q8_0": "FLUX.1 Fill Q8_0",
             "q3_k_s": "FLUX.1 Fill Q3_K_S",
             "qwen_outpaint": "Qwen v2 \u00b7 Original",
-            "qwen_v2_training_prompt": "Qwen v2",
+            "qwen_v2_training_prompt": "Qwen v2 \u00b7 Recommended",
             "qwen_v1_zoom_out": "Qwen v1 \u00b7 Big zoom-out (test)"})
         # Help and README name the dropdown, not a toggle.
         self.assertIn("Model dropdown in Options",
@@ -243,6 +243,50 @@ class PanGen20(unittest.TestCase):
         dialogs = self.read("windows/NativeDialogs.cs")
         self.assertIn('NativeUi.Button("Check for updates", primary: true)', dialogs)
         self.assertIn("updates.CheckManuallyAsync()", dialogs)
+
+    def test_saved_prompts_text_only_and_model_rename(self):
+        # 2.0.1, two more approved changes.  (1) Applying a saved
+        # prompt changes ONLY the prompt text: the record still
+        # stores the settings it was saved with, but the apply path
+        # ignores them -- no model, size or any other setting moves.
+        # History Rerun is a different feature and keeps restoring
+        # full settings.  (2) The default Qwen wallpaper route is
+        # labelled "Qwen v2 \u00b7 Recommended" -- display only: the
+        # internal key is unchanged, so a pick saved under the old
+        # label still selects the same route after upgrade.
+        app = self.read("windows/NativeApp.cs")
+        self.assertIn("(_, prompt) => { _pendingRerun = null; ApplyPresetPrompt(prompt);", app)
+        self.assertNotIn("ApplySettings(settings, prompt, legacy: true)", app)
+        body = app.split("private void ApplyPresetPrompt(string prompt)")[1]
+        body = body.split("private void ApplySettings")[0]
+        self.assertIn("_prompt.Text = prompt;", body)
+        for forbidden in ("SelectKey", "FillOutputs", "ApplySettings",
+                          "CaptureSettings", "_modelGuidanceEngaged"):
+            self.assertNotIn(forbidden, body)
+        # Rerun untouched: full settings restore, as before.
+        self.assertIn("ApplySettings(rerun.Settings.ToJson(), rerun.Prompt);", app)
+        panels = self.read("windows/NativePanels.cs")
+        self.assertIn("Applying a saved prompt changes only the prompt words", panels)
+        # The rename lives in the backend label; keys and order stay.
+        import ast
+        tree = ast.parse(self.read("app/wallpaper_app.py"))
+        consts = {}
+        for node in tree.body:
+            if isinstance(node, ast.Assign) and len(node.targets) == 1 \
+                    and isinstance(node.targets[0], ast.Name):
+                try: consts[node.targets[0].id] = ast.literal_eval(node.value)
+                except Exception: pass
+        defs = consts["WALLPAPER_MODEL_DEFS"]
+        self.assertEqual(defs["qwen_v2_training_prompt"]["label"],
+                         "Qwen v2 \u00b7 Recommended \u2014 staged whole-scene")
+        self.assertEqual(defs["qwen_outpaint"]["label"],
+                         "Qwen v2 \u00b7 Original \u2014 staged whole-scene (v7)")
+        self.assertEqual(defs["qwen_v1_zoom_out"]["label"],
+                         "Qwen v1 \u00b7 Big zoom-out (test) \u2014 older LoRA for very large extensions")
+        self.assertEqual(consts["DEFAULT_WALLPAPER_MODEL"]["16gb"],
+                         "qwen_v2_training_prompt")
+        self.assertEqual(consts["WALLPAPER_MODEL_ORDER"]["16gb"][0],
+                         "qwen_v2_training_prompt")
 
     def test_no_run_headings(self):
         # 2026-12-18: the run heading rows ("Wallpaper · prompt...",
