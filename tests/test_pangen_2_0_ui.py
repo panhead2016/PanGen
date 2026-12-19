@@ -3,9 +3,9 @@ ROOT = pathlib.Path(__file__).resolve().parents[1]
 class PanGen20(unittest.TestCase):
     def read(self, p): return (ROOT/p).read_text()
     def test_version(self):
-        self.assertIn('Version = "2.1.0"', self.read("windows/Logic.cs"))
-        self.assertIn('VERSION = "2.1.0"', self.read("app/wallpaper_app.py"))
-        self.assertIn('VERSION="2.1.0"', self.read("windows/build.sh"))
+        self.assertIn('Version = "2.2.0"', self.read("windows/Logic.cs"))
+        self.assertIn('VERSION = "2.2.0"', self.read("app/wallpaper_app.py"))
+        self.assertIn('VERSION="2.2.0"', self.read("windows/build.sh"))
     def test_ui_spec(self):
         app = self.read("windows/NativeApp.cs"); ui = self.read("windows/Native20.cs")
         for s in ["Cut out a logo","Drop an image or a whole folder here",
@@ -197,7 +197,8 @@ class PanGen20(unittest.TestCase):
                 except Exception: pass
         self.assertEqual(consts["WALLPAPER_MODEL_ORDER"], {
             "16gb": ("qwen_v2_training_prompt", "qwen_outpaint",
-                     "qwen_v1_zoom_out", "q6_k", "q8_0", "q3_k_s"),
+                     "qwen_v1_zoom_out", "q6_k", "q8_0", "q3_k_s",
+                     "klein_9b"),
             "12gb": ("q3_k_s", "q6_k"),
             "8gb": ("q3_k_s", "q6_k", "q8_0")})
         self.assertEqual(consts["DEFAULT_WALLPAPER_MODEL"],
@@ -216,7 +217,8 @@ class PanGen20(unittest.TestCase):
             "q3_k_s": "FLUX.1 Fill Q3_K_S",
             "qwen_outpaint": "Qwen v2 \u00b7 Original",
             "qwen_v2_training_prompt": "Qwen v2 \u00b7 Recommended",
-            "qwen_v1_zoom_out": "Qwen v1 \u00b7 Big zoom-out (test)"})
+            "qwen_v1_zoom_out": "Qwen v1 \u00b7 Big zoom-out (test)",
+            "klein_9b": "FLUX.2 Klein 9B"})
         # Help and README name the dropdown, not a toggle.
         self.assertIn("Model dropdown in Options",
                       self.read("windows/NativeDialogs.cs"))
@@ -488,7 +490,7 @@ class PanGen20(unittest.TestCase):
         self.assertIn("## 2.1.0 — FLUX Fill joins Wallpaper", docs)
 
     def test_docs(self):
-        self.assertIn("# PanGen 2.1", self.read("README.md"))
+        self.assertIn("# PanGen 2.2", self.read("README.md"))
         self.assertIn("## 2.0 —", self.read("CHANGELOG.md"))
         self.assertIn("AMD 1.7-beta.1", self.read("CHANGELOG.md"))
 if __name__ == "__main__": unittest.main()

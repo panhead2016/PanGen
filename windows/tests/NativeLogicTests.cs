@@ -142,6 +142,19 @@ static class NativeLogicTests
               && NativeModels.EngineOf(engineRows[0]) == "qwen"
               && NativeModels.EngineOf(engineRows[2]) == "flux_fill",
               "the model picker shows one engine's rows only; a row with no engine field is FLUX, as the backend has it");
+
+        // ---- engine (2.2.0): FLUX.2 Klein 9B joins the same rails ----
+        Check(new NativeSettings().With(Wire(new JsonObject
+                  { ["engine"] = "klein9b" })).Engine == "klein9b",
+              "engine overlay: klein9b sticks like the other engines");
+        var kleinRow = new JsonObject { ["key"] = "klein_9b", ["engine"] = "klein9b" };
+        Check(NativeModels.EngineOf(kleinRow) == "klein9b"
+              && NativeModels.ForEngine(engineRows.Concat(new[] { kleinRow }), "klein9b")
+                     .Select(m => NativeJson.Str(m, "key")).SequenceEqual(new[] { "klein_9b" })
+              && NativeModels.ForEngine(engineRows.Concat(new[] { kleinRow }), "flux_fill")
+                     .Select(m => NativeJson.Str(m, "key")).SequenceEqual(
+                         new[] { "q6_k", "q3_k_s", "legacy_no_engine" }),
+              "the Klein 9B row belongs to the Klein 9B engine only -- never under FLUX Fill");
         var iphone = NativePlacement.FrameSize("iphone")!.Value;
         var (placed, visible, fellBack) = NativePlacement.FitLarge((1920, 1080), iphone, 0.5);
         Check(!fellBack && Math.Abs(placed.Height / (double)iphone.H - 0.65) < 0.01

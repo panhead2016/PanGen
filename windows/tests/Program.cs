@@ -73,7 +73,7 @@ var comfy = Path.Combine(Path.GetTempPath(), "lg-test", "ComfyUI");
 var klein = Catalog.ModelsFor(new[] { Pack.Klein }, comfy);
 Check(klein.Count == 3 && klein.All(i => !i.Url.Contains("Fill")), "Klein pack is 3 files, no Fill");
 var all = Catalog.ModelsFor(Enum.GetValues<Pack>(), comfy);
-Check(all.Count == 3 + 3 + 3 + 5 + 2 + 1, "all packs = 3 Fill ggufs + 3 shared + 3 Klein + 5 Qwen + 2 upscalers + BiRefNet");
+Check(all.Count == 3 + 3 + 3 + 5 + 2 + 1 + 2, "all packs = 3 Fill ggufs + 3 shared + 3 Klein + 5 Qwen + 2 upscalers + BiRefNet + 2 Klein 9B (its VAE is Klein's)");
 Check(all.Select(i => i.Destination).Distinct().Count() == all.Count, "no duplicate destinations");
 Check(all.Any(i => i.Url == "https://huggingface.co/YarvixPA/FLUX.1-Fill-dev-GGUF/resolve/main/flux1-fill-dev-Q8_0.gguf"
                    && i.Destination.EndsWith(Path.Combine("models", "unet", "flux1-fill-dev-Q8_0.gguf"))), "Q8 url/destination");
@@ -84,6 +84,21 @@ Check(all.Any(i => i.Url == "https://huggingface.co/ausboss/Qwen-Image-2.1-Outpa
                    && i.MinimumBytes == 140_000_000L)
       && Logic.PackBytes(Pack.Qwen) == 17_450_000_000L + 159_000_000L,
       "v1 LoRA rides in the one Qwen pack, same repo pattern as v2, bytes counted");
+var klein9b = Catalog.ModelsFor(new[] { Pack.Klein9B }, comfy);
+Check(klein9b.Count == 3
+      && klein9b.Any(i => i.Url == "https://huggingface.co/black-forest-labs/FLUX.2-klein-9b-fp8/resolve/main/flux-2-klein-9b-fp8.safetensors"
+                          && i.Destination.EndsWith(Path.Combine("models", "diffusion_models", "flux-2-klein-9b-fp8.safetensors"))
+                          && i.MinimumBytes == 9_000_000_000L)
+      && klein9b.Any(i => i.Url.Contains("Comfy-Org/Flux-2-Klein-9B") && i.Destination.EndsWith(Path.Combine("models", "text_encoders", "qwen_3_8b_fp8mixed.safetensors")))
+      && klein9b.Any(i => i.Destination.EndsWith(Path.Combine("models", "vae", "flux2-vae.safetensors"))),
+      "Klein 9B pack: gated BFL fp8 model + Comfy-Org encoder + the shared FLUX.2 VAE");
+Check(Logic.PackBytes(Pack.Klein9B) == 9_433_061_528L + 8_664_848_742L + 336_211_292L
+      && Logic.EstimateBytes(new[] { Pack.Klein, Pack.Klein9B }, false)
+         == Logic.PackBytes(Pack.Klein) + Logic.PackBytes(Pack.Klein9B) - 336_211_292L,
+      "Klein 9B bytes are the three exact files; the shared VAE counts once");
+Check(Logic.IsWallpaper(Pack.Klein9B) && !Logic.DefaultPacks("16gb").Contains(Pack.Klein9B)
+      && !Logic.DefaultPacks("12gb").Contains(Pack.Klein9B), "Klein 9B is a wallpaper pack, never a default tick");
+
 var upscale = Catalog.ModelsFor(new[] { Pack.Upscale }, comfy);
 Check(upscale.Count == 2 && upscale.All(i => i.Destination.Contains(Path.Combine("models", "upscale_models"))),
       "both upscalers land in models/upscale_models");
@@ -918,18 +933,18 @@ Check(Logic.ChooseInstallDir("exe", true, "old", true, "new", true) == "exe"
           "rerun controls: prompt and seed filled, Generate sticky and named, picker, batch warning, running and finished messages");
     // PanGen 1.5: one version, everywhere, and no development-build
     // name in user-facing copy.  Metadata and deliverables pinned.
-    Check(Logic.Version == "2.1.0" && Logic.DisplayName == "PanGen 2.1.0"
-          && Logic.SetupFileName == "PanGen-Setup-2.1.0.exe"
-          && csproj.Contains("<AssemblyVersion>2.1.0</AssemblyVersion>")
-          && csproj.Contains("<FileVersion>2.1.0</FileVersion>")
-          && csproj.Contains("<InformationalVersion>2.1.0</InformationalVersion>")
+    Check(Logic.Version == "2.2.0" && Logic.DisplayName == "PanGen 2.2.0"
+          && Logic.SetupFileName == "PanGen-Setup-2.2.0.exe"
+          && csproj.Contains("<AssemblyVersion>2.2.0</AssemblyVersion>")
+          && csproj.Contains("<FileVersion>2.2.0</FileVersion>")
+          && csproj.Contains("<InformationalVersion>2.2.0</InformationalVersion>")
           && src.Contains("Text = Logic.AppName;")
           && src.Contains("Logic.AppName + \" Setup\"")
           && src.Contains("Version \" + Logic.Version")
           && src.Contains("\"Uninstall \" + Logic.DisplayName")
           && src.Contains("DisplayVersion\", Logic.Version")
           && !src.Contains("PanGen v8") && !src.Contains("v8 "),
-          "PanGen 2.1.0 in window, Setup, uninstaller, Apps entry and exe metadata");
+          "PanGen 2.2.0 in window, Setup, uninstaller, Apps entry and exe metadata");
     Check(src.Contains("Panhead Industries. All rights reserved, and several lefts too.")
           && src.Contains("No pans were harmed.")
           && src.Contains("third-party models and software stay their owners'")

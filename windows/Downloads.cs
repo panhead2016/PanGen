@@ -30,6 +30,7 @@ public static class Catalog
     public const string GgufNodeUrl =
         "https://github.com/city96/ComfyUI-GGUF/archive/refs/heads/main.zip";
     public const string FluxLicenceUrl = "https://huggingface.co/black-forest-labs/FLUX.1-Fill-dev";
+    public const string Klein9BLicenceUrl = "https://huggingface.co/black-forest-labs/FLUX.2-klein-9B";
 
     // The generative packs' URLs and destinations are exactly those in
     // install.ps1, so a folder set up by either installer is recognised by
@@ -75,6 +76,20 @@ public static class Catalog
             Add("https://huggingface.co/Comfy-Org/vae-text-encorder-for-flux-klein-4b/resolve/main/split_files/text_encoders/qwen_3_4b.safetensors",
                 M("text_encoders", "qwen_3_4b.safetensors"), 7_500_000_000L);
             Add("https://huggingface.co/Comfy-Org/vae-text-encorder-for-flux-klein-4b/resolve/main/split_files/vae/flux2-vae.safetensors",
+                M("vae", "flux2-vae.safetensors"), 300_000_000L);
+        }
+        if (set.Contains(Pack.Klein9B))
+        {
+            // The Wallpaper engine pack (2.2.0): BFL's gated fp8
+            // model (the licence box in Setup covers the terms),
+            // Comfy-Org's encoder repackaging, and the same FLUX.2
+            // VAE destination the Klein 4B pack fills -- Add keeps
+            // one destination once, so the VAE downloads once.
+            Add("https://huggingface.co/black-forest-labs/FLUX.2-klein-9b-fp8/resolve/main/flux-2-klein-9b-fp8.safetensors",
+                M("diffusion_models", "flux-2-klein-9b-fp8.safetensors"), 9_000_000_000L);
+            Add("https://huggingface.co/Comfy-Org/Flux-2-Klein-9B/resolve/main/split_files/text_encoders/qwen_3_8b_fp8mixed.safetensors",
+                M("text_encoders", "qwen_3_8b_fp8mixed.safetensors"), 8_200_000_000L);
+            Add("https://huggingface.co/Comfy-Org/Flux-2-Klein-9B/resolve/main/split_files/vae/flux2-vae.safetensors",
                 M("vae", "flux2-vae.safetensors"), 300_000_000L);
         }
         if (set.Any(Logic.IsQwen))

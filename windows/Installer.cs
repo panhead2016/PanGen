@@ -51,6 +51,8 @@ public sealed class InstallerForm : Form
     private readonly Button _fluxPage = Theme.Button("Copy licence link");
     private readonly CheckBox _qwenLicence = Theme.Check(
         "I understand Qwen 2.1 Outpaint is under the Qwen Research License — non-commercial use only.");
+    private readonly CheckBox _klein9bLicence = Theme.Check(
+        "I accepted the FLUX Non-Commercial License for FLUX.2 Klein 9B on the official Hugging Face page — non-commercial use only.");
     private readonly CheckBox _upscaleLicence = Theme.Check(
         "I understand the Remacri upscaler is CC BY-NC-SA 4.0 — personal, non-commercial use only.\r\n" +
         "(The other upscaler, RealESRGAN, is BSD-3-Clause and has no such restriction.)");
@@ -318,7 +320,7 @@ public sealed class InstallerForm : Form
             _packsTouched = true;
             foreach (var c in _packs.Values) { c.Enabled = true; c.Checked = true; }
             RefreshTotal();
-            var licence = new[] { _fluxLicence, _qwenLicence, _upscaleLicence }
+            var licence = new[] { _fluxLicence, _qwenLicence, _klein9bLicence, _upscaleLicence }
                 .FirstOrDefault(c => c.Visible && !c.Checked);
             if (licence != null)
             {
@@ -346,6 +348,8 @@ public sealed class InstallerForm : Form
                                "Smarter Edit and Cut out a logo only, about 1 MP and slow; no Qwen wallpaper. Measured on real RTX 3060 12 GB cards with 32 GB RAM (16 GB RAM untested), not yet run in PanGen on a real GPU. Qwen Research License (non-commercial).");
         PackBox(Pack.Klein, "FLUX.2 Klein 4B — fast Edit + Create, recommended   ·   ~12.5 GB\r\n" +
                             "Fast edits, screenshots and logos, and Create. Apache 2.0, no licence gate.");
+        PackBox(Pack.Klein9B, "FLUX.2 Klein 9B — Wallpaper engine, 16 GB only   ·   ~18.4 GB\r\n" +
+                              "A third way to extend wallpapers: one pass over the whole canvas on ComfyUI's official outpainting template, original photo composited back. FLUX Non-Commercial License (non-commercial).");
         PackBox(Pack.FillQ6, "FLUX.1 Fill Q6_K — required for masked/brush edits (16 GB; may spill on 12 GB)   ·   9.9 GB + shared ~5.7 GB\r\n" +
                              "Repaint just the masked area; also the FLUX wallpaper fallback. Qwen can't do masked edits.");
         PackBox(Pack.FillQ8, "FLUX.1 Fill Q8_0 — optional   ·   12.7 GB\r\n" +
@@ -374,6 +378,7 @@ public sealed class InstallerForm : Form
         pageRow.Controls.Add(_fluxPage);
         Add(pageRow);
         Add(_qwenLicence);
+        Add(_klein9bLicence);
         Add(_upscaleLicence);
 
         Add(Theme.Label("Shortcuts", 11f, bold: true));
@@ -418,6 +423,8 @@ public sealed class InstallerForm : Form
             foreach (var (p, c) in _packs) c.Checked = defaults.Contains(p);
         }
         _packs[Pack.Qwen].Enabled = profile == "16gb"; // wallpaper stays 16 GB
+        _packs[Pack.Klein9B].Enabled = profile == "16gb"; // 9B engine: 16 GB only, like Qwen wallpaper
+        if (profile != "16gb") _packs[Pack.Klein9B].Checked = false;
         _packs[Pack.QwenEdit].Enabled = profile == "12gb";
         if (profile != "12gb") _packs[Pack.QwenEdit].Checked = false;
         // Q8 below 16 GB is a spill with a download attached; the
@@ -494,11 +501,13 @@ public sealed class InstallerForm : Form
     {
         var sel = Selected;
         bool fill = sel.Any(Logic.IsFill), qwen = sel.Any(Logic.IsQwen);
+        bool klein9b = sel.Contains(Pack.Klein9B);
         bool upscale = Logic.RequiresUpscaleLicence(sel);
-        _licenceHead.Visible = fill || qwen || upscale;
+        _licenceHead.Visible = fill || qwen || klein9b || upscale;
         _fluxLicence.Visible = fill;
         _fluxRow.Visible = fill;
         _qwenLicence.Visible = qwen;
+        _klein9bLicence.Visible = klein9b;
         _upscaleLicence.Visible = upscale;
         _total.Text = sel.Count == 0
             ? "Tick at least one model pack."
@@ -630,6 +639,14 @@ public sealed class InstallerForm : Form
             MessageBox.Show(this, "Please tick the Qwen Research License box (non-commercial use only), or untick Qwen.",
                 Text, MessageBoxButtons.OK, MessageBoxIcon.Information);
             _options.ScrollControlIntoView(_qwenLicence);
+            return;
+        }
+        if (sel.Contains(Pack.Klein9B) && !_klein9bLicence.Checked)
+        {
+            MessageBox.Show(this, "FLUX.2 Klein 9B is non-commercial. Accept the FLUX Non-Commercial License " +
+                                  "on its official Hugging Face page, then tick the box — or untick FLUX.2 Klein 9B.",
+                Text, MessageBoxButtons.OK, MessageBoxIcon.Information);
+            _options.ScrollControlIntoView(_klein9bLicence);
             return;
         }
         if (Logic.RequiresUpscaleLicence(sel) && !_upscaleLicence.Checked)

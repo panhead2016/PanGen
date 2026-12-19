@@ -1,6 +1,6 @@
-# PanGen 2.1.0
+# PanGen 2.2.0
 
-Version 2.1.0.
+Version 2.2.0.
 
 One local workspace to **edit, create, extend, paint an area, AI-upscale,
 remove a background, and batch-generate** images on your own PC through
@@ -14,7 +14,9 @@ It is **not literally Gemini**. These are smaller local models:
 **FLUX.1 Fill** as the strip-by-strip / 8 GB extension pipeline and the
 painted-mask editor, **RealESRGAN / Remacri** for AI upscale, and
 **BiRefNet-general-lite** for AI background removal. Their limits are
-labelled in the app instead of hidden.
+labelled in the app instead of hidden. Wallpaper generation itself has
+three engines to pick from — Qwen, FLUX.1 Fill (single-pass) and
+**FLUX.2 Klein 9B** (single-pass, 16 GB, its own model pack below).
 
 ## How to use
 
@@ -107,7 +109,8 @@ and are not the stable download.
    **Check for updates**.
 
 **Licences, briefly:** some model packs are non-commercial only — Qwen
-(Qwen Research License), FLUX.1 Fill and the Remacri upscale model.
+(Qwen Research License), FLUX.1 Fill, FLUX.2 Klein 9B (FLUX
+Non-Commercial License) and the Remacri upscale model.
 Setup shows the terms before those download; see
 [Licences](#licences) below. No licence is granted for PanGen's own
 code.
@@ -747,6 +750,11 @@ Delete are one click.
 17.6 GB, five files including both LoRAs, 16 GB only), Qwen 2.1 Edit
 (12GB) (the 17.29 GB base trio only, optional and unticked), FLUX.1 Fill Q6_K / Q8_0 / Q3_K_S plus the shared FLUX
 text encoders and VAE, FLUX.2 Klein 4B Edit + Create (about 12.5 GB),
+FLUX.2 Klein 9B Wallpaper (about 18.4 GB, 16 GB only — the fp8 model
+from its official gated repo, so accept the FLUX Non-Commercial
+License on that page first; the Qwen3 8B encoder and the FLUX.2 VAE
+come from Comfy-Org's repackaging, and the VAE is the same file the
+Klein 4B pack installs),
 **AI Upscale** (RealESRGAN + Remacri, about 134 MB, ComfyUI
 `models/upscale_models/`), and **AI Background Removal**
 (BiRefNet-general-lite, about 224 MB, ComfyUI
@@ -832,6 +840,12 @@ profile and startup/current config fingerprints.
 - FLUX.1 Fill: FLUX.1-dev Non-Commercial License; the GGUF conversion does
   not remove those terms, and Setup asks you to accept them first:
   https://huggingface.co/black-forest-labs/FLUX.1-Fill-dev
+- FLUX.2 Klein 9B: **FLUX Non-Commercial License — non-commercial use
+  only.** The model repo is gated; accept the licence on its page
+  first, and Setup asks the same before it downloads:
+  https://huggingface.co/black-forest-labs/FLUX.2-klein-9B
+  (the Qwen3 8B encoder and FLUX.2 VAE files are Comfy-Org
+  repackagings of the same release.)
 - RealESRGAN x4plus: BSD-3-Clause. 4x foolhardy Remacri:
   **CC BY-NC-SA 4.0 — non-commercial use only**, which is why the one AI
   Upscale pack has a licence box and RealESRGAN is the default.

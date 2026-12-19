@@ -10,7 +10,8 @@ A panhead2016 production from Panhead Industries. All rights reserved, and sever
 - **1.1, 1.2, 1.3, 1.4, 1.5, 1.5.1, 1.6, 1.6.1, 1.6.2, 1.6.3, 1.6.4, 1.6.5…** are smaller releases and bugfixes. An AMD **1.6-beta.1** pre-release also exists; stable 1.6 was Qwen Edit, 1.6.1 fixed the upscale, 1.6.2 restores the results pane and adds a plain-background repetition check, 1.6.3 fixes that check's missed band shape, 1.6.4 changes the plain-background method itself, 1.6.5 adds Qwen Create, **2.0** is the left-panel/results rework, and the existing AMD **1.7-beta.1** pre-release stays as-is (not renumbered).
 - **2.0** is the current major release; **2.0.1**, **2.0.2**, **2.0.3** and **2.0.4** are its bug-fix releases so far.
 - **2.1.0** adds a second Wallpaper engine (FLUX.1 Fill, single-pass) beside Qwen.
-- These notes end at **PanGen 2.1.0**.
+- **2.2.0** adds a third Wallpaper engine (FLUX.2 Klein 9B, single-pass) beside Qwen and FLUX Fill.
+- These notes end at **PanGen 2.2.0**.
 
 Model weights have always downloaded separately rather than being bundled with the program. Outputs are PNG.
 
@@ -720,5 +721,21 @@ A minor release: a new generation engine is a major feature. The auto-updater of
 ### Unchanged
 - The Qwen route is untouched: same staged passes, same prompts, same defaults. The older strip-by-strip FLUX expansion remains in the codebase as the fallback it always was, but the Wallpaper engine choice now runs Fill the single-pass way.
 - Which engine makes the prettier wallpaper on a plain wall is a GPU question: this release is verified in the app's tests and UI, and the A/B on real generations is yours to call.
+
+© Panhead Industries. All rights reserved, and several lefts too. No pans were harmed. Third-party models and software remain their owners', under their own licences.
+
+## 2.2.0 — FLUX.2 Klein 9B joins Wallpaper as a third engine
+**December 19, 2026**
+
+A minor release: a new generation engine is a major feature. The auto-updater offers it to 2.1.0 installs (2.2.0 is newer than 2.1.0).
+
+### Added
+- **A third Engine choice in the Wallpaper composer: FLUX.2 Klein 9B**, beside Qwen (the default, behaviour unchanged) and FLUX Fill. The route follows ComfyUI's official "Image Outpainting: FLUX.2 Klein 9B" template: **one pass over the whole canvas** — the photo is placed on the target canvas with the current Placement setting (Whole photo or Large subject), the padded canvas is encoded and handed to the sampler as the reference, and the model extends the scene in a single distilled pass (4 steps). Afterwards the original is composited back with the same margin, feather and tone treatment as the other engines, including the seam-margin strip inside the photo's edges that the model redraws itself — so the photo's interior stays pixel-real, the identical guarantee to the Qwen and Fill routes. A Klein 9B result's stored generation state has the same shape as a Fill result's, so the exact-7680×2160 upscale ride-along and later recomposites work exactly as they do for the other engines. Full parity otherwise: every Wallpaper size, Attempts, batch, Also make and the trio button.
+- **A new model pack: "FLUX.2 Klein 9B Wallpaper"** — tick it in Setup or in the app's Models panel. It is Black Forest Labs' fp8 model (about 9.4 GB), the Qwen3 8B text encoder from Comfy-Org's repackaging (about 8.7 GB), and the FLUX.2 VAE (about 336 MB, the same file the Klein 4B pack already installs — it is downloaded once). **The pack is 16 GB cards only**: the model and encoder together leave too little of a 12 GB card for the canvas work, the same call that keeps FLUX Fill's Q6_K quant off 12 GB. Klein 9B is under the **FLUX Non-Commercial License** — the pack carries a licence box that is never ticked for you, and because the official model repo is gated, accept the licence on its Hugging Face page first; if a download is refused there, placing the three files in the ComfyUI models folders by hand works too — PanGen judges a pack by the files on disk.
+- **Prompts stay honest, as since 2.1.0.** Your prompt text goes to Klein 9B exactly as written — no preset formatting from another engine can label a Klein run, and the Model picker shows only the Klein 9B model while the engine is picked. History Details names the engine ("FLUX.2 Klein 9B — single-pass extension"), and a job that names the engine without a model resolves to Klein 9B's own default — it can never quietly run a different engine.
+
+### Unchanged
+- The Qwen and FLUX Fill routes are untouched: same passes, same prompts, same defaults.
+- Which engine makes the prettiest wallpaper is a GPU question: this release is verified in the app's tests and UI, and the A/B on real generations is yours to call.
 
 © Panhead Industries. All rights reserved, and several lefts too. No pans were harmed. Third-party models and software remain their owners', under their own licences.

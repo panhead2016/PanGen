@@ -61,9 +61,9 @@ COMFY_URL = os.environ.get("COMFYUI_URL", "http://127.0.0.1:8188").rstrip("/")
 HOST = "127.0.0.1"
 PORT = int(os.environ.get("WALLPAPER_APP_PORT", "8765"))
 # The one backend version.  The native program carries the same release
-# as Windows metadata 2.1.0; BACKEND_BUILD below still distinguishes
+# as Windows metadata 2.2.0; BACKEND_BUILD below still distinguishes
 # stale code within a version, because a version string alone cannot.
-VERSION = "2.1.0"
+VERSION = "2.2.0"
 
 # This file's hash, taken once at import.  The launcher hashes the
 # installed app/wallpaper_app.py on disk and compares, so a backend left
@@ -317,6 +317,22 @@ WALLPAPER_MODEL_DEFS = {
         "label": "FLUX.1 Fill Q3_K_S \u2014 Light / 8-12GB",
         "note": "5.24 GB. The 8GB and 12GB default (Q6_K at 9.86 GB would spill on 12GB). Softer generated detail, much less VRAM.",
     },
+    # FLUX.2 Klein 9B (2.2.0): a third route, on the official
+    # ComfyUI outpainting template -- the placed canvas is the
+    # reference, one distilled pass (4 steps, CFG 1) regenerates the
+    # whole frame, and finish_result composites the original back
+    # exactly like the Fill route.  16GB only: the fp8 model is
+    # 9.43 GB and its Qwen3 8B encoder 8.66 GB, so on a 12GB card
+    # the pair leaves too little room for the canvas activations --
+    # the same call that keeps Q6_K off 12GB.  Its own pack, under
+    # the FLUX Non-Commercial License.
+    "klein_9b": {
+        "file": "flux-2-klein-9b-fp8.safetensors", "installer_toggle": "FLUX.2 Klein 9B Wallpaper",
+        "engine": "klein9b", "qwen_variant": None, "size_table": "flux",
+        "auto_steps": 4, "prompt_route": "klein9b", "filename_token": "klein-9b",
+        "label": "FLUX.2 Klein 9B — single-pass extension",
+        "note": "About 18.4 GB with its Qwen3 8B encoder and the shared FLUX.2 VAE. The Klein 9B engine (2.2.0): ComfyUI's official outpainting template -- one distilled pass over the whole canvas with the photo as reference, original composited back. 16GB profile only. FLUX Non-Commercial License: non-commercial use only.",
+    },
     # Three explicit Qwen routes.  Qwen v2 (called Training prompt
     # until 1.5.1, display name only; labelled Qwen v2 · Recommended
     # from 2.0.1, still display only) became the 16 GB
@@ -351,7 +367,8 @@ WALLPAPER_MODEL_DEFS = {
     },
 }
 WALLPAPER_MODEL_ORDER = {"16gb": ("qwen_v2_training_prompt", "qwen_outpaint",
-                                  "qwen_v1_zoom_out", "q6_k", "q8_0", "q3_k_s"),
+                                  "qwen_v1_zoom_out", "q6_k", "q8_0", "q3_k_s",
+                                  "klein_9b"),
                          "12gb": ("q3_k_s", "q6_k"),
                          "8gb": ("q3_k_s", "q6_k", "q8_0")}
 DEFAULT_WALLPAPER_MODEL = {"16gb": "qwen_v2_training_prompt", "12gb": "q3_k_s", "8gb": "q3_k_s"}
@@ -472,6 +489,8 @@ OUTPUT_LABELS = {
     "square": "Square", "landscape": "Landscape", "portrait": "Portrait",
 }
 KLEIN_INSTALLER_TOGGLE = "FLUX.2 Klein 4B Edit + Create"
+KLEIN9B_INSTALLER_TOGGLE = "FLUX.2 Klein 9B Wallpaper"
+KREA2_INSTALLER_TOGGLE = "Krea 2 Wallpaper (community outpaint LoRA)"
 
 # Painted-mask edit, AI upscale, AI background removal (verified against
 # primary sources 2026-12-14).  Masked edit is FLUX.1 Fill only: there is
@@ -660,6 +679,8 @@ def _wallpaper_required_specs(key):
         by_name = {spec["name"]: spec
                    for spec in MODEL_PACKS["qwen_outpaint"]["files"]}
         return [by_name[name] for name in names]
+    if info.get("engine") == "klein9b":
+        return list(MODEL_PACKS["flux2_klein_9b"]["files"])
     return list(MODEL_PACKS["flux_fill_" + key]["files"])
 
 
@@ -762,7 +783,8 @@ def default_model_key_for_engine(engine, profile=None):
     its pack missing would silently fall back to the OTHER
     engine's default model and run that instead of refusing."""
     profile = profile or ACTIVE_PROFILE
-    want = "qwen" if engine == "qwen" else "flux"
+    want = {"qwen": "qwen", "flux_fill": "flux",
+            "klein9b": "klein9b"}.get(engine, "flux")
     for key in WALLPAPER_MODEL_ORDER[profile]:
         if WALLPAPER_MODEL_DEFS[key].get("engine", "flux") == want:
             return key
@@ -799,6 +821,12 @@ MODEL_FILES = {
 # FLUX.2 Klein 4B distilled (Apache 2.0) powers Edit and Create (and the
 # legacy Logo/General endpoints).  FLUX.1 Fill above is outpainting only.
 KLEIN_FILES={"unet":"flux-2-klein-4b-fp8.safetensors","clip":"qwen_3_4b.safetensors","vae":"flux2-vae.safetensors"}
+# FLUX.2 Klein 9B distilled (FLUX Non-Commercial License) as a
+# Wallpaper engine (2.2.0): the official ComfyUI "Image Outpainting:
+# FLUX.2 Klein 9B" template's files -- BFL's fp8 model, Comfy-Org's
+# Qwen3 8B encoder repackaging, and the FLUX.2 VAE the 4B pack
+# already installs under the same name.
+KLEIN9B_FILES={"unet":"flux-2-klein-9b-fp8.safetensors","clip":"qwen_3_8b_fp8mixed.safetensors","vae":"flux2-vae.safetensors"}
 LOGO_STYLES={
  "retro_pinball":"original retro 1970s and 1980s pinball backglass lettering, bold painted display type, period arcade artwork",
  "chrome":"polished chrome arcade lettering with clean bevels and strong highlights",
@@ -4989,6 +5017,196 @@ def generate_fill_one(source, preset_key, mode_key, prompt, seed, steps,
     return image, info
 
 
+def build_klein9b_workflow(canvas_name, prompt, seed, steps=4,
+                           size=(1024, 1024), profile=None,
+                           prefix="wallpaper_klein9b"):
+    """ComfyUI's official FLUX.2 Klein 9B outpainting template
+    ("Image Outpainting: FLUX.2 Klein 9B"), API form.
+
+    The template's shape, with PanGen's canvas arriving pre-built:
+    the placed photo canvas is VAE-encoded and attached to both
+    conditionings with ReferenceLatent, the negative is the zeroed
+    positive, and a distilled pass (Flux2Scheduler, CFG 1, euler)
+    regenerates the whole canvas at the canvas's own size -- the
+    template reads that size from the image with GetImageSize;
+    PanGen built the canvas, so it passes the size literally.  No
+    mask and no ImagePadForOutpaint: Klein is a reference editor,
+    not an inpainter, which is exactly why the finish composites
+    the original back afterwards.
+    """
+    profile = profile or ACTIVE_PROFILE
+    width, height = int(size[0]), int(size[1])
+    return {
+     "1": {"class_type": "UNETLoader", "inputs": {
+         "unet_name": KLEIN9B_FILES["unet"], "weight_dtype": "default"}},
+     "2": {"class_type": "CLIPLoader", "inputs": {
+         "clip_name": KLEIN9B_FILES["clip"], "type": "flux2",
+         "device": "cpu" if profile in ("8gb", "12gb") else "default"}},
+     "3": {"class_type": "VAELoader", "inputs": {
+         "vae_name": KLEIN9B_FILES["vae"]}},
+     "4": {"class_type": "LoadImage", "inputs": {"image": canvas_name}},
+     "5": {"class_type": "CLIPTextEncode", "inputs": {
+         "text": prompt, "clip": ["2", 0]}},
+     "6": {"class_type": "ConditioningZeroOut", "inputs": {
+         "conditioning": ["5", 0]}},
+     "7": {"class_type": "VAEEncode", "inputs": {
+         "pixels": ["4", 0], "vae": ["3", 0]}},
+     "8": {"class_type": "ReferenceLatent", "inputs": {
+         "conditioning": ["5", 0], "latent": ["7", 0]}},
+     "9": {"class_type": "ReferenceLatent", "inputs": {
+         "conditioning": ["6", 0], "latent": ["7", 0]}},
+     "10": {"class_type": "CFGGuider", "inputs": {
+         "model": ["1", 0], "positive": ["8", 0], "negative": ["9", 0],
+         "cfg": 1.0}},
+     "11": {"class_type": "Flux2Scheduler", "inputs": {
+         "steps": int(steps), "width": width, "height": height}},
+     "12": {"class_type": "EmptyFlux2LatentImage", "inputs": {
+         "width": width, "height": height, "batch_size": 1}},
+     "13": {"class_type": "RandomNoise", "inputs": {
+         "noise_seed": int(seed)}},
+     "14": {"class_type": "KSamplerSelect", "inputs": {
+         "sampler_name": "euler"}},
+     "15": {"class_type": "SamplerCustomAdvanced", "inputs": {
+         "noise": ["13", 0], "guider": ["10", 0], "sampler": ["14", 0],
+         "sigmas": ["11", 0], "latent_image": ["12", 0]}},
+     "16": {"class_type": "VAEDecode", "inputs": {
+         "samples": ["15", 0], "vae": ["3", 0]}},
+     "17": {"class_type": "SaveImage", "inputs": {
+         "images": ["16", 0], "filename_prefix": prefix}}}
+
+
+def generate_klein9b_one(source, preset_key, mode_key, prompt, seed, steps,
+                         guidance, ultrawide_7680, progress, profile=None,
+                         model=None, cancel_event=None, state_out=None,
+                         placement_spec=None):
+    """FLUX.2 Klein 9B as a Wallpaper engine (2.2.0): ONE distilled
+    pass over the whole canvas on the official outpainting template
+    -- the placed canvas goes in as the reference and Klein
+    regenerates the entire frame from it.  No staged passes, no
+    strips, no mask.  The finish is finish_result with
+    interior_redrawn=True (Klein redrew the interior; only the
+    composite makes the photo exact again), so the stored state
+    has the same shape as the Fill route's and upscales and
+    recomposites work identically.  The prompt is the user's text
+    as-is: no Qwen prompt route touches it.  ``guidance`` is the
+    shared wallpaper-job argument; the distilled template fixes
+    CFG 1, so it is recorded, not applied.
+    """
+    profile = profile or ACTIVE_PROFILE
+    preset = get_presets(profile)[preset_key]
+    mode = preset["modes"][mode_key]
+    source = flatten_on_white(source)[0]
+    placed_final, visible_final, placement_info = resolve_placement(
+        source.size, preset["final"], preset["anchor"], placement_spec)
+    large = (placement_info["mode"] == PLACEMENT_LARGE
+             and not placement_info["fell_back"])
+    gen_placement = generation_placement(
+        visible_final, preset["final"], mode["generation"],
+        mode["kind"])
+    if large:
+        gen_placed = (placed_final if mode["kind"] == "padded-full"
+                      else scaled_placement(placed_final, preset["final"],
+                                            mode["generation"]))
+        work_source = visible_crop(source, gen_placed, gen_placement)
+        finish_source = visible_crop(source, placed_final, visible_final)
+        placement_state = {"mode": placement_info["mode"],
+                           "offset": placement_info["offset"],
+                           "fell_back": False,
+                           "placed": asdict(gen_placed),
+                           "visible": asdict(gen_placement)}
+    else:
+        work_source = finish_source = source
+        placement_state = None
+    progress("Planned 1 outpaint pass (FLUX.2 Klein 9B, single-pass), "
+             f"{steps} steps.",
+             {"passes_total": 1, "pass_current": 0, "step": 0,
+              "steps": steps, "phase": "planned"})
+    if placement_info["mode"] == PLACEMENT_LARGE:
+        progress(
+            "Large subject cannot cover this frame's width at the "
+            "large size (or the photo is already that big placed "
+            "whole), so the whole photo was placed as usual."
+            if placement_info["fell_back"] else
+            "Large subject: the photo is placed bigger, the frame "
+            "keeps the chosen window of it, and only the remaining "
+            "gap is generated.",
+            {"passes_total": 1, "pass_current": 0, "step": 0,
+             "steps": steps, "phase": "planned"})
+    placed_image = work_source.resize(
+        (gen_placement.width, gen_placement.height), Image.LANCZOS)
+    canvas = _fill_canvas(placed_image, gen_placement, mode["generation"])
+    token = uuid.uuid4().hex[:12]
+    image_name = upload_image(canvas, f"wallpaper_klein9b_{token}.png")
+    workflow = build_klein9b_workflow(image_name, prompt, seed, steps,
+                                      mode["generation"], profile)
+    state = {"pass_current": 1, "passes_total": 1, "step": 0,
+             "steps": steps, "phase": "generating", "step_progress": False}
+    label = "FLUX.2 Klein 9B pass 1 of 1 (single-pass, whole canvas). "
+
+    def _on_step(value, maximum, state=state, label=label):
+        state.update(step=value, steps=maximum, step_progress=True)
+        progress(label + f"Step {value} of {maximum}.", dict(state))
+
+    progress(label + "Starting...", dict(state))
+    generated = run_comfy(
+        workflow,
+        lambda m: progress(label + m, dict(state)),
+        on_step=_on_step, cancel_event=cancel_event,
+        on_feed=feed_callback(state))
+    if generated.size != mode["generation"]:
+        generated = generated.resize(mode["generation"], Image.LANCZOS)
+    progress(label + "Pass finished.",
+             dict(state, step=state["steps"], pass_completed=1))
+    pre_finish = generated.copy()
+    image, info = finish_result(generated, finish_source, preset_key,
+                                mode_key, ultrawide_7680, profile,
+                                model=model, interior_redrawn=True)
+    info["placement"] = (placement_state if large else
+                         {"mode": placement_info["mode"],
+                          "offset": placement_info["offset"],
+                          "fell_back": placement_info["fell_back"],
+                          "placed": placement_info["placed"],
+                          "visible": placement_info["visible"]})
+    margin = _feather_px(mode["generation"],
+                         _seam_scale(mode["generation"]))
+    info.update({
+        "engine": "klein9b",
+        "prompt_route": "klein9b",
+        "outpaint_method": "single-pass FLUX.2 Klein 9B extension "
+                           "(official outpainting template: placed "
+                           "canvas as ReferenceLatent, whole frame "
+                           "regenerated), original composited back",
+        "outpaint_passes": 1, "passes": 1,
+        "prompt_sent": prompt})
+    if state_out is not None:
+        padded = mode["kind"] == "padded-full"
+        state_out.clear(); state_out.update({
+            "engine": "flux", "frame_image": pre_finish,
+            "known_image": None, "known_rect": None,
+            "coordinate_size": tuple(preset["final"] if padded
+                                     else mode["generation"]),
+            "frame_crop": ([0, 0, preset["final"][0], preset["final"][1]]
+                           if padded else None),
+            "comfyui_returned_size": list(pre_finish.size),
+            "frame_interior": "original pixels at generation size "
+                              "inside the rectangle; single-pass "
+                              "Klein 9B outside it",
+            "native_original": gen_placement,
+            "generation_final_original": Placement(
+                **info["source_placement"]),
+            "placement": placement_state,
+            "qwen_stages": None,
+            "flux": {"mode_kind": mode["kind"],
+                     "generation_size": list(mode["generation"]),
+                     "crop": ([0, 0, preset["final"][0],
+                               preset["final"][1]] if padded else None),
+                     "passes": 1, "single_pass": True,
+                     "route": "klein9b", "margin_px": margin},
+            "seam_known": None, "seam_original": info.get("seam_treatment"),
+            "route_extra": {"seed": seed, "steps": steps}})
+    return image, info
+
+
 def build_qwen_workflow(image_name, prompt, seed, steps=25, variant="current"):
     """Core-node Qwen 2.1 outpaint graph.  The Autogrow reference slot is
     the flat dotted API key ``images.image_1`` -- the nested/flat forms are
@@ -8388,6 +8606,16 @@ def _fill_pack(key, file_name, approx, minimum, description):
     }
 
 
+_KLEIN9B_LICENCE = {
+    "name": "FLUX Non-Commercial License",
+    "text": ("FLUX.2 Klein 9B is a Black Forest Labs model under the "
+             "FLUX Non-Commercial License: non-commercial use only. "
+             "The official Hugging Face repo is gated; accept the "
+             "licence on the official page first."),
+    "url": "https://huggingface.co/black-forest-labs/FLUX.2-klein-9B",
+    "requires_acceptance": True}
+
+
 MODEL_PACKS = {
     "qwen_outpaint": {
         "label": "Qwen 2.1 Outpaint",
@@ -8490,6 +8718,38 @@ MODEL_PACKS = {
              "alt_folders": [], "shared": False,
              "url": "https://huggingface.co/Comfy-Org/vae-text-encorder-for-flux-klein-4b/resolve/main/split_files/vae/flux2-vae.safetensors",
              "approx_bytes": 400_000_000, "minimum_bytes": 300_000_000},
+        ],
+    },
+    "flux2_klein_9b": {
+        "label": KLEIN9B_INSTALLER_TOGGLE,
+        "description": ("FLUX.2 Klein 9B as a Wallpaper engine (2.2.0), about 18.4 GB: "
+                        "the distilled 9B fp8 model, its Qwen3 8B text encoder, and the "
+                        "FLUX.2 VAE (the same file the Klein 4B pack installs, counted "
+                        "once). One pass over the whole canvas on ComfyUI's official "
+                        "outpainting template, original photo composited back. 16GB "
+                        "profile only: the fp8 model (9.43 GB) plus the 8B encoder "
+                        "(8.66 GB) leaves too little of a 12GB card for the canvas "
+                        "activations -- the same call that keeps FLUX Fill Q6_K off "
+                        "12GB. Core ComfyUI nodes only; weights download separately "
+                        "and are never bundled."),
+        "licence": _KLEIN9B_LICENCE,
+        "requires_node": None,
+        "profiles": ["16gb"],
+        "files": [
+            {"name": "flux-2-klein-9b-fp8.safetensors",
+             "folder": "diffusion_models", "alt_folders": ["unet"],
+             "shared": False,
+             "url": "https://huggingface.co/black-forest-labs/FLUX.2-klein-9b-fp8/resolve/main/flux-2-klein-9b-fp8.safetensors",
+             "approx_bytes": 9_433_061_528, "minimum_bytes": 9_000_000_000},
+            {"name": "qwen_3_8b_fp8mixed.safetensors",
+             "folder": "text_encoders", "alt_folders": ["clip"],
+             "shared": False,
+             "url": "https://huggingface.co/Comfy-Org/Flux-2-Klein-9B/resolve/main/split_files/text_encoders/qwen_3_8b_fp8mixed.safetensors",
+             "approx_bytes": 8_664_848_742, "minimum_bytes": 8_200_000_000},
+            {"name": "flux2-vae.safetensors", "folder": "vae",
+             "alt_folders": [], "shared": True,
+             "url": "https://huggingface.co/Comfy-Org/Flux-2-Klein-9B/resolve/main/split_files/vae/flux2-vae.safetensors",
+             "approx_bytes": 336_211_292, "minimum_bytes": 300_000_000},
         ],
     },
     "ai_upscale": {
@@ -10418,7 +10678,11 @@ def wallpaper_steps(supplied=None, engine="flux"):
     in its own workers and never reaches this."""
     if supplied is None or (isinstance(supplied, str)
                             and not supplied.strip()):
-        return 25 if engine == "qwen" else 28
+        if engine == "qwen":
+            return 25
+        if engine == "klein9b":
+            return 4
+        return 28
     if isinstance(supplied, bool):
         raise ValueError("Steps must be a whole number, or blank for auto.")
     try:
@@ -10445,7 +10709,7 @@ def _job_worker(job_id, payload):
         # then refuses cleanly if that pack is not installed.
         requested_model = payload.get("model") or None
         if requested_model is None and payload.get("engine") in (
-                "qwen", "flux_fill"):
+                "qwen", "flux_fill", "klein9b"):
             requested_model = default_model_key_for_engine(
                 payload["engine"])
         model = resolve_wallpaper_model(requested_model)
@@ -10490,6 +10754,12 @@ def _job_worker(job_id, payload):
                 return generate_qwen_one(
                     source, preset_key, mode, prompt, this_seed, steps,
                     ultrawide_7680, tracker.update, model=model,
+                    cancel_event=cancel_event, state_out=state_out,
+                    placement_spec=placement_spec)
+            if model.get("engine") == "klein9b":
+                return generate_klein9b_one(
+                    source, preset_key, mode, prompt, this_seed, steps,
+                    guidance, ultrawide_7680, tracker.update, model=model,
                     cancel_event=cancel_event, state_out=state_out,
                     placement_spec=placement_spec)
             return generate_fill_one(
@@ -10538,7 +10808,7 @@ def _job_worker(job_id, payload):
                      WALLPAPER_MODEL_DEFS.get(model.get("key"), {}).get(
                          "filename_token"))
             parts = ([preset_key, token, actual_mode]
-                     if model.get("engine") == "qwen" and token
+                     if model.get("engine") in ("qwen", "klein9b") and token
                      else [preset_key, actual_mode])
             name = make_output_name(parts, this_seed,
                                     payload.get("source_name", ""),
