@@ -23,7 +23,7 @@ public static class Logic
     /// the versioned deliverable names in build.sh are pinned to it
     /// by the tests.  This never replaces the backend build-hash
     /// handshake, which is what proves the code on disk is running.
-    public const string Version = "2.6.1";
+    public const string Version = "2.7.0";
     public const string DisplayName = AppName + " " + Version;
     public const string SetupFileName = "PanGen-Setup-" + Version + ".exe";
     /// The name before 2026-12-14, for migration only: detecting an

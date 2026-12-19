@@ -1619,6 +1619,7 @@ class NewFeatureUiTests(unittest.TestCase):
                          (200, True, w.HISTORY_LIMIT))
         entry, = data["history"]
         self.assertEqual(set(entry), {"id", "file", "prompt", "prompt_sent",
+                                      "prompt_auto_described", "auto_describe_note",
                                       "prompt_route", "route", "output",
                                       "model", "model_label", "model_files",
                                       "model_key", "edit_model_key", "edit_model_label",

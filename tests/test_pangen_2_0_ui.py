@@ -3,9 +3,9 @@ ROOT = pathlib.Path(__file__).resolve().parents[1]
 class PanGen20(unittest.TestCase):
     def read(self, p): return (ROOT/p).read_text()
     def test_version(self):
-        self.assertIn('Version = "2.6.1"', self.read("windows/Logic.cs"))
-        self.assertIn('VERSION = "2.6.1"', self.read("app/wallpaper_app.py"))
-        self.assertIn('VERSION="2.6.1"', self.read("windows/build.sh"))
+        self.assertIn('Version = "2.7.0"', self.read("windows/Logic.cs"))
+        self.assertIn('VERSION = "2.7.0"', self.read("app/wallpaper_app.py"))
+        self.assertIn('VERSION="2.7.0"', self.read("windows/build.sh"))
     def test_ui_spec(self):
         app = self.read("windows/NativeApp.cs"); ui = self.read("windows/Native20.cs")
         for s in ["Cut out a logo","Drop an image or a whole folder here",
@@ -494,7 +494,7 @@ class PanGen20(unittest.TestCase):
         self.assertIn("## 2.1.0 — FLUX Fill joins Wallpaper", docs)
 
     def test_docs(self):
-        self.assertIn("# PanGen 2.6", self.read("README.md"))
+        self.assertIn("# PanGen 2.7", self.read("README.md"))
         self.assertIn("## 2.0 —", self.read("CHANGELOG.md"))
         self.assertIn("AMD 1.7-beta.1", self.read("CHANGELOG.md"))
 if __name__ == "__main__": unittest.main()

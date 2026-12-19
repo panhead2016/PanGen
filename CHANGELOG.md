@@ -17,7 +17,8 @@ A panhead2016 production from Panhead Industries. All rights reserved, and sever
 - **2.5.0** adds a sixth Wallpaper engine (Ideogram 4.6 dev, precise-edit).
 - **2.6.0** adds a seventh Wallpaper engine (MOSS AnyPaint, community outpaint adapter).
 - **2.6.1** fixes licence-gated pack downloads (a Hugging Face token setting), a pack that could sit at [partial] forever, and the Ideogram 4.6 engine's graph wiring.
-- These notes end at **PanGen 2.6.1**.
+- **2.7.0** adds Auto-describe: an empty Wallpaper prompt box now gets a locally written whole-picture description of the photo as its prompt, on every engine.
+- These notes end at **PanGen 2.7.0**.
 
 Model weights have always downloaded separately rather than being bundled with the program. Outputs are PNG.
 
@@ -837,5 +838,18 @@ A patch release: bug fixes and one small addition. The auto-updater offers it to
 
 ### Added
 - **Hugging Face token in Settings.** One field, labelled for what it is for: the licence-gated model packs. Paste a read token from huggingface.co (Settings → Access Tokens) after accepting the pack's terms on its official page, and the gated packs download in PanGen like any other — in the Models window and in Setup. The token is stored only in this PanGen folder's app-data, is sent only to huggingface.co, and never appears in logs, presets or History. Leave it blank and everything ungated behaves exactly as before.
+
+© Panhead Industries. All rights reserved, and several lefts too. No pans were harmed. Third-party models and software remain their owners', under their own licences.
+
+## 2.7.0 — Auto-describe: an empty prompt box describes the photo itself
+
+**December 19, 2026**
+
+### Added
+- **Auto-describe.** The engines cannot see the photo — they only read the prompt — so an empty prompt box made them invent the scene, and every bad extension (a cloned subject, hallucinated furniture, a background that ignored the real one) traced back to that blank. Now, when a Wallpaper job's prompt box is empty, PanGen first describes the photo itself and uses that whole-picture description — subject, clothing, pose, setting, the real objects at the left and right edges, lighting, photorealistic — as the job's prompt, for whichever engine runs. A prompt you type is used untouched; auto-describe never replaces your words.
+- **What the default path now does with an empty prompt box, stated plainly:** default engine (Qwen) + empty prompt box + drop a photo → PanGen describes the photo locally, then runs the staged outpaint with that description in its Scene slot — the same whole-picture words that made the good results good — so the extension follows the real scene instead of a guess from a blank prompt. No prompt craft and no engine shopping needed; that is the path this release is judged on.
+- **Fully local.** The description is written by the Qwen3-VL vision model already on disk for the Qwen and Ideogram packs, through ComfyUI's own core Generate Text node — nothing is uploaded, no cloud call is made, and for pack owners there is no new model download. (Florence-2 was weighed and not picked: a new ~1.6 GB download, a third-party node pack, and fixed task tokens that cannot be steered to the whole-picture style.) Decoding is greedy, so the same photo earns the same description every time, and repeat sizes of one photo describe once.
+- **Shown, labelled, reusable.** The description is saved as the job's prompt: the result card's meta says "prompt auto-described", History shows it as "Prompt (auto-described): …", and a rerun puts it back in the prompt box to read, edit and rerun like any prompt.
+- **It degrades, never fails the job.** On a PC without the Qwen3-VL model (a Fill-only install, say) or a ComfyUI without the text node, the job runs with the old empty-prompt behaviour and the result card says so in plain words; a description that fails mid-run does the same. Settings gains an **Auto-describe empty prompts** toggle (on by default) for anyone who prefers the old behaviour exactly.
 
 © Panhead Industries. All rights reserved, and several lefts too. No pans were harmed. Third-party models and software remain their owners', under their own licences.

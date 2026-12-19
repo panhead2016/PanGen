@@ -18,13 +18,13 @@ ROOT = Path(__file__).resolve().parents[1]
 
 class UpdaterReleaseTests(unittest.TestCase):
     def test_version_everywhere(self):
-        self.assertEqual(w.VERSION, "2.6.1")
-        self.assertIn('Version = "2.6.1"',
+        self.assertEqual(w.VERSION, "2.7.0")
+        self.assertIn('Version = "2.7.0"',
                       (ROOT / "windows/Logic.cs").read_text())
         csproj = (ROOT / "windows/LocalGenerator.csproj").read_text()
-        self.assertIn("2.6.1", csproj)
-        self.assertIn('VERSION="2.6.1"', (ROOT / "windows/build.sh").read_text())
-        self.assertTrue((ROOT / "README.md").read_text().startswith("# PanGen 2.6"))
+        self.assertIn("2.7.0", csproj)
+        self.assertIn('VERSION="2.7.0"', (ROOT / "windows/build.sh").read_text())
+        self.assertTrue((ROOT / "README.md").read_text().startswith("# PanGen 2.7"))
 
     def test_notes_are_honest_about_1_4_and_smart_screen(self):
         notes = (ROOT / "CHANGELOG.md").read_text()

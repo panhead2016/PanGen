@@ -61,9 +61,9 @@ COMFY_URL = os.environ.get("COMFYUI_URL", "http://127.0.0.1:8188").rstrip("/")
 HOST = "127.0.0.1"
 PORT = int(os.environ.get("WALLPAPER_APP_PORT", "8765"))
 # The one backend version.  The native program carries the same release
-# as Windows metadata 2.6.1; BACKEND_BUILD below still distinguishes
+# as Windows metadata 2.7.0; BACKEND_BUILD below still distinguishes
 # stale code within a version, because a version string alone cannot.
-VERSION = "2.6.1"
+VERSION = "2.7.0"
 
 # This file's hash, taken once at import.  The launcher hashes the
 # installed app/wallpaper_app.py on disk and compares, so a backend left
@@ -5665,6 +5665,243 @@ def generate_krea2_one(source, preset_key, mode_key, prompt, seed, steps,
 
 
 
+# ----------------------------------------------------------------------
+# Auto-describe (2.7.0).  An empty Wallpaper prompt box used to send
+# the engines a blank or background-only prompt, and every bad
+# extension traced back to that: the engines cannot see the photo,
+# so they invent the scene.  With auto-describe on (the default),
+# PanGen captions the source photo first -- locally, with the
+# Qwen3-VL vision model already on disk for the Qwen and Ideogram
+# packs, through ComfyUI's own core Generate Text + Save Text nodes
+# -- and uses the caption as the job's prompt for whichever engine
+# runs, the default Qwen staged route included: its prompt builder
+# takes the caption as the Scene description, exactly like a typed
+# whole-picture description.  A typed prompt is never touched.
+# Captioning problems never fail the job: the old blank behaviour
+# runs and a plain note lands on the result instead.
+# ----------------------------------------------------------------------
+
+AUTO_DESCRIBE_FILENAME = "auto-describe.json"
+CAPTION_MODEL_FILE = IDEOGRAM_FILES["clip"]
+CAPTION_TIMEOUT_SECONDS = 600
+CAPTION_INSTRUCTION = (
+    "Describe this photo in one detailed paragraph, written as a "
+    "prompt for an image generator that must recreate and extend "
+    "this exact scene. Cover the main subject in detail -- who or "
+    "what it is, appearance, clothing, pose and expression -- then "
+    "the setting and background, the real objects visible at the "
+    "left and right edges of the frame, and the lighting, colours "
+    "and photographic style. Be specific and factual: describe only "
+    "what is actually visible. Write only the description, as one "
+    "paragraph, with no introduction and no bullet points, and end "
+    "with the word photorealistic.")
+
+_caption_node_cache = "unset"
+_caption_cache = {}
+
+
+def _auto_describe_enabled(data_dir=None):
+    """The Settings toggle, as an app-data file the window writes.
+
+    Absent or unreadable means ON: the toggle defaults on, and a
+    damaged settings file must not silently turn the feature off.
+    """
+    path = Path(data_dir or APP_DATA_DIR) / AUTO_DESCRIBE_FILENAME
+    try:
+        data = json.loads(path.read_text(encoding="utf-8"))
+    except Exception:
+        return True
+    if isinstance(data, dict) and isinstance(data.get("auto_describe"), bool):
+        return data["auto_describe"]
+    return True
+
+
+def _caption_file_spec():
+    """The Qwen3-VL encoder's own file spec, from whichever pack
+    lists it (the Qwen packs and the Ideogram pack all carry it)."""
+    for pack in MODEL_PACKS.values():
+        for spec in pack["files"]:
+            if spec["name"] == CAPTION_MODEL_FILE:
+                return spec
+    return None
+
+
+def _caption_model_installed():
+    spec = _caption_file_spec()
+    comfy = _comfy_dir()
+    if spec is None or comfy is None:
+        return False
+    return bool(_file_status(comfy, spec)["installed"])
+
+
+def _caption_node_class():
+    """Which core text-generation node this ComfyUI offers:
+    TextGenerateV2, its older TextGenerate form, or None.  Probed
+    once per backend run, the same /object_info way the other node
+    checks work; a probe error reads as unavailable, never fatal."""
+    global _caption_node_cache
+    if _caption_node_cache != "unset":
+        return _caption_node_cache
+    found = None
+    try:
+        save = _request_json(
+            COMFY_URL + "/object_info/SaveText", timeout=10)
+        if isinstance(save, dict) and save:
+            for candidate in ("TextGenerateV2", "TextGenerate"):
+                info = _request_json(
+                    COMFY_URL + "/object_info/" + candidate, timeout=10)
+                if isinstance(info, dict) and info:
+                    found = candidate
+                    break
+    except Exception:
+        found = None
+    _caption_node_cache = found
+    return found
+
+
+def build_caption_workflow(image_name, node_class):
+    """The caption graph: the on-disk Qwen3-VL (no LoRA, so the
+    base instruct model answers in plain prose) reads the photo
+    and Save Text hands the paragraph back through /history.
+
+    TextGenerateV2 declares its images as a V3 autogrow input, so
+    the photo travels as the flat dotted key "images.image1" --
+    the same contract the Ideogram 4.6 graph fix (2.6.1) follows.
+    The older TextGenerate takes a plain "image" link instead.
+    sampling_mode "off" is greedy decoding: the same photo earns
+    the same description every time."""
+    generate = {"clip": ["1", 0], "prompt": CAPTION_INSTRUCTION,
+                "max_length": 512, "sampling_mode": "off"}
+    if node_class == "TextGenerateV2":
+        generate["images.image1"] = ["2", 0]
+    else:
+        generate["image"] = ["2", 0]
+    return {
+        "1": {"class_type": "CLIPLoader",
+              "inputs": {"clip_name": CAPTION_MODEL_FILE,
+                         "type": "ideogram4"}},
+        "2": {"class_type": "LoadImage", "inputs": {"image": image_name}},
+        "3": {"class_type": node_class, "inputs": generate},
+        "4": {"class_type": "SaveText",
+              "inputs": {"text": ["3", 0],
+                         "filename_prefix": "pangen_autodescribe",
+                         "format": "txt"}},
+    }
+
+
+def _clean_caption(text):
+    """One flowing paragraph, or "" when nothing usable came back."""
+    text = (text or "").strip()
+    text = re.sub(r"^```[a-zA-Z]*\s*", "", text)
+    text = re.sub(r"\s*```$", "", text)
+    text = " ".join(text.split())
+    if len(text) >= 2 and text[0] == text[-1] and text[0] in "\"'":
+        text = text[1:-1].strip()
+    if len(text) > 1600:
+        cut = text[:1600]
+        end = max(cut.rfind(". "), cut.rfind("! "), cut.rfind("? "))
+        text = cut[:end + 1] if end > 400 else cut.rstrip() + "…"
+    return text if len(text) >= 10 else ""
+
+
+def run_comfy_text(workflow, cancel_event=None,
+                   timeout_seconds=CAPTION_TIMEOUT_SECONDS):
+    """run_comfy's sibling for text: queue the workflow and return
+    the Save Text node's paragraph from /history instead of an
+    image.  Same cancel and error behaviour as an image job."""
+    if cancel_event is not None and cancel_event.is_set():
+        raise GenerationCancelled("Cancelled.")
+    client_id = str(uuid.uuid4())
+    queued = _request_json(COMFY_URL + "/prompt",
+                           {"prompt": workflow, "client_id": client_id})
+    prompt_id = queued.get("prompt_id")
+    if not prompt_id:
+        raise ComfyError("ComfyUI accepted the description job but "
+                         "returned no job id.")
+    started = time.monotonic()
+    while True:
+        if cancel_event is not None and cancel_event.is_set():
+            _stop_comfy_prompt(prompt_id)
+            raise GenerationCancelled("Cancelled.")
+        if time.monotonic() - started >= timeout_seconds:
+            _stop_comfy_prompt(prompt_id)
+            raise ComfyError(
+                "Describing the photo took too long, so the job went "
+                "ahead without a description.")
+        history = _request_json(COMFY_URL + "/history/"
+                                + urllib.parse.quote(prompt_id, safe=""))
+        entry = history.get(prompt_id) if isinstance(history, dict) else None
+        if entry:
+            status = entry.get("status") or {}
+            if status.get("status_str") == "error":
+                raise ComfyError(_comfy_status_error(status))
+            for node_output in (entry.get("outputs") or {}).values():
+                texts = (node_output.get("text")
+                         if isinstance(node_output, dict) else None)
+                if texts:
+                    return str(texts[0])
+            if status.get("completed") or status.get("status_str") in (
+                    "success", "completed"):
+                raise ComfyError("ComfyUI finished the description job "
+                                 "but returned no text.")
+        time.sleep(1)
+
+
+def auto_describe(source, progress, cancel_event=None):
+    """Caption one source photo for a blank-prompt Wallpaper job.
+
+    Returns (caption, None) on success or (None, note) when the
+    caption could not be produced; the note is written for the
+    result card, in plain words.  Only a cancel raises.  Captions
+    are cached by the photo's own pixels for the backend's run, so
+    a trio of sizes or a batch of the same photo describes once.
+    """
+    if not _caption_model_installed():
+        return None, ("Auto-describe did not run: it uses the Qwen3-VL "
+                      "model from the Qwen or Ideogram pack, which is "
+                      "not installed on this PC, so this job ran with "
+                      "an empty prompt.")
+    node_class = _caption_node_class()
+    if node_class is None:
+        return None, ("Auto-describe did not run: this ComfyUI has no "
+                      "Generate Text node, so this job ran with an "
+                      "empty prompt.")
+    # The caption only ever sees the 1024px copy, so that copy is
+    # also the cache key: two sizes of one photo describe once.
+    thumb = source.copy()
+    thumb.thumbnail((1024, 1024), Image.LANCZOS)
+    cache_key = hashlib.sha256(
+        str(thumb.size).encode() + thumb.convert("RGB").tobytes()
+    ).hexdigest()
+    if cache_key in _caption_cache:
+        return _caption_cache[cache_key], None
+    try:
+        progress("Describing the photo for the prompt (auto-describe)…",
+                 {"phase": "describing", "label": "Describing photo"})
+        image_name = upload_image(
+            thumb, f"pangen_autodescribe_{cache_key[:12]}.png")
+        text = run_comfy_text(build_caption_workflow(image_name, node_class),
+                              cancel_event=cancel_event)
+        caption = _clean_caption(text)
+        if not caption:
+            return None, ("Auto-describe ran but produced no usable "
+                          "description, so this job ran with an empty "
+                          "prompt.")
+    except GenerationCancelled:
+        raise
+    except Exception as exc:
+        detail = str(exc).strip()
+        if len(detail) > 160:
+            detail = detail[:157].rstrip() + "…"
+        return None, ("Auto-describe could not describe this photo"
+                      + (f" ({detail})" if detail else "")
+                      + ", so this job ran with an empty prompt.")
+    _caption_cache[cache_key] = caption
+    if len(_caption_cache) > 8:
+        _caption_cache.pop(next(iter(_caption_cache)))
+    return caption, None
+
+
 def build_ideogram_workflow(canvas_name, prompt, seed, steps=12,
                             size=(1024, 1024), prefix="wallpaper_ideogram"):
     """ComfyUI's official Ideogram 4.6 image-edit template, API form.
@@ -8978,6 +9215,8 @@ def record_history(info, payload=None, data_dir=None):
         "wallpaper_state": info.get("wallpaper_state"),
         "file": info.get("file"),
         "prompt": str(prompt or ""),  # full: rerun must not silently lose the tail
+        "prompt_auto_described": bool(info.get("prompt_auto_described")),
+        "auto_describe_note": info.get("auto_describe_note"),
         "prompt_sent": info.get("prompt_sent", info.get("prompt")),
         "prompt_route": info.get("prompt_route"),
         "route": info.get("kind"),
@@ -12130,6 +12369,25 @@ def _job_worker(job_id, payload):
         raw_prompt = payload.get("prompt") or ""
         if not isinstance(raw_prompt, str):
             raise ValueError("Prompt must be text.")
+        cancel_event = CANCEL_EVENTS.get(job_id)
+        tracker = ProgressTracker(job_id, attempts)
+        # Auto-describe (2.7.0): an empty prompt box is captioned
+        # locally and the caption becomes the job's prompt BEFORE
+        # every engine's own prompt handling below, so each engine
+        # consumes it exactly like typed text -- the default Qwen
+        # route included (its Scene: slot takes the caption whole).
+        # A typed prompt is never captioned over.  The caption also
+        # replaces the payload's prompt, so History records it as
+        # the prompt that ran and a rerun puts it back in the box
+        # to read, edit and rerun like any prompt.
+        auto_caption = None
+        auto_note = None
+        if not raw_prompt.strip() and _auto_describe_enabled():
+            auto_caption, auto_note = auto_describe(
+                source, tracker.update, cancel_event)
+            if auto_caption:
+                raw_prompt = auto_caption
+                payload["prompt"] = auto_caption
         prompt = wallpaper_prompt(raw_prompt)
         auto_fallback = bool(payload.get("auto_fallback", True))
         ultrawide_7680 = bool(payload.get("ultrawide_7680", False))
@@ -12151,8 +12409,6 @@ def _job_worker(job_id, payload):
             # the route's own built-in default, never another
             # engine's prompt handling.
             prompt = raw_prompt.strip() or FULL_FRAME_DEFAULT_PROMPT
-        cancel_event = CANCEL_EVENTS.get(job_id)
-        tracker = ProgressTracker(job_id, attempts)
         out_dir = require_output_folder()  # one snapshot for the whole job
         results = []
         actual_mode = mode_key
@@ -12268,6 +12524,13 @@ def _job_worker(job_id, payload):
                          "prompt_sent": info.get("prompt_sent", prompt),
                          "prompt_route": info.get(
                              "prompt_route", model.get("prompt_route")),
+                         # Auto-describe provenance (2.7.0): the
+                         # flag labels the caption everywhere the
+                         # prompt is shown; the note is set only
+                         # when a caption was attempted or expected
+                         # and could not be produced.
+                         "prompt_auto_described": auto_caption is not None,
+                         "auto_describe_note": auto_note,
                          "model_label": info.get("model_label", model.get("label")),
                          "passes": info.get("passes", info.get("outpaint_passes")),
                          "input_transparency_flattened_on_white": flattened,

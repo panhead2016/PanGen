@@ -94,6 +94,7 @@ public sealed class NativeMainForm : Form
     private readonly Dictionary<string, string> _taskPrompts = new();
     private bool _uiStateReady;
     private bool _trainingPromptDefaultMigrated;
+    private bool _autoDescribe = true;
     private JsonObject? _route;
     private string? _routeError = "Working out the route…";
     private int _routeSeq;
@@ -310,6 +311,12 @@ public sealed class NativeMainForm : Form
         _restored = NativeUiStateStore.Load(root);
         PanMotion.Enabled = _restored?.Animations ?? true;
         PanMotion.Sound = _restored?.CompletionSound ?? true;
+        // Auto-describe (2.7.0): the window owns the choice; the
+        // backend reads its app-data copy at job time, so write it
+        // at launch from the restored state -- the two can then
+        // never disagree after an update or a restored backup.
+        _autoDescribe = _restored?.AutoDescribe ?? true;
+        try { AutoDescribeStore.Save(root, _autoDescribe); } catch { }
         // No state is a fresh install: the backend default needs no
         // migration.  A 1.0 state has no marker and starts false.
         _trainingPromptDefaultMigrated =
@@ -1233,6 +1240,7 @@ public sealed class NativeMainForm : Form
             TrainingPromptDefaultMigrated = _trainingPromptDefaultMigrated,
             Animations = PanMotion.Enabled,
             CompletionSound = PanMotion.Sound,
+            AutoDescribe = _autoDescribe,
         });
     }
 
@@ -5657,9 +5665,11 @@ public sealed class NativeMainForm : Form
     private void ShowSettings()
     {
         using var d = new Form();
-        NativeUi.StyleDialog(d, "Settings", 520, 700);
+        NativeUi.StyleDialog(d, "Settings", 520, 830);
         var anim = new PanToggle("Animations") { On = PanMotion.Enabled };
         var sound = new PanToggle("Completion sound") { On = PanMotion.Sound };
+        var autoDesc = new PanToggle("Auto-describe empty prompts") { On = _autoDescribe };
+        var adLabel = NativeUi.Text("Auto-describe (on by default): when a Wallpaper prompt box is left empty, PanGen describes the photo itself — on this PC only, with the Qwen3-VL model from the Qwen or Ideogram pack — and uses that whole-picture description as the prompt, so an empty box still extends the scene properly. The description is saved as the job's prompt, labelled auto-described, ready to read, edit and rerun. A prompt you type is never replaced. Turn this off to keep the old empty-prompt behaviour.", 9.5f, muted: true);
         var hfLabel = NativeUi.Text("Hugging Face token — needed for licence-gated model packs (FLUX.2 Klein 9B, Ideogram 4.6): Hugging Face refuses those downloads until you accept the terms on the pack's official page and PanGen can sign in. Paste a read token (huggingface.co → Settings → Access Tokens). It is stored only in this PanGen folder and sent only to huggingface.co.", 9.5f, muted: true);
         var hfToken = NativeUi.Box();
         hfToken.Text = HfTokenStore.Load(_root) ?? "";
@@ -5673,7 +5683,7 @@ public sealed class NativeMainForm : Form
             HfTokenStore.Save(_root, hfToken.Text);
             d.Close();
         };
-        d.Controls.AddRange(new Control[] { anim, sound, hfLabel, hfToken, checkUpdates, updateStatus, note, close });
+        d.Controls.AddRange(new Control[] { anim, sound, autoDesc, adLabel, hfLabel, hfToken, checkUpdates, updateStatus, note, close });
         void Layout()
         {
             // Measured at the real DPI: fixed 96-DPI boxes clipped
@@ -5683,7 +5693,10 @@ public sealed class NativeMainForm : Form
             anim.SetBounds(m, y, Math.Min(w, Ui.Px(d, 420)), Ui.Px(d, 52));
             y += Ui.Px(d, 64);
             sound.SetBounds(m, y, Math.Min(w, Ui.Px(d, 420)), Ui.Px(d, 52));
-            y += Ui.Px(d, 68);
+            y += Ui.Px(d, 64);
+            autoDesc.SetBounds(m, y, Math.Min(w, Ui.Px(d, 420)), Ui.Px(d, 52));
+            y += Ui.Px(d, 64);
+            y += FitLabel(adLabel, w, m, y) + Ui.Px(d, 10);
             y += FitLabel(hfLabel, w, m, y) + Ui.Px(d, 6);
             hfToken.SetBounds(m, y, w, Ui.Px(d, 36));
             y += Ui.Px(d, 36) + Ui.Px(d, 16);
@@ -5700,6 +5713,12 @@ public sealed class NativeMainForm : Form
         d.Resize += (_, _) => Layout(); Layout();
         anim.OnChanged += (_, _) => { PanMotion.Enabled = anim.On; ScheduleUiState(); };
         sound.OnChanged += (_, _) => { PanMotion.Sound = sound.On; ScheduleUiState(); };
+        autoDesc.OnChanged += (_, _) =>
+        {
+            _autoDescribe = autoDesc.On;
+            try { AutoDescribeStore.Save(_root, _autoDescribe); } catch { }
+            ScheduleUiState();
+        };
         // The same check the launch makes and About asks for, on the
         // same coordinator: a manual check ignores Skip and the
         // startup tick, and always answers -- a newer release opens

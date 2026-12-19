@@ -207,6 +207,41 @@ public static class Catalog
 /// state file is lost, what is on disk is still a valid prefix to resume
 /// from. A part file's length is the truth for its segment: the state
 /// never claims bytes that were not written and fsynced first.
+/// The Settings auto-describe toggle's app-data copy (2.7.0).
+/// The window owns the choice (it also lives in ui-state); the
+/// Python backend owns the captioning, so it reads this file at
+/// job time: {"auto_describe": false}.  Absent means the default,
+/// on -- the backend reads it the same way.
+public static class AutoDescribeStore
+{
+    public static string PathFor(string root) =>
+        Path.Combine(root, "app-data", "auto-describe.json");
+
+    public static bool Load(string root)
+    {
+        try
+        {
+            using var doc = JsonDocument.Parse(File.ReadAllText(PathFor(root)));
+            if (doc.RootElement.TryGetProperty("auto_describe", out var v)
+                && (v.ValueKind == JsonValueKind.True
+                    || v.ValueKind == JsonValueKind.False))
+                return v.GetBoolean();
+            return true;
+        }
+        catch { return true; }
+    }
+
+    public static void Save(string root, bool enabled)
+    {
+        string path = PathFor(root);
+        Directory.CreateDirectory(Path.GetDirectoryName(path)!);
+        string tmp = path + ".tmp-" + Guid.NewGuid().ToString("N");
+        File.WriteAllText(tmp,
+            "{\"auto_describe\": " + (enabled ? "true" : "false") + "}");
+        File.Move(tmp, path, true);
+    }
+}
+
 public sealed class Downloader
 {
     private readonly HttpClient Http;

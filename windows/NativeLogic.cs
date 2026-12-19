@@ -1903,6 +1903,7 @@ public static class NativeText
                       ?? NativeJson.Str(x, "stage1_model_key")
                       ?? NativeJson.Str(x, "edit_model_key"))
                   + " intermediate kept" : null,
+            NativeJson.Bool(x, "prompt_auto_described") == true ? "prompt auto-described" : null,
             NativeJson.Bool(x, "input_transparency_flattened_on_white") == true ? "Transparency flattened on white" : null,
             x["oom_fallback_from"] != null ? "OOM Safe fallback" : null,
             NativeJson.Str(x, "upscale_method") == "wallpaper_state"
@@ -1919,6 +1920,9 @@ public static class NativeText
                     ? "full-resolution upscale data cleared or missing — plain upscale only"
                 : NativeJson.Str(x, "wallpaper_state") == "plain"
                     ? "plain upscale only (no full-resolution wallpaper data)" : null,
+            // Last on purpose: a full sentence, not a fragment, so
+            // it reads as the closing note of the meta line.
+            NativeJson.Str(x, "auto_describe_note"),
         };
         return string.Join("  ·  ", bits.Where(b => !string.IsNullOrWhiteSpace(b)));
     }
@@ -2211,7 +2215,7 @@ public static class NativeExplorerFolder
 public sealed record NativeHistoryRerun(
     NativeSettings Settings, string Prompt, string? SourceName, string? File,
     string? ResultId = null, string? GenerationId = null,
-    string? ParentResultId = null)
+    string? ParentResultId = null, bool PromptAutoDescribed = false)
 {
     public string Route => Settings.Action;
     public bool NeedsImage => Route != "create";
@@ -2441,7 +2445,8 @@ public static class NativeRerun
             NativeJson.Str(entry, "file") is { Length: > 0 } file ? file : null,
             NativeJson.Str(entry, "result_id") ?? NativeJson.Str(entry, "id"),
             NativeJson.Str(entry, "generation_id"),
-            NativeJson.Str(entry, "parent_result_id")), null);
+            NativeJson.Str(entry, "parent_result_id"),
+            NativeJson.Bool(entry, "prompt_auto_described") == true), null);
     }
 
     /// The rerun in one line for the banner, seed included, because
@@ -2507,7 +2512,12 @@ public static class NativeRerun
         string prompt = string.Join(" ",
             rerun.Prompt.Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries));
         if (prompt.Length > 140) prompt = prompt[..140].TrimEnd() + "…";
-        return (rerun.Route == "logo" ? "Extra instructions: " : "Prompt: ") + prompt;
+        // An auto-described prompt says so wherever the prompt is
+        // named: it was written by PanGen, not typed, and it is in
+        // the box now to edit like any other prompt.
+        return (rerun.Route == "logo" ? "Extra instructions: "
+            : rerun.PromptAutoDescribed ? "Prompt (auto-described): "
+            : "Prompt: ") + prompt;
     }
 
     /// One banner shape for every stage of a rerun -- ready, photo
@@ -3110,6 +3120,11 @@ public sealed class NativeUiState
     public bool TrainingPromptDefaultMigrated { get; set; }
     public bool? Animations { get; set; }
     public bool? CompletionSound { get; set; }
+    /// Auto-describe (2.7.0): null in an older file means the
+    /// default, on.  The backend reads its own app-data copy
+    /// (AutoDescribeStore); this field is the window's memory of
+    /// the choice between launches.
+    public bool? AutoDescribe { get; set; }
     // A pre-removal file may carry a "BestQuality" bool.  It is
     // deliberately not a property here, so loading ignores it and
     // the next save drops it: that toggle only ever set the very
