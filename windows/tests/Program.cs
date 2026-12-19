@@ -73,7 +73,7 @@ var comfy = Path.Combine(Path.GetTempPath(), "lg-test", "ComfyUI");
 var klein = Catalog.ModelsFor(new[] { Pack.Klein }, comfy);
 Check(klein.Count == 3 && klein.All(i => !i.Url.Contains("Fill")), "Klein pack is 3 files, no Fill");
 var all = Catalog.ModelsFor(Enum.GetValues<Pack>(), comfy);
-Check(all.Count == 3 + 3 + 3 + 5 + 2 + 1 + 2 + 4 + 2 + 5, "all packs = 3 Fill ggufs + 3 shared + 3 Klein + 5 Qwen + 2 upscalers + BiRefNet + 2 Klein 9B (its VAE is Klein's) + 4 Krea 2 + 2 Ideogram (encoder is Qwen's, VAE is Klein's) + 5 MOSS");
+Check(all.Count == 3 + 3 + 3 + 5 + 2 + 1 + 2 + 4 + 2 + 5 + 2, "all packs = 3 Fill ggufs + 3 shared + 3 Klein + 5 Qwen + 2 upscalers + BiRefNet + 2 Klein 9B (its VAE is Klein's) + 4 Krea 2 + 2 Ideogram (encoder is Qwen's, VAE is Klein's) + 5 MOSS + 2 Ideogram GGUF backbones (their encoder, LoRA and VAE are the INT8 pack's)");
 Check(all.Select(i => i.Destination).Distinct().Count() == all.Count, "no duplicate destinations");
 Check(all.Any(i => i.Url == "https://huggingface.co/YarvixPA/FLUX.1-Fill-dev-GGUF/resolve/main/flux1-fill-dev-Q8_0.gguf"
                    && i.Destination.EndsWith(Path.Combine("models", "unet", "flux1-fill-dev-Q8_0.gguf"))), "Q8 url/destination");
@@ -111,6 +111,32 @@ Check(krea2.Count == 4
 Check(Logic.PackBytes(Pack.Krea2) == 13_492_686_496L + 5_242_467_968L + 253_806_246L + 228_587_736L
       && Logic.IsWallpaper(Pack.Krea2) && !Logic.DefaultPacks("16gb").Contains(Pack.Krea2),
       "Krea 2 bytes are the four exact files; a wallpaper pack, never a default tick");
+var ideoGgufQ6 = Catalog.ModelsFor(new[] { Pack.IdeogramGgufQ6 }, comfy);
+Check(ideoGgufQ6.Count == 4
+      && ideoGgufQ6.Any(i => i.Url == "https://huggingface.co/molbal/Ideogram-4.6-gguf/resolve/main/ideogram_4.6_dev-Q6_K.gguf"
+                          && i.Destination.EndsWith(Path.Combine("models", "unet", "ideogram_4.6_dev-Q6_K.gguf"))
+                          && i.MinimumBytes == 8_000_000_000L)
+      && ideoGgufQ6.Any(i => i.Destination.EndsWith(Path.Combine("models", "text_encoders", "qwen3vl_8b_int8_convrot.safetensors")))
+      && ideoGgufQ6.Any(i => i.Destination.EndsWith(Path.Combine("models", "loras", "qwen3vl_8b_ideogram_4.6_magic_prompt_lora_bf16.safetensors")))
+      && ideoGgufQ6.Any(i => i.Destination.EndsWith(Path.Combine("models", "vae", "flux2-vae.safetensors"))),
+      "Ideogram GGUF Q6_K pack: molbal backbone in unet + the INT8 pack's encoder, LoRA and VAE");
+var ideoGgufQ4 = Catalog.ModelsFor(new[] { Pack.IdeogramGgufQ4 }, comfy);
+Check(ideoGgufQ4.Count == 4
+      && ideoGgufQ4.Any(i => i.Url == "https://huggingface.co/molbal/Ideogram-4.6-gguf/resolve/main/ideogram_4.6_dev-Q4_K_M.gguf"
+                          && i.Destination.EndsWith(Path.Combine("models", "unet", "ideogram_4.6_dev-Q4_K_M.gguf"))
+                          && i.MinimumBytes == 6_600_000_000L),
+      "Ideogram GGUF Q4_K_M pack: the lighter molbal backbone, same shared files");
+Check(Logic.PackBytes(Pack.IdeogramGgufQ6) == 8_346_030_400L + 9_350_798_360L + 840_052_936L + 336_211_292L
+      && Logic.PackBytes(Pack.IdeogramGgufQ4) == 6_879_580_480L + 9_350_798_360L + 840_052_936L + 336_211_292L
+      && Logic.IsWallpaper(Pack.IdeogramGgufQ6) && Logic.IsWallpaper(Pack.IdeogramGgufQ4)
+      && !Logic.DefaultPacks("16gb").Contains(Pack.IdeogramGgufQ6)
+      && Logic.EstimateBytes(new[] { Pack.IdeogramGgufQ6, Pack.IdeogramGgufQ4 }, false)
+         == Logic.PackBytes(Pack.IdeogramGgufQ6) + Logic.PackBytes(Pack.IdeogramGgufQ4)
+            - 9_350_798_360L - 336_211_292L
+      && Logic.EstimateBytes(new[] { Pack.Qwen, Pack.Ideogram, Pack.IdeogramGgufQ6 }, false)
+         == Logic.PackBytes(Pack.Qwen) + Logic.PackBytes(Pack.Ideogram)
+            + Logic.PackBytes(Pack.IdeogramGgufQ6) - 2 * 9_350_798_360L - 336_211_292L,
+      "Ideogram GGUF bytes are the exact files; shared encoder and VAE count once per install");
 
 var upscale = Catalog.ModelsFor(new[] { Pack.Upscale }, comfy);
 Check(upscale.Count == 2 && upscale.All(i => i.Destination.Contains(Path.Combine("models", "upscale_models"))),
@@ -1040,18 +1066,18 @@ Check(Logic.ChooseInstallDir("exe", true, "old", true, "new", true) == "exe"
           "rerun controls: prompt and seed filled, Generate sticky and named, picker, batch warning, running and finished messages");
     // PanGen 1.5: one version, everywhere, and no development-build
     // name in user-facing copy.  Metadata and deliverables pinned.
-    Check(Logic.Version == "2.7.1" && Logic.DisplayName == "PanGen 2.7.1"
-          && Logic.SetupFileName == "PanGen-Setup-2.7.1.exe"
-          && csproj.Contains("<AssemblyVersion>2.7.1</AssemblyVersion>")
-          && csproj.Contains("<FileVersion>2.7.1</FileVersion>")
-          && csproj.Contains("<InformationalVersion>2.7.1</InformationalVersion>")
+    Check(Logic.Version == "2.7.2" && Logic.DisplayName == "PanGen 2.7.2"
+          && Logic.SetupFileName == "PanGen-Setup-2.7.2.exe"
+          && csproj.Contains("<AssemblyVersion>2.7.2</AssemblyVersion>")
+          && csproj.Contains("<FileVersion>2.7.2</FileVersion>")
+          && csproj.Contains("<InformationalVersion>2.7.2</InformationalVersion>")
           && src.Contains("Text = Logic.AppName;")
           && src.Contains("Logic.AppName + \" Setup\"")
           && src.Contains("Version \" + Logic.Version")
           && src.Contains("\"Uninstall \" + Logic.DisplayName")
           && src.Contains("DisplayVersion\", Logic.Version")
           && !src.Contains("PanGen v8") && !src.Contains("v8 "),
-          "PanGen 2.7.1 in window, Setup, uninstaller, Apps entry and exe metadata");
+          "PanGen 2.7.2 in window, Setup, uninstaller, Apps entry and exe metadata");
     Check(src.Contains("Panhead Industries. All rights reserved, and several lefts too.")
           && src.Contains("No pans were harmed.")
           && src.Contains("third-party models and software stay their owners'")

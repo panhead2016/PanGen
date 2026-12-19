@@ -358,6 +358,10 @@ public sealed class InstallerForm : Form
                             "A fourth way to extend wallpapers: Krea 2 Turbo with the community krea2-outpaint LoRA (registered outpainting), original photo composited back. A young community adapter, not an official Krea route. Krea Community License.");
         PackBox(Pack.Ideogram, "Ideogram 4.6 Wallpaper — Wallpaper engine, 16 GB only   ·   ~19.1 GB\r\n" +
                                "A sixth way to extend wallpapers: Ideogram's precise-editing model, one 12-step pass, original photo composited back. The text encoder runs on CPU on 16 GB, so it starts slower. Ideogram 4.6 Non-Commercial License (gated).");
+        PackBox(Pack.IdeogramGgufQ6, "Ideogram 4.6 GGUF Q6_K — the 16 GB route, 16 GB only   ·   ~18.9 GB\r\n" +
+                               "The same Ideogram 4.6 engine on molbal's GGUF build (ungated) through the ComfyUI-GGUF fork's Dynamic VRAM loader, so the backbone and encoder take turns in VRAM instead of the encoder living on CPU — the route that makes Ideogram run properly on a 16 GB card. Shares the encoder, Magic Prompt LoRA and VAE above (counted once). Ideogram 4.6 Non-Commercial License (the shared LoRA is gated).");
+        PackBox(Pack.IdeogramGgufQ4, "Ideogram 4.6 GGUF Q4_K_M — lighter 16 GB route, 16 GB only   ·   ~17.4 GB\r\n" +
+                               "The smaller GGUF build (6.88 GB backbone) through the same Dynamic VRAM loader. Pick it when the disk or the download matters more than the last of the fine detail. Shares the encoder, Magic Prompt LoRA and VAE above (counted once). Ideogram 4.6 Non-Commercial License (the shared LoRA is gated).");
         PackBox(Pack.Moss, "MOSS AnyPaint Wallpaper — Wallpaper engine, 16 GB only   ·   ~16.7 GB\r\n" +
                                "A seventh way to extend wallpapers: MOSS-Image-Base with the community AnyPaint adapter holds known pixels during sampling, original photo composited back. Unofficial adapter; reads the source through a 384 px reference. Apache 2.0, no licence gate.");
         PackBox(Pack.FillQ6, "FLUX.1 Fill Q6_K — required for masked/brush edits (16 GB; may spill on 12 GB)   ·   9.9 GB + shared ~5.7 GB\r\n" +
@@ -441,6 +445,10 @@ public sealed class InstallerForm : Form
         if (profile != "16gb") _packs[Pack.Krea2].Checked = false;
         _packs[Pack.Ideogram].Enabled = profile == "16gb"; // int8 pair is a 24 GB set; CPU encoder on 16 GB
         if (profile != "16gb") _packs[Pack.Ideogram].Checked = false;
+        _packs[Pack.IdeogramGgufQ6].Enabled = profile == "16gb"; // GGUF route is the 16 GB fix; pointless below it
+        if (profile != "16gb") _packs[Pack.IdeogramGgufQ6].Checked = false;
+        _packs[Pack.IdeogramGgufQ4].Enabled = profile == "16gb";
+        if (profile != "16gb") _packs[Pack.IdeogramGgufQ4].Checked = false;
         _packs[Pack.Moss].Enabled = profile == "16gb"; // Base + encoder is a 16 GB set
         if (profile != "16gb") _packs[Pack.Moss].Checked = false;
         _packs[Pack.QwenEdit].Enabled = profile == "12gb";
@@ -521,7 +529,8 @@ public sealed class InstallerForm : Form
         bool fill = sel.Any(Logic.IsFill), qwen = sel.Any(Logic.IsQwen);
         bool klein9b = sel.Contains(Pack.Klein9B);
         bool krea2 = sel.Contains(Pack.Krea2);
-        bool ideogram = sel.Contains(Pack.Ideogram);
+        bool ideogram = sel.Contains(Pack.Ideogram) || sel.Contains(Pack.IdeogramGgufQ6)
+                        || sel.Contains(Pack.IdeogramGgufQ4);
         bool upscale = Logic.RequiresUpscaleLicence(sel);
         _licenceHead.Visible = fill || qwen || klein9b || krea2 || ideogram || upscale;
         _fluxLicence.Visible = fill;
@@ -679,7 +688,8 @@ public sealed class InstallerForm : Form
             _options.ScrollControlIntoView(_krea2Licence);
             return;
         }
-        if (sel.Contains(Pack.Ideogram) && !_ideogramLicence.Checked)
+        if ((sel.Contains(Pack.Ideogram) || sel.Contains(Pack.IdeogramGgufQ6)
+             || sel.Contains(Pack.IdeogramGgufQ4)) && !_ideogramLicence.Checked)
         {
             MessageBox.Show(this, "Ideogram 4.6 is gated under its Non-Commercial License. Accept the terms " +
                                   "on its official Hugging Face page, then tick the box — or untick Ideogram 4.6.",

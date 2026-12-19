@@ -1,6 +1,6 @@
-# PanGen 2.7.1
+# PanGen 2.7.2
 
-Version 2.7.1.
+Version 2.7.2.
 
 One local workspace to **edit, create, extend, paint an area, AI-upscale,
 remove a background, and batch-generate** images on your own PC through
@@ -23,7 +23,10 @@ regenerates the whole picture in one pass, Gemini-style — the one
 engine that does not composite your original back; it runs on the
 Qwen Edit model you already have, no extra pack) and **Ideogram 4.6
 dev** (precise-edit extension, 16 GB, its own gated model pack
-below; the text encoder runs on CPU on 16 GB) and **MOSS
+below; the INT8 build's text encoder runs on CPU on 16 GB — the
+2.7.2 GGUF builds, Q6_K or the lighter Q4_K_M, run it through the
+ComfyUI-GGUF fork's Dynamic VRAM loader instead, so the backbone
+and encoder take turns in VRAM) and **MOSS
 AnyPaint** (community outpaint adapter on MOSS-Image-Base, known
 pixels held during sampling, 16 GB, its own Apache 2.0 pack below;
 unofficial, reads the source through a 384 px reference).

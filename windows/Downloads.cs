@@ -125,6 +125,27 @@ public static class Catalog
             Add("https://huggingface.co/Comfy-Org/flux2-dev/resolve/main/split_files/vae/flux2-vae.safetensors",
                 M("vae", "flux2-vae.safetensors"), 300_000_000L);
         }
+        if (set.Contains(Pack.IdeogramGgufQ6) || set.Contains(Pack.IdeogramGgufQ4))
+        {
+            // The Ideogram GGUF packs (2.7.2) share the INT8 pack's
+            // encoder, Magic Prompt LoRA and VAE destinations, so
+            // Add keeps one copy of each however the packs combine.
+            // Only the backbone differs: molbal's ungated GGUF in
+            // the unet folder, where the ComfyUI-GGUF fork's
+            // Dynamic VRAM loader looks for it.
+            Add("https://huggingface.co/Comfy-Org/Qwen3-VL/resolve/main/text_encoders/qwen3vl_8b_int8_convrot.safetensors",
+                M("text_encoders", "qwen3vl_8b_int8_convrot.safetensors"), 8_800_000_000L);
+            Add("https://huggingface.co/ideogram-ai/Ideogram-4.6-dev-Comfy/resolve/main/loras/qwen3vl_8b_ideogram_4.6_magic_prompt_lora_bf16.safetensors",
+                M("loras", "qwen3vl_8b_ideogram_4.6_magic_prompt_lora_bf16.safetensors"), 800_000_000L);
+            Add("https://huggingface.co/Comfy-Org/flux2-dev/resolve/main/split_files/vae/flux2-vae.safetensors",
+                M("vae", "flux2-vae.safetensors"), 300_000_000L);
+        }
+        if (set.Contains(Pack.IdeogramGgufQ6))
+            Add("https://huggingface.co/molbal/Ideogram-4.6-gguf/resolve/main/ideogram_4.6_dev-Q6_K.gguf",
+                M("unet", "ideogram_4.6_dev-Q6_K.gguf"), 8_000_000_000L);
+        if (set.Contains(Pack.IdeogramGgufQ4))
+            Add("https://huggingface.co/molbal/Ideogram-4.6-gguf/resolve/main/ideogram_4.6_dev-Q4_K_M.gguf",
+                M("unet", "ideogram_4.6_dev-Q4_K_M.gguf"), 6_600_000_000L);
         if (set.Contains(Pack.Moss))
         {
             // The Wallpaper engine pack (2.6.0): MOSS-Image-Base

@@ -10,7 +10,7 @@ namespace LocalGenerator;
 
 public enum RunMode { Launcher, Installer, Uninstaller }
 
-public enum Pack { Qwen, QwenEdit, FillQ6, FillQ8, FillQ3, Klein, Klein9B, Krea2, Ideogram, Moss, Upscale, BackgroundRemoval }
+public enum Pack { Qwen, QwenEdit, FillQ6, FillQ8, FillQ3, Klein, Klein9B, Krea2, Ideogram, IdeogramGgufQ6, IdeogramGgufQ4, Moss, Upscale, BackgroundRemoval }
 
 public static class Logic
 {
@@ -23,7 +23,7 @@ public static class Logic
     /// the versioned deliverable names in build.sh are pinned to it
     /// by the tests.  This never replaces the backend build-hash
     /// handshake, which is what proves the code on disk is running.
-    public const string Version = "2.7.1";
+    public const string Version = "2.7.2";
     public const string DisplayName = AppName + " " + Version;
     public const string SetupFileName = "PanGen-Setup-" + Version + ".exe";
     /// The name before 2026-12-14, for migration only: detecting an
@@ -133,7 +133,7 @@ public static class Logic
 
     public static bool IsFill(Pack p) => p is Pack.FillQ6 or Pack.FillQ8 or Pack.FillQ3;
     // Add-ons alone are not a wallpaper install.
-    public static bool IsWallpaper(Pack p) => p == Pack.Qwen || p == Pack.Klein9B || p == Pack.Krea2 || p == Pack.Ideogram || p == Pack.Moss || IsFill(p);
+    public static bool IsWallpaper(Pack p) => p == Pack.Qwen || p == Pack.Klein9B || p == Pack.Krea2 || p == Pack.Ideogram || p == Pack.IdeogramGgufQ6 || p == Pack.IdeogramGgufQ4 || p == Pack.Moss || IsFill(p);
     public static bool IsQwen(Pack p) => p is Pack.Qwen or Pack.QwenEdit;
 
     // The upscale pack bundles 4x_foolhardy_Remacri (CC BY-NC-SA 4.0,
@@ -171,6 +171,13 @@ public static class Logic
         // (Qwen3-VL encoder, shared with Qwen) + 840,052,936
         // (Magic Prompt LoRA) + 336,211,292 (FLUX.2 VAE, shared).
         Pack.Ideogram => 19_115_279_894L,
+        // Exact: 8,346,030,400 (molbal Q6_K GGUF backbone) + the
+        // INT8 pack's shared trio: 9,350,798,360 (Qwen3-VL encoder)
+        // + 840,052,936 (Magic Prompt LoRA) + 336,211,292 (VAE).
+        Pack.IdeogramGgufQ6 => 18_873_092_988L,
+        // Exact: 6,879,580,480 (molbal Q4_K_M GGUF backbone) + the
+        // same shared trio.
+        Pack.IdeogramGgufQ4 => 17_406_643_068L,
         // Exact: 5,413,698,958 (Base int8) + 9,748,121,532
         // (Qwen3.5 encoder) + 249,521,340 (small VAE) +
         // 148,693,368 (AnyPaint adapter) + 1,189,176,800 (DMD2).
@@ -190,15 +197,22 @@ public static class Logic
         // the estimate still counts their shared trio once.
         if (set.Contains(Pack.Qwen) && set.Contains(Pack.QwenEdit))
             total -= PackBytes(Pack.QwenEdit);
-        // Klein 9B and Klein 4B share the one FLUX.2 VAE file.
-        if (set.Contains(Pack.Klein) && set.Contains(Pack.Klein9B))
-            total -= 336_211_292L;
-        // Ideogram shares the Qwen3-VL encoder file with the Qwen
-        // packs and the FLUX.2 VAE with the Klein packs.
-        if (set.Contains(Pack.Ideogram) && set.Any(IsQwen))
-            total -= 9_350_798_360L;
-        if (set.Contains(Pack.Ideogram) && (set.Contains(Pack.Klein) || set.Contains(Pack.Klein9B)))
-            total -= 336_211_292L;
+        // The Qwen3-VL encoder file rides in the Qwen trio, the
+        // Ideogram INT8 pack and both Ideogram GGUF packs (2.7.2);
+        // the FLUX.2 VAE rides in Klein, Klein 9B and all three
+        // Ideogram packs.  Count each shared file once however
+        // many of its carriers are ticked.
+        int encoderCarriers = (set.Any(IsQwen) ? 1 : 0)
+            + (set.Contains(Pack.Ideogram) ? 1 : 0)
+            + (set.Contains(Pack.IdeogramGgufQ6) ? 1 : 0)
+            + (set.Contains(Pack.IdeogramGgufQ4) ? 1 : 0);
+        if (encoderCarriers > 1) total -= (encoderCarriers - 1) * 9_350_798_360L;
+        int vaeCarriers = (set.Contains(Pack.Klein) ? 1 : 0)
+            + (set.Contains(Pack.Klein9B) ? 1 : 0)
+            + (set.Contains(Pack.Ideogram) ? 1 : 0)
+            + (set.Contains(Pack.IdeogramGgufQ6) ? 1 : 0)
+            + (set.Contains(Pack.IdeogramGgufQ4) ? 1 : 0);
+        if (vaeCarriers > 1) total -= (vaeCarriers - 1) * 336_211_292L;
         if (set.Any(IsFill)) total += FillSharedBytes;
         if (needsComfy) total += ComfyBytes;
         return total;

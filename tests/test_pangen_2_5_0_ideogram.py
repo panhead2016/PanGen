@@ -10,7 +10,7 @@ import wallpaper_app as w  # noqa: E402
 
 class IdeogramTests(unittest.TestCase):
     def test_catalog_row_and_pack(self):
-        self.assertEqual(w.VERSION, "2.7.1")
+        self.assertEqual(w.VERSION, "2.7.2")
         row = w.WALLPAPER_MODEL_DEFS["ideogram_46"]
         self.assertEqual(row["engine"], "ideogram")
         self.assertEqual(row["auto_steps"], 12)
@@ -31,8 +31,10 @@ class IdeogramTests(unittest.TestCase):
         self.assertTrue(shared["flux2-vae.safetensors"])
 
     def test_engine_default_never_crosses(self):
+        # 2.7.2: the 16GB default is the GGUF Q6_K route; the INT8
+        # def stays selectable and is never substituted for it.
         self.assertEqual(w.default_model_key_for_engine("ideogram", "16gb"),
-                         "ideogram_46")
+                         "ideogram_46_gguf_q6_k")
         self.assertEqual(w.wallpaper_steps(None, "ideogram"), 12)
 
     def test_workflow_matches_official_template(self):

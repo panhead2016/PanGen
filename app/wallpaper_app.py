@@ -61,9 +61,9 @@ COMFY_URL = os.environ.get("COMFYUI_URL", "http://127.0.0.1:8188").rstrip("/")
 HOST = "127.0.0.1"
 PORT = int(os.environ.get("WALLPAPER_APP_PORT", "8765"))
 # The one backend version.  The native program carries the same release
-# as Windows metadata 2.7.1; BACKEND_BUILD below still distinguishes
+# as Windows metadata 2.7.2; BACKEND_BUILD below still distinguishes
 # stale code within a version, because a version string alone cannot.
-VERSION = "2.7.1"
+VERSION = "2.7.2"
 
 # This file's hash, taken once at import.  The launcher hashes the
 # installed app/wallpaper_app.py on disk and compares, so a backend left
@@ -415,6 +415,34 @@ WALLPAPER_MODEL_DEFS = {
         "label": "Ideogram 4.6 dev \u2014 precise-edit extension",
         "note": "About 19.1 GB with its Qwen3-VL encoder (the same file the Qwen pack installs), Magic Prompt LoRA and the shared FLUX.2 VAE. The Ideogram 4.6 engine (2.5.0): Ideogram's precise-editing model regenerates the placed canvas in one 12-step pass from your instruction (Magic Prompt expands it), then PanGen composites your original photo back pixel-real. 16GB profile only, and the text encoder runs on CPU there -- the int8 pair is a 24GB-card set, so expect a slower start than the other engines. Ideogram 4.6 Non-Commercial License: the weights are gated, accept the terms on Hugging Face first.",
     },
+    # Ideogram 4.6 GGUF (2.7.2): the same engine on molbal's GGUF
+    # builds of the backbone, for the 16GB profile the INT8 pair
+    # cannot serve -- there the pair's encoder lives on CPU and the
+    # job crawls.  The GGUF backbone loads through the ComfyUI-GGUF
+    # fork's Dynamic VRAM loader, so backbone and encoder take
+    # turns in VRAM.  The encoder deliberately stays the INT8
+    # safetensors file: a GGUF Qwen3-VL encoder is silently wrong
+    # (conditioning cosine ~0.84) without a third-party patch, and
+    # PanGen does not ship silently-wrong conditioning.  Q6_K is
+    # the default quant (quality), Q4_K_M the lighter pick.  The
+    # INT8 route above stays exactly as it was; a GGUF route never
+    # falls back to it, nor it to a GGUF file.
+    "ideogram_46_gguf_q6_k": {
+        "file": "ideogram_4.6_dev-Q6_K.gguf", "installer_toggle": "Ideogram 4.6 GGUF Q6_K",
+        "engine": "ideogram", "qwen_variant": None, "size_table": "flux",
+        "auto_steps": 12, "prompt_route": "ideogram", "filename_token": "ideogram-4-6-gguf-q6-k",
+        "ideogram_route": "gguf_q6_k",
+        "label": "Ideogram 4.6 dev (GGUF Q6_K) \u2014 precise-edit extension, the 16GB route",
+        "note": "About 18.9 GB with the Qwen3-VL encoder, Magic Prompt LoRA and FLUX.2 VAE it shares with the Ideogram INT8 pack (counted once). The GGUF route (2.7.2): molbal's Q6_K build of the same Ideogram 4.6 dev backbone through the ComfyUI-GGUF fork's Dynamic VRAM loader, so on 16GB the backbone and encoder take turns in VRAM instead of the encoder living on CPU -- the route that makes Ideogram run properly on a 16GB card. Same 12-step precise-edit pass, original composited back. Ideogram 4.6 Non-Commercial License: the GGUF file is ungated, but the encoder and LoRA are gated -- accept the terms on Hugging Face first.",
+    },
+    "ideogram_46_gguf_q4_k_m": {
+        "file": "ideogram_4.6_dev-Q4_K_M.gguf", "installer_toggle": "Ideogram 4.6 GGUF Q4_K_M",
+        "engine": "ideogram", "qwen_variant": None, "size_table": "flux",
+        "auto_steps": 12, "prompt_route": "ideogram", "filename_token": "ideogram-4-6-gguf-q4-k-m",
+        "ideogram_route": "gguf_q4_k_m",
+        "label": "Ideogram 4.6 dev (GGUF Q4_K_M) \u2014 precise-edit extension, lighter 16GB route",
+        "note": "About 17.4 GB with the shared Qwen3-VL encoder, Magic Prompt LoRA and FLUX.2 VAE. The lighter GGUF route (2.7.2): molbal's Q4_K_M build (6.88 GB backbone) through the same Dynamic VRAM loader as Q6_K. Pick it when the disk or the download matters more than the last of the fine detail -- lettering and small textures are where a smaller quant gives ground first. Ideogram 4.6 Non-Commercial License: the GGUF file is ungated, but the encoder and LoRA are gated -- accept the terms on Hugging Face first.",
+    },
     # Three explicit Qwen routes.  Qwen v2 (called Training prompt
     # until 1.5.1, display name only; labelled Qwen v2 · Recommended
     # from 2.0.1, still display only) became the 16 GB
@@ -450,7 +478,9 @@ WALLPAPER_MODEL_DEFS = {
 }
 WALLPAPER_MODEL_ORDER = {"16gb": ("qwen_v2_training_prompt", "qwen_outpaint",
                                   "qwen_v1_zoom_out", "q6_k", "q8_0", "q3_k_s",
-                                  "klein_9b", "krea2_turbo", "qwen_full_frame", "ideogram_46", "moss_anypaint"),
+                                  "klein_9b", "krea2_turbo", "qwen_full_frame",
+                                  "ideogram_46_gguf_q6_k", "ideogram_46_gguf_q4_k_m",
+                                  "ideogram_46", "moss_anypaint"),
                          "12gb": ("q3_k_s", "q6_k", "qwen_full_frame"),
                          "8gb": ("q3_k_s", "q6_k", "q8_0")}
 DEFAULT_WALLPAPER_MODEL = {"16gb": "qwen_v2_training_prompt", "12gb": "q3_k_s", "8gb": "q3_k_s"}
@@ -574,6 +604,8 @@ KLEIN_INSTALLER_TOGGLE = "FLUX.2 Klein 4B Edit + Create"
 KLEIN9B_INSTALLER_TOGGLE = "FLUX.2 Klein 9B Wallpaper"
 KREA2_INSTALLER_TOGGLE = "Krea 2 Wallpaper (community outpaint LoRA)"
 IDEOGRAM_INSTALLER_TOGGLE = "Ideogram 4.6 Wallpaper"
+IDEOGRAM_GGUF_Q6_INSTALLER_TOGGLE = "Ideogram 4.6 GGUF Q6_K"
+IDEOGRAM_GGUF_Q4_INSTALLER_TOGGLE = "Ideogram 4.6 GGUF Q4_K_M"
 MOSS_INSTALLER_TOGGLE = "MOSS AnyPaint Wallpaper"
 
 # Painted-mask edit, AI upscale, AI background removal (verified against
@@ -768,7 +800,14 @@ def _wallpaper_required_specs(key):
     if info.get("engine") == "krea2":
         return list(MODEL_PACKS["krea2"]["files"])
     if info.get("engine") == "ideogram":
-        return list(MODEL_PACKS["ideogram_46"]["files"])
+        # The route names its own pack: a GGUF route is installed
+        # only when its GGUF backbone (plus the shared encoder,
+        # LoRA and VAE) is on disk, and the INT8 route only when
+        # its INT8 backbone is -- neither route's files ever stand
+        # in for the other's (the 2.1.0 cross-default lesson,
+        # inside one engine).
+        return list(MODEL_PACKS[IDEOGRAM_MODEL_PACKS.get(
+            key, "ideogram_46")]["files"])
     if info.get("engine") == "moss":
         return list(MODEL_PACKS["moss_anypaint"]["files"])
     if info.get("engine") == "full_frame":
@@ -935,6 +974,30 @@ KLEIN_FILES={"unet":"flux-2-klein-4b-fp8.safetensors","clip":"qwen_3_4b.safetens
 KLEIN9B_FILES={"unet":"flux-2-klein-9b-fp8.safetensors","clip":"qwen_3_8b_fp8mixed.safetensors","vae":"flux2-vae.safetensors"}
 KREA2_FILES={"unet":"krea2_turbo_int8_convrot.safetensors","clip":"qwen3vl_4b_fp8_scaled.safetensors","vae":"qwen_image_vae.safetensors","lora":"krea2_outpaint_rank32.safetensors"}
 IDEOGRAM_FILES={"unet":"ideogram_4.6_int8_convrot.safetensors","clip":"qwen3vl_8b_int8_convrot.safetensors","vae":"flux2-vae.safetensors","lora":"qwen3vl_8b_ideogram_4.6_magic_prompt_lora_bf16.safetensors"}
+# Ideogram 4.6 GGUF routes (2.7.2): molbal's GGUF builds of the
+# backbone, keyed by the chooser def's own route field.  molbal's
+# files declare the 'ideogram46' architecture molbal's loader
+# registers; other repos' GGUFs declare 'ideogram' and are a
+# different, unverified pairing, so they are never listed here.
+IDEOGRAM_GGUF_FILES={"gguf_q6_k":"ideogram_4.6_dev-Q6_K.gguf","gguf_q4_k_m":"ideogram_4.6_dev-Q4_K_M.gguf"}
+IDEOGRAM_MODEL_PACKS={"ideogram_46":"ideogram_46","ideogram_46_gguf_q6_k":"ideogram_46_gguf_q6_k","ideogram_46_gguf_q4_k_m":"ideogram_46_gguf_q4_k_m"}
+
+
+def ideogram_gguf_unet(model=None):
+    """The GGUF backbone file a chooser route names, or None for
+    the INT8 route.  Keyed off the def's own ``ideogram_route``
+    field, never the engine alone: the INT8 def carries no route,
+    so it can never drift onto a GGUF file, and a GGUF def can
+    never drift onto the INT8 file.  An unknown route is refused,
+    not guessed."""
+    if not isinstance(model, dict):
+        return None
+    route = model.get("ideogram_route")
+    if route is None:
+        return None
+    if route not in IDEOGRAM_GGUF_FILES:
+        raise ValueError(f"Unknown Ideogram route: {route!r}")
+    return IDEOGRAM_GGUF_FILES[route]
 MOSS_FILES={"unet":"moss_image_base_int8_convrot.safetensors","clip":"qwen3.5_9b_int8_convrot.safetensors","vae":"flux2-vae_small.safetensors","anypaint":"moss_anypaint_rank32.safetensors","dmd2":"lora_dmd2.safetensors"}
 MOSS_DEFAULT_PROMPT=("The complete scene, photorealistic, extended naturally "
                      "beyond the photo on every side: the same person, "
@@ -2154,6 +2217,36 @@ def require_moss_nodes():
             "reopen PanGen so ComfyUI loads the node, then run this "
             "again. Nothing was generated, and PanGen did not "
             "quietly use another model.")
+    return True
+
+
+def require_ideogram_gguf_node():
+    """Plain refusal when ComfyUI has not loaded the Dynamic
+    VRAM GGUF loader -- the Ideogram GGUF route (2.7.2) runs on
+    molbal's ComfyUI-GGUF fork, and the older city96 build loads
+    FLUX Fill GGUFs but has no Ideogram architecture and no
+    Dynamic VRAM node, so it cannot run this route at all.
+    Asking ComfyUI itself before uploading anything turns that
+    into one named fix (restart PanGen) instead of a raw node
+    error mid-job; the INT8 route is never quietly substituted."""
+    try:
+        info = _request_json(
+            COMFY_URL + "/object_info/UnetLoaderGGUFDynamicVRAM",
+            timeout=10)
+    except ComfyError as exc:
+        if "HTTP 404" not in str(exc):
+            raise
+        info = {}
+    if not isinstance(info, dict) or "UnetLoaderGGUFDynamicVRAM" not in info:
+        raise ValueError(
+            "ComfyUI has not loaded the GGUF loader the Ideogram "
+            "GGUF route needs (UnetLoaderGGUFDynamicVRAM, from "
+            "molbal's ComfyUI-GGUF fork). It installs -- or "
+            "replaces the older city96 build -- with the Ideogram "
+            "4.6 GGUF packs in Models; if a pack is downloaded, "
+            "close and reopen PanGen so ComfyUI loads the node, "
+            "then run this again. Nothing was generated, and "
+            "PanGen did not quietly use another model.")
     return True
 
 
@@ -6147,7 +6240,8 @@ def auto_describe(source, progress, cancel_event=None):
 
 
 def build_ideogram_workflow(canvas_name, prompt, seed, steps=12,
-                            size=(1024, 1024), prefix="wallpaper_ideogram"):
+                            size=(1024, 1024), prefix="wallpaper_ideogram",
+                            gguf_unet=None):
     """ComfyUI's official Ideogram 4.6 image-edit template, API form.
 
     The placed canvas is the reference image: Magic Prompt (the
@@ -6165,6 +6259,16 @@ def build_ideogram_workflow(canvas_name, prompt, seed, steps=12,
     24GB-card set, and on 16GB the encoder must offload or the
     backbone has nowhere to live.
 
+    The GGUF variant (2.7.2, ``gguf_unet`` set) changes exactly
+    two nodes: the backbone loads through molbal's
+    UnetLoaderGGUFDynamicVRAM instead of UNETLoader, and the
+    encoder loads on the default device instead of CPU -- the
+    route exists so ComfyUI's model management moves the encoder
+    in and out of VRAM around the smaller GGUF backbone.  Magic
+    Prompt only ever consumes the CLIP, and ReferenceMultiLatent
+    only the conditioning, so the rest of the graph is
+    byte-identical by design.
+
     Wiring contract that 2.6.0 got wrong (fixed in 2.6.1): both
     nodes' `images` inputs are ComfyUI V3 Autogrow inputs, which
     the API prompt carries as FLAT DOTTED KEYS -- Magic Prompt's
@@ -6180,12 +6284,20 @@ def build_ideogram_workflow(canvas_name, prompt, seed, steps=12,
     the executor wraps it into the dict the node indexes.
     """
     width, height = int(size[0]), int(size[1])
+    if gguf_unet:
+        unet_node = {"class_type": "UnetLoaderGGUFDynamicVRAM",
+                     "inputs": {"unet_name": gguf_unet}}
+        clip_device = "default"
+    else:
+        unet_node = {"class_type": "UNETLoader", "inputs": {
+            "unet_name": IDEOGRAM_FILES["unet"],
+            "weight_dtype": "default"}}
+        clip_device = "cpu"
     return {
-     "1": {"class_type": "UNETLoader", "inputs": {
-         "unet_name": IDEOGRAM_FILES["unet"], "weight_dtype": "default"}},
+     "1": unet_node,
      "2": {"class_type": "CLIPLoader", "inputs": {
          "clip_name": IDEOGRAM_FILES["clip"], "type": "ideogram4",
-         "device": "cpu"}},
+         "device": clip_device}},
      "3": {"class_type": "VAELoader", "inputs": {
          "vae_name": IDEOGRAM_FILES["vae"]}},
      "4": {"class_type": "LoraLoader", "inputs": {
@@ -6233,8 +6345,15 @@ def generate_ideogram_one(source, preset_key, mode_key, prompt, seed,
     route's shape.  The prompt is the user's instruction as-is
     (blank gets IDEOGRAM_DEFAULT_PROMPT in the worker); Magic
     Prompt expands it in the graph.  ``guidance`` is recorded, not
-    applied: the 4.6 profile has no CFG.
+    applied: the 4.6 profile has no CFG.  A model def carrying an
+    ``ideogram_route`` runs the GGUF variant (2.7.2) -- its own
+    backbone file, the fork loader, and a plain refusal when
+    ComfyUI has not loaded that loader; the INT8 route is never
+    substituted for it, nor it for the INT8 route.
     """
+    gguf_unet = ideogram_gguf_unet(model)
+    if gguf_unet:
+        require_ideogram_gguf_node()
     profile = profile or ACTIVE_PROFILE
     preset = get_presets(profile)[preset_key]
     mode = preset["modes"][mode_key]
@@ -6282,7 +6401,8 @@ def generate_ideogram_one(source, preset_key, mode_key, prompt, seed,
         f"{seed}-{preset_key}-{mode_key}-ideogram".encode()).hexdigest()[:12]
     image_name = upload_image(canvas, f"wallpaper_ideogram_{token}.png")
     workflow = build_ideogram_workflow(image_name, prompt, seed, steps,
-                                       mode["generation"])
+                                       mode["generation"],
+                                       gguf_unet=gguf_unet)
     state = {"pass_current": 1, "passes_total": 1, "step": 0,
              "steps": steps, "phase": "generating", "step_progress": False}
     label = "Ideogram 4.6 pass 1 of 1 (single-pass, whole canvas). "
@@ -6313,14 +6433,25 @@ def generate_ideogram_one(source, preset_key, mode_key, prompt, seed,
                           "visible": placement_info["visible"]})
     margin = _feather_px(mode["generation"],
                          _seam_scale(mode["generation"]))
+    if gguf_unet:
+        quant = (gguf_unet.removeprefix("ideogram_4.6_dev-")
+                 .removesuffix(".gguf"))
+        method = ("single-pass Ideogram 4.6 dev precise "
+                  f"edit (GGUF {quant} backbone, molbal "
+                  "ComfyUI-GGUF Dynamic VRAM loader; official "
+                  "ComfyUI edit template: placed canvas as "
+                  "reference, Magic Prompt caption, 12 steps "
+                  "no CFG), original composited back by PanGen")
+    else:
+        method = ("single-pass Ideogram 4.6 dev precise "
+                  "edit (official ComfyUI edit template: "
+                  "placed canvas as reference, Magic Prompt "
+                  "caption, 12 steps no CFG), original "
+                  "composited back by PanGen")
     info.update({
         "engine": "ideogram",
         "prompt_route": "ideogram",
-        "outpaint_method": "single-pass Ideogram 4.6 dev precise "
-                           "edit (official ComfyUI edit template: "
-                           "placed canvas as reference, Magic Prompt "
-                           "caption, 12 steps no CFG), original "
-                           "composited back by PanGen",
+        "outpaint_method": method,
         "outpaint_passes": 1, "passes": 1,
         "prompt_sent": prompt})
     if state_out is not None:
@@ -10105,6 +10236,45 @@ def _fill_pack(key, file_name, approx, minimum, description):
     }
 
 
+def _ideogram_gguf_pack(key, file_name, approx, minimum, description):
+    """One Ideogram 4.6 GGUF pack (2.7.2): molbal's backbone plus
+    the three files every Ideogram route shares.  The shared
+    files are marked shared here (they are the INT8 pack's files
+    too), so this pack reads [partial] only from its own backbone
+    or a partial of any of its files, and Remove never takes a
+    shared file another pack still uses.  The backbone is
+    ungated -- no Hugging Face token is needed for it; the
+    encoder and LoRA keep their gated URLs, unchanged."""
+    return {
+        "label": WALLPAPER_MODEL_DEFS[key]["installer_toggle"],
+        "description": description,
+        "licence": _IDEOGRAM_LICENCE,
+        "requires_node": "comfyui-gguf",
+        "requires_gguf_fork": True,
+        "profiles": ["16gb"],
+        "files": [
+            {"name": file_name, "folder": "unet",
+             "alt_folders": ["diffusion_models"],
+             "hardlink_folders": ["diffusion_models"], "shared": False,
+             "url": "https://huggingface.co/molbal/Ideogram-4.6-gguf/resolve/main/" + file_name,
+             "approx_bytes": approx, "minimum_bytes": minimum},
+            {"name": "qwen3vl_8b_int8_convrot.safetensors",
+             "folder": "text_encoders", "alt_folders": ["clip"],
+             "shared": True,
+             "url": "https://huggingface.co/Comfy-Org/Qwen3-VL/resolve/main/text_encoders/qwen3vl_8b_int8_convrot.safetensors",
+             "approx_bytes": 9_350_798_360, "minimum_bytes": 8_800_000_000},
+            {"name": "qwen3vl_8b_ideogram_4.6_magic_prompt_lora_bf16.safetensors",
+             "folder": "loras", "alt_folders": [], "shared": True,
+             "url": "https://huggingface.co/ideogram-ai/Ideogram-4.6-dev-Comfy/resolve/main/loras/qwen3vl_8b_ideogram_4.6_magic_prompt_lora_bf16.safetensors",
+             "approx_bytes": 840_052_936, "minimum_bytes": 800_000_000},
+            {"name": "flux2-vae.safetensors", "folder": "vae",
+             "alt_folders": [], "shared": True,
+             "url": "https://huggingface.co/Comfy-Org/flux2-dev/resolve/main/split_files/vae/flux2-vae.safetensors",
+             "approx_bytes": 336_211_292, "minimum_bytes": 300_000_000},
+        ],
+    }
+
+
 _KLEIN9B_LICENCE = {
     "name": "FLUX Non-Commercial License",
     "text": ("FLUX.2 Klein 9B is a Black Forest Labs model under the "
@@ -10357,6 +10527,35 @@ MODEL_PACKS = {
              "approx_bytes": 336_211_292, "minimum_bytes": 300_000_000},
         ],
     },
+    "ideogram_46_gguf_q6_k": _ideogram_gguf_pack(
+        "ideogram_46_gguf_q6_k", "ideogram_4.6_dev-Q6_K.gguf",
+        8_346_030_400, 8_000_000_000,
+        "Ideogram 4.6 dev as a Wallpaper engine on 16GB (2.7.2), about "
+        "18.9 GB: molbal's Q6_K GGUF build of the backbone (ungated), "
+        "plus the Qwen3-VL 8B int8 text encoder, Magic Prompt LoRA and "
+        "FLUX.2 VAE it shares with the Ideogram INT8 pack (counted "
+        "once). The GGUF backbone loads through molbal's ComfyUI-GGUF "
+        "fork (Dynamic VRAM loader), which this download installs -- "
+        "or upgrades the older city96 node build to, keeping the old "
+        "folder as a backup -- so the backbone and encoder take turns "
+        "in VRAM instead of the encoder running on CPU. The encoder "
+        "stays the int8 safetensors file on purpose: a GGUF Qwen3-VL "
+        "encoder is silently wrong without a third-party patch. One "
+        "12-step precise-edit pass over the placed canvas, original "
+        "photo composited back. 16GB profile only. Weights download "
+        "separately and are never bundled."),
+    "ideogram_46_gguf_q4_k_m": _ideogram_gguf_pack(
+        "ideogram_46_gguf_q4_k_m", "ideogram_4.6_dev-Q4_K_M.gguf",
+        6_879_580_480, 6_600_000_000,
+        "Ideogram 4.6 dev as a Wallpaper engine on 16GB (2.7.2), about "
+        "17.4 GB: molbal's Q4_K_M GGUF build of the backbone (ungated, "
+        "6.88 GB), plus the same shared Qwen3-VL int8 encoder, Magic "
+        "Prompt LoRA and FLUX.2 VAE as the other Ideogram packs. The "
+        "lighter GGUF route: same fork loader, same 12-step "
+        "precise-edit pass, original composited back; fine detail "
+        "and lettering are where the smaller quant gives ground "
+        "first. 16GB profile only. Weights download separately and "
+        "are never bundled."),
     "moss_anypaint": {
         "label": MOSS_INSTALLER_TOGGLE,
         "description": ("MOSS AnyPaint as a Wallpaper engine (2.6.0), about "
@@ -10445,7 +10644,15 @@ MODEL_PACKS = {
     },
 }
 
-GGUF_NODE_URL = "https://github.com/city96/ComfyUI-GGUF/archive/refs/heads/main.zip"
+# The ComfyUI-GGUF node is molbal's fork (2.7.2), pinned to the
+# v26-12-09 tag: it is a superset of city96's build (same
+# UnetLoaderGGUF for FLUX Fill) that adds the Ideogram 4.6
+# architecture and the Dynamic VRAM loader the Ideogram GGUF
+# routes need.  The fork archive has its own local name: a cached
+# city96 "main" zip must never be resumed against the fork URL.
+GGUF_NODE_URL = "https://github.com/molbal/ComfyUI-GGUF/archive/refs/tags/v26-12-09.zip"
+GGUF_NODE_ARCHIVE = "ComfyUI-GGUF-molbal-v26-12-09.zip"
+GGUF_NODE_BACKUP = "ComfyUI-GGUF-city96-backup"
 REBELS_KREA_NODE_URL = "https://github.com/RealRebelAI/ComfyUI-Rebels-Krea2-Outpaint/archive/refs/heads/main.zip"
 MOSS_NODE_URL = "https://github.com/alexw5702-afk/moss-anypaint/archive/refs/heads/main.zip"
 
@@ -10771,6 +10978,48 @@ def gguf_node_installed(comfy):
                             / "nodes.py").is_file()
 
 
+def gguf_node_supports_ideogram(comfy):
+    """True when the installed ComfyUI-GGUF pack is molbal's fork
+    build that knows the Ideogram 4.6 architecture (2.7.2): its
+    loader registers 'ideogram46' and its nodes carry the Dynamic
+    VRAM loader.  city96's build has neither, so a present node
+    folder alone is not enough for the Ideogram GGUF routes."""
+    if not comfy:
+        return False
+    node_dir = Path(comfy) / "custom_nodes" / "ComfyUI-GGUF"
+    try:
+        nodes = (node_dir / "nodes.py").read_text(
+            encoding="utf-8", errors="ignore")
+        loader = (node_dir / "loader.py").read_text(
+            encoding="utf-8", errors="ignore")
+    except OSError:
+        return False
+    return ("UnetLoaderGGUFDynamicVRAM" in nodes
+            and "ideogram46" in loader)
+
+
+def _pack_node_installed(pack, comfy, available):
+    """The node_installed value for one pack's status: a pack
+    that needs molbal's fork reports fork capability, not mere
+    node presence, so a city96 install reads as not-installed
+    for the Ideogram GGUF packs while FLUX Fill's packs still
+    read the plain presence check."""
+    node = pack.get("requires_node")
+    if not node:
+        return True
+    if not available:
+        return None
+    if node == "comfyui-gguf":
+        if pack.get("requires_gguf_fork"):
+            return gguf_node_supports_ideogram(comfy)
+        return gguf_node_installed(comfy)
+    if node == "rebels-krea2-outpaint":
+        return rebels_krea_node_installed(comfy)
+    if node == "moss-anypaint":
+        return moss_node_installed(comfy)
+    return None
+
+
 def moss_node_installed(comfy):
     return bool(comfy) and (Path(comfy) / "custom_nodes"
                             / "moss-anypaint" / "nodes.py").is_file()
@@ -10801,13 +11050,8 @@ def model_packs_status(comfy_dir=None, packs=None, profile=None):
             "profile_ok": not pack.get("profiles") or profile in pack["profiles"],
             "requires_node": node,
             "pip_packages": list(pack.get("pip_packages") or []),
-            "node_installed": (gguf_node_installed(comfy)
-                               if node == "comfyui-gguf" and available else
-                               rebels_krea_node_installed(comfy)
-                               if node == "rebels-krea2-outpaint" and available else
-                               moss_node_installed(comfy)
-                               if node == "moss-anypaint" and available else
-                               None if node else True),
+            "node_installed": _pack_node_installed(pack, comfy,
+                                                   available),
             "files": files,
             "installed": available and all(f["installed"] for f in files),
             # Present means something of THIS pack is on disk: a file
@@ -11461,27 +11705,43 @@ def _ensure_pip_packages(packages, python=None, runner=None, cfg=None):
     return installed
 
 
-def _ensure_gguf_node(comfy, cancel_event=None, download_dir=None):
+def _ensure_gguf_node(comfy, cancel_event=None, download_dir=None,
+                      require_ideogram=False):
     """Install the ComfyUI-GGUF custom node if it is missing.
 
     Same zip and pip step as install.ps1, guarded: zip members cannot
     escape the extract folder, an existing half-installed node folder is
     reported instead of deleted, and a pip failure stops the pack
     download with the real error rather than fetching 15 GB that could
-    not run.  Returns True when it newly installed the node (ComfyUI
-    then needs a restart to load it).
+    not run.  Returns True when it installed or replaced the node
+    (ComfyUI then needs a restart to load it).
+
+    With require_ideogram (the Ideogram GGUF packs, 2.7.2), an
+    installed city96 build is not enough: it cannot load Ideogram
+    GGUFs at all.  The old folder is moved aside to
+    ComfyUI-GGUF-city96-backup beside ComfyUI -- never deleted, and
+    outside custom_nodes so ComfyUI cannot load both builds -- then
+    molbal's fork is installed in its place.  Without
+    require_ideogram an existing install is left exactly as it is.
     """
     comfy = Path(comfy)
     node_dir = comfy / "custom_nodes" / "ComfyUI-GGUF"
     if (node_dir / "nodes.py").is_file():
-        return False
+        if not require_ideogram or gguf_node_supports_ideogram(comfy):
+            return False
+        backup = comfy / GGUF_NODE_BACKUP
+        suffix = 2
+        while backup.exists():
+            backup = comfy / f"{GGUF_NODE_BACKUP}-{suffix}"
+            suffix += 1
+        shutil.move(str(node_dir), str(backup))
     if node_dir.exists():
         raise RuntimeError(
             f"{node_dir} exists but has no nodes.py, so ComfyUI-GGUF is "
             "half-installed. Delete that one folder by hand, then press "
             "Download again. Nothing was changed.")
     folder = Path(download_dir) if download_dir else ROOT_DIR / "downloads"
-    archive = folder / "ComfyUI-GGUF-main.zip"
+    archive = folder / GGUF_NODE_ARCHIVE
     download_model_file({"url": GGUF_NODE_URL, "minimum_bytes": 10_000},
                         archive, cancel_event=cancel_event)
     extract = Path(tempfile.mkdtemp(prefix="gguf-extract-", dir=folder))
@@ -11666,10 +11926,19 @@ def _model_download_worker(job_id, key, comfy, packs):
             MODEL_DOWNLOADS[job_id]["files"][index].update(values)
     try:
         node_new = False
-        if pack.get("requires_node") == "comfyui-gguf" and not gguf_node_installed(comfy):
-            set_job(message="Installing the ComfyUI-GGUF custom node "
-                            "first (zip plus its pip requirements)...")
-            node_new = _ensure_gguf_node(comfy, cancel_event)
+        fork_needed = bool(pack.get("requires_gguf_fork"))
+        if pack.get("requires_node") == "comfyui-gguf" and (
+                not gguf_node_installed(comfy)
+                or (fork_needed
+                    and not gguf_node_supports_ideogram(comfy))):
+            set_job(message=("Installing the ComfyUI-GGUF fork "
+                             "(molbal, adds Ideogram 4.6) first (zip "
+                             "plus its pip requirements)..."
+                             if fork_needed else
+                             "Installing the ComfyUI-GGUF custom node "
+                             "first (zip plus its pip requirements)..."))
+            node_new = _ensure_gguf_node(comfy, cancel_event,
+                                         require_ideogram=fork_needed)
         if pack.get("requires_node") == "rebels-krea2-outpaint" and not rebels_krea_node_installed(comfy):
             set_job(message="Installing the Krea 2 outpaint custom node "
                             "first (RealRebelAI, MIT)...")
@@ -11749,8 +12018,9 @@ def _model_download_worker(job_id, key, comfy, packs):
         else:
             set_job(status="done", message=(
                 f"{pack['label']} is installed."
-                + (" The ComfyUI-GGUF node was newly installed, so restart "
-                   "PanGen (ComfyUI) before using FLUX Fill."
+                + (" The ComfyUI-GGUF node was installed or updated, "
+                   "so restart PanGen (ComfyUI) before using "
+                   f"{pack['label']}."
                    if node_new else
                    " If the model chooser does not show it, close and "
                    "reopen PanGen.")))
