@@ -312,6 +312,16 @@ static class UpdateTests
                       current: "2.7.0")).Result.Kind == UpdateCheckKind.UpToDate
                   && V("2.7.0") > V("2.6.1"),
                   "2.7.0: offered to a 2.6.1 install with its exact Setup asset; a 2.7.0 install is up to date");
+            var setup271 = Asset("PanGen-Setup-2.7.1.exe", setup.Length, "sha256:" + sha);
+            var (available271, _) = await CheckWith((_, _) =>
+                Task.FromResult(Json(ReleaseJson(tag: "v2.7.1", assets: setup271))), current: "2.7.0");
+            Check(available271.Kind == UpdateCheckKind.Available
+                  && available271.Release!.VersionText == "2.7.1"
+                  && available271.Release.SetupAsset?.Name == "PanGen-Setup-2.7.1.exe"
+                  && (await CheckWith((_, _) => Task.FromResult(Json(ReleaseJson(tag: "v2.7.1"))),
+                      current: "2.7.1")).Result.Kind == UpdateCheckKind.UpToDate
+                  && V("2.7.1") > V("2.7.0"),
+                  "2.7.1: offered to a 2.7.0 install with its exact Setup asset; a 2.7.1 install is up to date");
             var limited = (await CheckWith((_, _) =>
                 Task.FromResult(Json("{}", HttpStatusCode.Forbidden)))).Result;
             var malformed = (await CheckWith((_, _) =>

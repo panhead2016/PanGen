@@ -174,9 +174,14 @@ class FullFrameRouteTests(unittest.TestCase):
                          list(native))
         # Delivery to the exact target went through the Remacri
         # upscale path (the native frame is smaller than the
-        # iPhone final).
+        # iPhone final).  2.7.1: the route hands the renderer the
+        # resolved model record, not the bare key -- the bare
+        # string crashed the real renderer in the upscaling phase
+        # ("string indices must be integers, not 'str'").
         self.assertEqual(captured["layer"][1], (1320, 2860))
-        self.assertEqual(captured["layer"][2], "remacri")
+        self.assertEqual(captured["layer"][2]["file"],
+                         "4x_foolhardy_Remacri.pth")
+        self.assertEqual(captured["layer"][2]["key"], "remacri")
         self.assertEqual(info["final_file_resolution"], [1320, 2860])
         self.assertFalse(info["native_7680_generation"])
 

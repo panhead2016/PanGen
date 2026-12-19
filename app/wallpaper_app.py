@@ -61,9 +61,9 @@ COMFY_URL = os.environ.get("COMFYUI_URL", "http://127.0.0.1:8188").rstrip("/")
 HOST = "127.0.0.1"
 PORT = int(os.environ.get("WALLPAPER_APP_PORT", "8765"))
 # The one backend version.  The native program carries the same release
-# as Windows metadata 2.7.0; BACKEND_BUILD below still distinguishes
+# as Windows metadata 2.7.1; BACKEND_BUILD below still distinguishes
 # stale code within a version, because a version string alone cannot.
-VERSION = "2.7.0"
+VERSION = "2.7.1"
 
 # This file's hash, taken once at import.  The launcher hashes the
 # installed app/wallpaper_app.py on disk and compares, so a backend left
@@ -3666,7 +3666,8 @@ def _apply_boundary_repair(pixels, coord, rows, strip):
     """Rebuilt where the sides correspond, the model's own pixels
     (minus the measured line) where they do not, faded between."""
     offsets = _boundary_line_offsets(rows, strip)
-    for i, (weight, original, ramp) in enumerate(rows):
+    weights = [row[0] for row in rows]
+    for i, ((_, original, ramp), weight) in enumerate(zip(rows, weights)):
         for d in strip:
             pixels[coord(i, d)] = tuple(
                 max(0, min(255, round(
@@ -4003,6 +4004,236 @@ def _match_boundary_texture(frame, photo, placement, edges, scale,
     return frame, info
 
 
+FIELD_GRAIN_FLOOR = 1.1      # photo residual sigma: below, "smooth"
+FIELD_GRAIN_TOL = 0.35       # per-channel sigma slack before treating
+FIELD_GRAIN_MAX_ADD = 12.0   # synthesized residual sigma cap
+FIELD_GRAIN_SOFTEN_MAX = 0.85
+FIELD_GRAIN_STRUCTURE_MAX = 1.6  # field coarse/fine balance: above,
+                                 # the field is scene structure
+
+
+def _hist_sigma(hist):
+    """Gaussian sigma from a |residual| histogram's median (robust:
+    half the pixels sit below it, so edges and subject detail cannot
+    inflate it the way a mean would)."""
+    total = sum(hist)
+    if not total:
+        return 0.0
+    cum = 0
+    for value, count in enumerate(hist):
+        cum += count
+        if cum * 2 >= total:
+            return value * 1.4826
+    return 0.0
+
+
+def _residual_hist(channel, radius):
+    return ImageChops.difference(
+        channel, channel.filter(ImageFilter.GaussianBlur(radius))
+    ).histogram()
+
+
+def _grain_signature(image):
+    """Per-channel (fine, coarse) grain sigmas: the residual against
+    a 1px blur catches the grain itself; against a 3px blur, how
+    much of it lives at a coarser scale.  The pair is the grain's
+    signature -- energy AND scale."""
+    return [(_hist_sigma(_residual_hist(ch, 1.0)),
+             _hist_sigma(_residual_hist(ch, 3.0)))
+            for ch in image.convert("RGB").split()]
+
+
+def _field_signature(frame, placement):
+    """The grain signature of the generated field only: residual
+    histograms pooled over the rectangles outside the placement, so
+    the photo rectangle never contaminates the field's own measure."""
+    p = placement
+    rects = []
+    if p.x > 0:
+        rects.append((0, 0, p.x, frame.height))
+    if p.right < frame.width:
+        rects.append((p.right, 0, frame.width, frame.height))
+    if p.y > 0:
+        rects.append((p.x, 0, p.right, p.y))
+    if p.bottom < frame.height:
+        rects.append((p.x, p.bottom, p.right, frame.height))
+    signature = []
+    for ch in frame.convert("RGB").split():
+        row = []
+        for radius in (1.0, 3.0):
+            hist = [0] * 256
+            for rect in rects:
+                crop = ch.crop(rect)
+                pooled = _residual_hist(crop, radius)
+                hist = [a + b for a, b in zip(hist, pooled)]
+            row.append(_hist_sigma(hist))
+        signature.append(tuple(row))
+    return signature
+
+
+def _field_mask(size, placement, depth, inner=0):
+    """0 over the photo rectangle, ramping to full over ``depth`` px
+    into the generated field, full beyond -- so the field treatment
+    has no edge of its own where it meets the boundary band.
+    ``inner`` holds the mask at 0 for that many extra pixels out:
+    the soften direction uses it to stay out of the boundary band,
+    whose own match is calibrated on the band itself."""
+    mask = Image.new("L", size, 255)
+    mask.paste(0, (max(0, placement.x - inner),
+                   max(0, placement.y - inner),
+                   min(size[0], placement.right + inner),
+                   min(size[1], placement.bottom + inner)))
+    mask = mask.filter(ImageFilter.GaussianBlur(max(4.0, depth / 2.0)))
+    mask.paste(0, (max(0, placement.x - inner),
+                   max(0, placement.y - inner),
+                   min(size[0], placement.right + inner),
+                   min(size[1], placement.bottom + inner)))
+    return mask
+
+
+def _match_field_grain(frame, photo, placement, edges, scale,
+                       band_depth=0):
+    """Match the WHOLE generated field's grain to the photo's.
+
+    The boundary texture match treats a band beside each seam, but
+    on a wide frame most of the generated field sits far beyond that
+    band with the model's own smoother (or coarser) grain, and the
+    eye reads the photo rectangle against the whole field at once:
+    the rectangle shows through even with a perfect seam (the
+    2026-12-19 beach ultrawide -- the MOSS run was "VERY close",
+    its only flaw the grain step between speckled photo sand and
+    smooth generated sand).  So measure the photo's grain signature
+    (residual energy and scale, per channel, robust medians) and
+    the field's own, then bring the field to the photo: synthesize
+    grain at the photo's scale for the missing energy, or soften
+    the field toward it when the field is the grainier side.
+    Applied through a mask that is zero over the photo rectangle
+    and ramps up into the field, so only generated pixels ever
+    change and the photo composited afterwards stays byte-exact.
+    A smooth photo has no grain to match and the field is left
+    exactly alone, and so is a field whose texture is scene
+    structure (stripes, folds, architecture the model redrew):
+    structure is not grain, and noise injected over it would be
+    pure error -- the gate below reads the field's own coarse/fine
+    balance and only treats a field that is empty or noise-like.
+    The same step is what heals the dotted stage joins: the seam
+    repair's rebuilt rows are flat ramps, and on speckled texture
+    its per-scanline weights flip row to row, so the strip read as
+    a dashed zipper of flat and textured rows; with the photo's
+    grain imposed across the strip and the field alike, the
+    rebuilt rows carry grain like everything around them.
+    """
+    info = {"applied": False,
+            "photo_sigma": None, "field_sigma": None,
+            "added_sigma": [0.0, 0.0, 0.0],
+            "soften_share": [0.0, 0.0, 0.0],
+            "skipped": None}
+    if not edges:
+        info["skipped"] = "no generated field"
+        return frame, info
+    photo_sig = _grain_signature(photo)
+    field_sig = _field_signature(frame, placement)
+    info["photo_sigma"] = [round(s[0], 2) for s in photo_sig]
+    info["field_sigma"] = [round(s[0], 2) for s in field_sig]
+    photo_mean = sum(s[0] for s in photo_sig) / 3.0
+    if photo_mean < FIELD_GRAIN_FLOOR:
+        info["skipped"] = "photo region is smooth; no grain to match"
+        return frame, info
+    # Structure gate: a field whose texture lives at the coarse
+    # scale while its fine scale is empty (or far weaker) is a
+    # redrawn scene -- stripes, folds, walls -- not a grain field.
+    # Noise, empty or not, keeps a coarse/fine balance near the
+    # measured noise range (~1.1-1.35); a blurred scene's balance
+    # runs far higher.  Only empty or noise-like fields are treated.
+    field_fine = sum(s[0] for s in field_sig) / 3.0
+    field_coarse = sum(s[1] for s in field_sig) / 3.0
+    noise_like = ((field_fine <= 0.05 and field_coarse < 0.5)
+                  or (field_fine > 0.05
+                      and field_coarse / field_fine
+                      <= FIELD_GRAIN_STRUCTURE_MAX))
+    if not noise_like:
+        info["skipped"] = ("generated field carries scene structure, "
+                           "not grain; left alone")
+        return frame, info
+    # The photo grain's scale, from its coarse/fine ratio, picks the
+    # blur the synthesized grain is shaped with.
+    fine = sum(s[0] for s in photo_sig)
+    coarse = sum(s[1] for s in photo_sig)
+    ratio = coarse / fine if fine else 1.0
+    synth_radius = max(0.0, min(2.5, (ratio - 1.12) * 2.2))
+    depth = max(24, round(120 * scale))
+    mask = _field_mask(frame.size, placement, depth)
+    # The soften direction gets a second mask that stays out of
+    # the boundary band on stage-join composites (the only ones
+    # whose band match softens): that match softens its band with
+    # a share calibrated on the band itself, and a second, cruder
+    # whole-field soften over the same pixels measurably undid it
+    # (the 2.4.1 join step went back up).  Beyond the band the
+    # field soften is the only treatment, so it owns everything
+    # from there out.  On ordinary composites the band match never
+    # softens, so the field soften uses the plain mask throughout.
+    soften_mask = (_field_mask(frame.size, placement, depth,
+                               inner=band_depth)
+                   if band_depth else mask)
+    noise = None
+    noise_sigma = 0.0
+    blurred_channels = None
+    blurred_sig = None
+    channels = list(frame.convert("RGB").split())
+    treated = []
+    changed = False
+    for idx in range(3):
+        sp = photo_sig[idx][0]
+        sf = field_sig[idx][0]
+        ch = channels[idx]
+        if abs(sp - sf) <= max(FIELD_GRAIN_TOL, 0.12 * sp):
+            treated.append(ch)
+            continue
+        if sp > sf:
+            if noise is None:
+                noise = Image.effect_noise(frame.size, 32.0)
+                if synth_radius > 0.05:
+                    noise = noise.filter(
+                        ImageFilter.GaussianBlur(synth_radius))
+                noise_sigma = _hist_sigma(_residual_hist(noise, 1.0))
+            if noise_sigma <= 0:
+                treated.append(ch)
+                continue
+            add = min(FIELD_GRAIN_MAX_ADD,
+                      math.sqrt(sp * sp - sf * sf))
+            gain = add / noise_sigma
+            lut = [max(0, min(255, round(128 + (v - 128) * gain)))
+                   for v in range(256)]
+            grain = noise.point(lut)
+            # add(ch, grain, 1.0, -128) is ch + (grain - 128): the
+            # photo's missing grain energy, this channel's share.
+            new_ch = ImageChops.add(ch, grain, 1.0, -128)
+            treated.append(Image.composite(new_ch, ch, mask))
+            info["added_sigma"][idx] = round(add, 2)
+            changed = True
+        else:
+            if blurred_channels is None:
+                blurred_frame = frame.filter(ImageFilter.GaussianBlur(
+                    max(1.0, synth_radius + 0.6)))
+                blurred_channels = list(blurred_frame.split())
+                blurred_sig = _field_signature(blurred_frame, placement)
+            sb = blurred_sig[idx][0]
+            if sb >= sf:
+                treated.append(ch)
+                continue
+            share = max(0.0, min(FIELD_GRAIN_SOFTEN_MAX,
+                                 (sf - sp) / (sf - sb)))
+            soft = Image.blend(ch, blurred_channels[idx], share)
+            treated.append(Image.composite(soft, ch, soften_mask))
+            info["soften_share"][idx] = round(share, 3)
+            changed = True
+    if not changed:
+        info["skipped"] = "field grain already matches the photo"
+        return frame, info
+    info["applied"] = True
+    return Image.merge("RGB", treated), info
+
+
 def _edge_distance_mask(photo, placement, edges, depth):
     """0 at each generated edge, smoothstep to 255 ``depth`` pixels in,
     min across edges so corners agree."""
@@ -4133,6 +4364,7 @@ def composite_photo_back(frame, photo, placement, interior_redrawn=False,
         "local_gain": None,
         "texture_match": None,
         "boundary_texture": None,
+        "field_grain": None,
     }
     coefficients = None
     if edges and interior_redrawn and not redraw_allowed:
@@ -4188,6 +4420,10 @@ def composite_photo_back(frame, photo, placement, interior_redrawn=False,
         frame, treatment["boundary_texture"] = _match_boundary_texture(
             frame, photo, placement, edges, scale, feather,
             symmetric=join_texture)
+        frame, treatment["field_grain"] = _match_field_grain(
+            frame, photo, placement, edges, scale,
+            band_depth=(max(int(feather), round(140 * scale)) * 2
+                        if join_texture else 0))
         frame.paste(photo, (placement.x, placement.y), mask)
         treatment.update(
             method="v5: global edge-band tone fit, local blurred gain "
@@ -4196,7 +4432,9 @@ def composite_photo_back(frame, photo, placement, interior_redrawn=False,
                    "erasing anything cut off at the crop, generated "
                    "texture matched to the photo and, per edge, the "
                    "generated band outside the seam matched to the "
-                   "photo band inside it, whole uncropped photo "
+                   "photo band inside it, and the whole generated "
+                   "field's grain matched to the photo's grain "
+                   "signature, whole uncropped photo "
                    "through a wide subject-protected feather "
                    "(protection measured on low-frequency content, so "
                    "a misregistered pattern feathers instead of "
@@ -4218,10 +4456,16 @@ def composite_photo_back(frame, photo, placement, interior_redrawn=False,
         _repair_boundary_line(frame, photo, placement, edge, repair_px)
     if edges:
         # The generated strips can be smoother than the photo too;
-        # the same per-edge band match as the redrawn-interior path.
+        # the same per-edge band match as the redrawn-interior
+        # path, then the whole-field grain match.
+        feather = _feather_px(frame.size, scale)
         frame, treatment["boundary_texture"] = _match_boundary_texture(
             frame, photo, placement, edges, scale,
-            _feather_px(frame.size, scale), symmetric=join_texture)
+            feather, symmetric=join_texture)
+        frame, treatment["field_grain"] = _match_field_grain(
+            frame, photo, placement, edges, scale,
+            band_depth=(max(int(feather), round(140 * scale)) * 2
+                        if join_texture else 0))
     frame.paste(photo, (placement.x, placement.y))
     return frame, treatment
 
@@ -6408,7 +6652,7 @@ def generate_fullframe_one(source, preset_key, mode_key, prompt, seed,
     layer = None
     if image.size != final_size:
         image, layer = render_upscale_layer(
-            image, final_size, "remacri",
+            image, final_size, upscale_model_def("remacri"),
             lambda m: progress(m, dict(state, phase="upscaling")),
             cancel_event, "generated frame")
     if output_size != final_size:
@@ -12013,6 +12257,13 @@ def _ai_upscale_pass(image, target, model, progress=None, cancel_event=None,
 def render_upscale_layer(image, target, model, progress=None,
                          cancel_event=None, label="layer"):
     """The one layer renderer: frame, known and original alike."""
+    # Callers pass the dict from upscale_model_def; a bare model
+    # key string is resolved here so it can never reach
+    # _comfy_upscale_once, where model["file"] on a string died
+    # with "string indices must be integers, not 'str'" (the
+    # Full-frame delivery upscale, fixed in 2.7.1).
+    if isinstance(model, str):
+        model = upscale_model_def(model)
     image = flatten_on_white(image)[0]
     target = (int(target[0]), int(target[1]))
     source = image.size

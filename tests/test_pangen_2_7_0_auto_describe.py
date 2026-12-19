@@ -1,4 +1,4 @@
-"""PanGen 2.7.0: Auto-describe.
+"""PanGen 2.7.1: Auto-describe.
 
 The acceptance bar, in the user's words: "I just want it to be
 able to extend correctly."  Out of the box that means: default engine
@@ -390,7 +390,7 @@ class HistoryRecordTests(unittest.TestCase):
 
 class VersionTests(unittest.TestCase):
     def test_version_is_2_7_0(self):
-        self.assertEqual(w.VERSION, "2.7.0")
+        self.assertEqual(w.VERSION, "2.7.1")
 
 
 if __name__ == "__main__":
