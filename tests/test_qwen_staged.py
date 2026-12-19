@@ -390,7 +390,7 @@ class StagedEndToEndTests(unittest.TestCase):
         self.addCleanup(lambda: setattr(w, "composite_photo_back", old))
 
         def hard(frame, photo, placement, interior_redrawn=False,
-                 repair_px=None):
+                 repair_px=None, join_texture=False):
             composites.append((frame.size, placement, interior_redrawn))
             frame = frame.copy()
             frame.paste(photo, (placement.x, placement.y))

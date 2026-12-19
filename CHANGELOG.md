@@ -13,7 +13,8 @@ A panhead2016 production from Panhead Industries. All rights reserved, and sever
 - **2.2.0** adds a third Wallpaper engine (FLUX.2 Klein 9B, single-pass) beside Qwen and FLUX Fill.
 - **2.3.0** adds a fourth Wallpaper engine (Krea 2, single-pass, community outpaint LoRA) beside the other three.
 - **2.4.0** adds a fifth Wallpaper engine (Full-frame, Gemini-style whole-picture regeneration on Qwen Edit) — the one engine that does not composite the original back.
-- These notes end at **PanGen 2.4.0**.
+- **2.4.1** fixes staged-pass join banding on fine grain in the Qwen route.
+- These notes end at **PanGen 2.4.1**.
 
 Model weights have always downloaded separately rather than being bundled with the program. Outputs are PNG.
 
@@ -771,5 +772,19 @@ A minor release: a new generation engine is a major feature. The auto-updater of
 ### Unchanged
 - The Qwen, FLUX Fill, Klein 9B and Krea 2 routes are untouched: same passes, same prompts, same defaults, same pixel-real composite.
 - Which engine you reach for is a taste question this release deliberately does not decide: the four compositing engines keep your photo exact; Full-frame trades that away for a single coherent repainted frame, the Gemini bargain. The A/B on real generations is yours to call.
+
+© Panhead Industries. All rights reserved, and several lefts too. No pans were harmed. Third-party models and software remain their owners', under their own licences.
+
+## 2.4.1 — Stage joins stop banding on fine grain
+**December 19, 2026**
+
+A patch release: a bug fix, no new engine. The auto-updater offers it to 2.4.0 installs.
+
+### Fixed
+- **Vertical bands at Qwen stage joins on fine uniform texture (sand, plain walls).** A staged Qwen extension generates each stage at the same megapixels on a smaller rectangle, then resizes it down into the final frame — so the previous stage's grain lands finer and weaker than the new stage's native grain outside the join. The seam's texture match only ever *added* texture when the generated side was softer than the known side; excess grain was never treated, and on fine grain that step read as a straight band where the stages met (measured on a real beach ultrawide at about 4.6 texture energy inside the known region against 6.0 outside). Stage-join composites now match texture **symmetrically**: when the generated band beside a join carries more fine detail than the known side, it is softened toward it — calibrated on the band itself so it lands on the known side's energy, not under it — over twice the old depth, fading out so the treatment has no edge of its own. In a synthetic full-resolution fine-grain test the join step shrinks from about 5.5 energy units to about 0.2. The same symmetric match applies when a stored previous stage is joined back during an exact-7680 upscale.
+- The photo's own boundary is untouched: the 2.0.4 composite treatment, the feather, and the pixel-exact interior behave exactly as before — the symmetric match runs only where a previous generated stage joins the new one.
+
+### Honest limits
+- This treats the texture-energy step at the join. It cannot make two stages invent the *same* scene: a pattern the model draws at a different scale, or a faint pattern it amplifies into splotches over a large empty area, is model behaviour no composite can undo — a descriptive whole-scene prompt and another seed remain the tools there, and the other engines are unaffected either way.
 
 © Panhead Industries. All rights reserved, and several lefts too. No pans were harmed. Third-party models and software remain their owners', under their own licences.

@@ -61,9 +61,9 @@ COMFY_URL = os.environ.get("COMFYUI_URL", "http://127.0.0.1:8188").rstrip("/")
 HOST = "127.0.0.1"
 PORT = int(os.environ.get("WALLPAPER_APP_PORT", "8765"))
 # The one backend version.  The native program carries the same release
-# as Windows metadata 2.4.0; BACKEND_BUILD below still distinguishes
+# as Windows metadata 2.4.1; BACKEND_BUILD below still distinguishes
 # stale code within a version, because a version string alone cannot.
-VERSION = "2.4.0"
+VERSION = "2.4.1"
 
 # This file's hash, taken once at import.  The launcher hashes the
 # installed app/wallpaper_app.py on disk and compares, so a backend left
@@ -3786,7 +3786,7 @@ def _match_generated_texture(frame, photo, placement, scale):
 
 
 def _match_boundary_texture(frame, photo, placement, edges, scale,
-                            feather):
+                            feather, symmetric=False):
     """Bring the generated band beside each seam up to the photo.
 
     The v3/v4 texture match measures the model's redraw of the photo
@@ -3808,7 +3808,12 @@ def _match_boundary_texture(frame, photo, placement, edges, scale,
     pixels, and the paste that follows is unchanged.
     """
     info = {}
+    # A stage join (symmetric) gets twice the depth: the band the eye
+    # reads on fine grain is wider than a feather, and the fade must
+    # be gradual enough not to move the step outward.
     depth_max = max(int(feather), round(140 * scale))
+    if symmetric:
+        depth_max *= 2
     for edge in edges:
         p = placement
         if edge == "left":
@@ -3837,8 +3842,48 @@ def _match_boundary_texture(frame, photo, placement, edges, scale,
         entry = {"photo_detail": round(e_in, 2),
                  "generated_detail": round(e_out, 2),
                  "unsharp_percent": 0, "grain_sigma": 0.0,
+                 "soften_share": 0.0,
                  "depth_px": depth}
         info[edge] = entry
+        if symmetric and -deficit > 0.8:
+            # Stage-join excess (2.4.1): the previous stage was
+            # generated at the same megapixels on a smaller rectangle
+            # and resized down into this frame, so its grain lands
+            # finer and weaker than the new stage's native grain
+            # outside the join.  On fine uniform texture (sand) that
+            # step is the visible vertical band -- measured on the
+            # 2026-12-19 beach ultrawides at about 4.6 energy inside
+            # the known region against 6.0 outside, and the old code
+            # only ever ADDED texture, so excess was never treated.
+            # Soften the generated band's fine detail toward the
+            # known side: blend with a lightly blurred copy,
+            # calibrated on the band itself so it lands on the
+            # inside energy, not under it, then the same fade.
+            blurred = band_out.filter(ImageFilter.GaussianBlur(
+                max(0.8, 1.1 * scale)))
+            e_blurred = _texture_energy(blurred)
+            if e_blurred < e_out:
+                share = max(0.0, min(1.0,
+                    (e_out - e_in) / (e_out - e_blurred)))
+                treated = Image.blend(band_out, blurred, share)
+                half = max(1, depth // 2)
+                ramp = [255 if d < half else round(
+                    255 * 0.5 * (1 + math.cos(
+                        math.pi * (d - half) / half)))
+                    for d in range(depth)]
+                if edge in ("left", "top"):
+                    ramp = ramp[::-1]
+                if vertical:
+                    strip = Image.new("L", (depth, 1))
+                    strip.putdata(ramp)
+                    fade = strip.resize(band_out.size)
+                else:
+                    strip = Image.new("L", (1, depth))
+                    strip.putdata(ramp)
+                    fade = strip.resize(band_out.size)
+                frame.paste(treated, (out_box[0], out_box[1]), fade)
+                entry["soften_share"] = round(share, 3)
+            continue
         if deficit <= 0.8:
             continue
         percent = int(min(95, 35 + deficit * 15))
@@ -3975,7 +4020,8 @@ def _seam_mask(frame, photo, placement, edges, feather, scale):
 
 def composite_photo_back(frame, photo, placement, interior_redrawn=False,
                          repair_px=None, seam_scale=None,
-                         redraw_allowed=True, cancel_event=None):
+                         redraw_allowed=True, cancel_event=None,
+                         join_texture=False):
     """Generated frame plus the whole real photo, with no rectangle.
 
     Returns (image, treatment) for the sidecar, so a result says what
@@ -4067,7 +4113,8 @@ def composite_photo_back(frame, photo, placement, interior_redrawn=False,
         frame, treatment["texture_match"] = _match_generated_texture(
             frame, photo, placement, scale)
         frame, treatment["boundary_texture"] = _match_boundary_texture(
-            frame, photo, placement, edges, scale, feather)
+            frame, photo, placement, edges, scale, feather,
+            symmetric=join_texture)
         frame.paste(photo, (placement.x, placement.y), mask)
         treatment.update(
             method="v5: global edge-band tone fit, local blurred gain "
@@ -4101,7 +4148,7 @@ def composite_photo_back(frame, photo, placement, interior_redrawn=False,
         # the same per-edge band match as the redrawn-interior path.
         frame, treatment["boundary_texture"] = _match_boundary_texture(
             frame, photo, placement, edges, scale,
-            _feather_px(frame.size, scale))
+            _feather_px(frame.size, scale), symmetric=join_texture)
     frame.paste(photo, (placement.x, placement.y))
     return frame, treatment
 
@@ -5989,7 +6036,8 @@ def _qwen_composite_stage(frame, known_image, known_placement, source,
             frame,
             known_image.resize((known_placement.width,
                                 known_placement.height), Image.LANCZOS),
-            known_placement, interior_redrawn=True, repair_px=repair_px)
+            known_placement, interior_redrawn=True, repair_px=repair_px,
+            join_texture=True)
     frame, seams["original"] = composite_photo_back(
         frame,
         source.resize((original_placement.width,
@@ -11098,6 +11146,7 @@ def state_upscale(manifest, target, model, progress=None, cancel_event=None,
             progress("Joining the previous stage back at the target size...")
         image, seams["known"] = composite_photo_back(
             image, rendered, known_at, interior_redrawn=True,
+            join_texture=True,
             repair_px=repair(coordinate, target), seam_scale=seam_scale,
             redraw_allowed=manifest["seam"].get("known_redraw_allowed", True),
             cancel_event=cancel_event)
