@@ -61,9 +61,9 @@ COMFY_URL = os.environ.get("COMFYUI_URL", "http://127.0.0.1:8188").rstrip("/")
 HOST = "127.0.0.1"
 PORT = int(os.environ.get("WALLPAPER_APP_PORT", "8765"))
 # The one backend version.  The native program carries the same release
-# as Windows metadata 2.6.0; BACKEND_BUILD below still distinguishes
+# as Windows metadata 2.6.1; BACKEND_BUILD below still distinguishes
 # stale code within a version, because a version string alone cannot.
-VERSION = "2.6.0"
+VERSION = "2.6.1"
 
 # This file's hash, taken once at import.  The launcher hashes the
 # installed app/wallpaper_app.py on disk and compares, so a backend left
@@ -5683,6 +5683,20 @@ def build_ideogram_workflow(canvas_name, prompt, seed, steps=12,
     encoder loads on CPU: the int8 pair (9.59 + 9.35 GB) is a
     24GB-card set, and on 16GB the encoder must offload or the
     backbone has nowhere to live.
+
+    Wiring contract that 2.6.0 got wrong (fixed in 2.6.1): both
+    nodes' `images` inputs are ComfyUI V3 Autogrow inputs, which
+    the API prompt carries as FLAT DOTTED KEYS -- Magic Prompt's
+    slots are named image1..image50 (TemplateNames), Reference
+    Multi Latent's are image0..image99 (TemplatePrefix) -- and
+    the executor nests them into the dict the node's code reads
+    (`(images or {}).values()`).  A plain `"images": [node, slot]`
+    link instead hands the node the raw image tensor, whose
+    truthiness check raises "Boolean value of Tensor with more
+    than one value is ambiguous" and the job dies in 3 seconds.
+    ReferenceMultiLatent's `resolution` is a DynamicCombo: the
+    API value is the plain option string ("keep resolution");
+    the executor wraps it into the dict the node indexes.
     """
     width, height = int(size[0]), int(size[1])
     return {
@@ -5702,11 +5716,13 @@ def build_ideogram_workflow(canvas_name, prompt, seed, steps=12,
          "clip": ["4", 1], "prompt": prompt, "seed": int(seed),
          "width": width, "height": height, "max_length": 8192,
          "temperature": 0.7, "top_k": 20, "top_p": 0.8,
-         "images": ["5", 0]}},
+         "images.image1": ["5", 0]}},
      "7": {"class_type": "CLIPTextEncode", "inputs": {
          "text": ["6", 0], "clip": ["2", 0]}},
      "8": {"class_type": "ReferenceMultiLatent", "inputs": {
-         "positive": ["7", 0], "vae": ["3", 0], "images": ["5", 0]}},
+         "positive": ["7", 0], "vae": ["3", 0],
+         "resolution": "keep resolution",
+         "images.image0": ["5", 0]}},
      "9": {"class_type": "BasicGuider", "inputs": {
          "model": ["1", 0], "conditioning": ["8", 0]}},
      "10": {"class_type": "Ideogram4Scheduler", "inputs": {
@@ -10020,6 +10036,70 @@ def _check_download_stop(cancel_event, stop_event=None):
         raise _SegmentStopped()
 
 
+HF_TOKEN_FILENAME = "hf-token.json"
+
+
+def _hf_token():
+    """The Hugging Face token from Settings, or None.
+
+    Stored only in app-data (hf-token.json, written by the app's
+    Settings dialog); read fresh for each download so a token pasted
+    while PanGen is open works without a restart.  Never logged, never
+    copied into presets, History or result sidecars -- it only ever
+    leaves this PC as the Authorization header on a huggingface.co
+    request."""
+    try:
+        data = json.loads((APP_DATA_DIR / HF_TOKEN_FILENAME)
+                          .read_text(encoding="utf-8"))
+    except Exception:
+        return None
+    token = data.get("hf_token") if isinstance(data, dict) else None
+    if isinstance(token, str) and token.strip():
+        return token.strip()
+    return None
+
+
+def _is_hf_url(url):
+    try:
+        return (urllib.parse.urlparse(url).hostname or "").lower() in (
+            "huggingface.co", "hf.co")
+    except Exception:
+        return False
+
+
+def _download_headers(url, extra=None):
+    """Request headers for a model download: the PanGen user agent,
+    any caller headers, and -- only for huggingface.co and only when
+    one has been saved -- the Hugging Face token.  Licence-gated
+    repos refuse anonymous requests, so without this the gated packs
+    (FLUX.2 Klein 9B, Ideogram 4.6) can never download in-app."""
+    headers = {"User-Agent": "PanGen"}
+    if extra:
+        headers.update(extra)
+    token = _hf_token()
+    if token and _is_hf_url(url):
+        headers["Authorization"] = f"Bearer {token}"
+    return headers
+
+
+class _GatedDownloadError(RuntimeError):
+    """Hugging Face refused a licence-gated file (HTTP 401/403).
+    Never retried: retrying cannot change the answer, only accepting
+    the terms and adding a token (or placing the file by hand) can."""
+
+
+def _gated_download_error(name, destination, code):
+    return _GatedDownloadError(
+        f"{name}: Hugging Face refused this file (HTTP {code}) "
+        "because it is licence-gated, and PanGen is not signed in to "
+        "Hugging Face. To download it here: open the pack's official "
+        "page (shown in this window), sign in to Hugging Face and "
+        "accept the terms; then create a Hugging Face read token, "
+        "paste it into Settings under Hugging Face token, and press "
+        "Resume download. Or download the file in your browser and "
+        f"put it at {destination}.")
+
+
 def _acquire_download_connection(cancel_event=None, stop_event=None):
     semaphore = _download_connection_semaphore()
     while True:
@@ -10247,8 +10327,16 @@ def model_packs_status(comfy_dir=None, packs=None, profile=None):
                                None if node else True),
             "files": files,
             "installed": available and all(f["installed"] for f in files),
-            "any_present": any(f["state"] in ("installed", "partial")
-                               for f in files),
+            # Present means something of THIS pack is on disk: a file
+            # only it owns, a partial download of any of its files, or
+            # the whole pack.  A shared file another pack installed
+            # does not by itself make this pack "partial" -- before
+            # 2.6.1 it did, so a pack whose own files had never
+            # downloaded (the gated Ideogram pack) sat at [partial]
+            # forever, even after Remove.
+            "any_present": available and (
+                any(f["state"] == "partial" for f in files)
+                or _pack_in_use(comfy, pack, key, profile)),
             "present_bytes": sum(f["size_bytes"] or 0 for f in files),
             "approx_bytes": sum(f["approx_bytes"] or 0 for f in files),
             "download_bytes": sum(max(0, (f["approx_bytes"] or 0)
@@ -10349,6 +10437,7 @@ def remove_model_pack(key, confirm=False, comfy_dir=None, packs=None,
                 protected.setdefault((spec["folder"], spec["name"]),
                                      []).append(other["label"])
     removed, kept = [], []
+    own_removed = 0
     for spec in packs[key]["files"]:
         owners = protected.get((spec["folder"], spec["name"]))
         if spec.get("shared") and owners:
@@ -10356,16 +10445,28 @@ def remove_model_pack(key, confirm=False, comfy_dir=None, packs=None,
                 kept.append({"name": spec["name"],
                              "reason": "still needed by " + ", ".join(owners)})
             continue
+        own_on_disk = False
         for path in _file_locations(comfy, spec):
             if models_root in path.resolve().parents:
+                if (path.is_file()
+                        or _download_state_path(path).is_file()
+                        or _download_parts_dir(path).is_dir()):
+                    own_on_disk = True
                 if path.is_file():
                     path.unlink()
                     removed.append(str(path))
                 # The segmented-download state and parts go with the
                 # file (and are cleaned up even if only they remain).
                 _delete_download_sidecars(path)
+        # The pack's own (not shared) files that were actually on
+        # disk -- file, download state or parts -- and are now gone.
+        # The Models dialog says so plainly when this is 0, instead of
+        # a "removed 0 file(s)" that implies something was deleted.
+        if own_on_disk and not spec.get("shared"):
+            own_removed += 1
     return {"pack": key, "label": packs[key]["label"],
-            "removed": removed, "kept": kept}
+            "removed": removed, "kept": kept,
+            "own_removed": own_removed}
 
 
 def _remote_info(url, timeout=30):
@@ -10374,8 +10475,7 @@ def _remote_info(url, timeout=30):
     that the remote file changed under the same size."""
     try:
         request = urllib.request.Request(
-            url, method="HEAD",
-            headers={"User-Agent": "PanGen"})
+            url, method="HEAD", headers=_download_headers(url))
         with urllib.request.urlopen(request, timeout=timeout) as response:
             length = response.headers.get("Content-Length")
             return (int(length) if length else None,
@@ -10402,9 +10502,8 @@ def _download_once(spec, destination, on_progress, cancel_event, remote):
             f"{destination.name} on disk is larger than the server copy, "
             "so it cannot be resumed safely. Remove that pack in the "
             "model manager, then download it again.")
-    headers = {"User-Agent": "PanGen"}
-    if local:
-        headers["Range"] = f"bytes={local}-"
+    headers = _download_headers(
+        spec["url"], {"Range": f"bytes={local}-"} if local else None)
     request = urllib.request.Request(spec["url"], headers=headers)
     # A single stream spends one slot of the job's connection budget,
     # exactly like a segment.
@@ -10573,15 +10672,17 @@ def _fetch_download_segment(spec, destination, state, segment, progress,
             have = 0
         if have == end - start:
             return
-        request = urllib.request.Request(spec["url"], headers={
-            "User-Agent": "PanGen",
-            "Range": f"bytes={start + have}-{end - 1}"})
+        request = urllib.request.Request(spec["url"], headers=_download_headers(
+            spec["url"], {"Range": f"bytes={start + have}-{end - 1}"}))
         error, retry_after = None, None
         semaphore = _acquire_download_connection(cancel_event, stop_event)
         try:
             try:
                 response = urllib.request.urlopen(request, timeout=60)
             except urllib.error.HTTPError as exc:
+                if exc.code in (401, 403) and _is_hf_url(spec["url"]):
+                    raise _gated_download_error(
+                        Path(destination).name, destination, exc.code) from exc
                 if exc.code in (429, 503):
                     retry_after = _retry_after_seconds(exc.headers)
                     error = exc
@@ -10804,6 +10905,9 @@ def download_model_file(spec, destination, on_progress=None,
         except (ModelDownloadCancelled, ValueError):
             raise
         except urllib.error.HTTPError as exc:
+            if exc.code in (401, 403) and _is_hf_url(spec["url"]):
+                raise _gated_download_error(
+                    destination.name, destination, exc.code) from exc
             if exc.code < 500 and exc.code != 429:
                 raise RuntimeError(
                     f"{destination.name}: server said HTTP {exc.code} "

@@ -169,6 +169,75 @@ await RunCase("fresh", true, 0, expectGet: true);
     Check(threw && new FileInfo(dest).Length == data.Length + 10, "oversized local file refused, untouched");
 }
 
+// Hugging Face token (2.6.1): sent only to huggingface.co, only when
+// one is saved; a gated 401/403 stops with plain-language steps
+// instead of a retry loop or a bare "server said HTTP 401".
+{
+    var hfUrl = "https://huggingface.co/some/model.bin";
+    var dest = Path.Combine(dir, "hf-token");
+    var server = new FakeServer(data, true);
+    await new Downloader(_ => { }, (_, _, _) => { }, server, hfToken: "hf_test123")
+        .DownloadManyAsync(new List<DownloadItem>
+            { new() { Url = hfUrl, Destination = dest, MinimumBytes = 1000 } },
+            1, CancellationToken.None);
+    Check(File.ReadAllBytes(dest).SequenceEqual(data)
+          && server.Authorizations.Count > 0
+          && server.Authorizations.All(a => a == "Bearer hf_test123"),
+          "HF token: Bearer header on every huggingface.co request (HEAD and GET)");
+
+    var dest2 = Path.Combine(dir, "hf-token-other-host");
+    var server2 = new FakeServer(data, true);
+    await new Downloader(_ => { }, (_, _, _) => { }, server2, hfToken: "hf_test123")
+        .DownloadManyAsync(new List<DownloadItem>
+            { new() { Url = "https://example.invalid/model.bin", Destination = dest2, MinimumBytes = 1000 } },
+            1, CancellationToken.None);
+    Check(server2.Authorizations.All(a => a == null),
+          "HF token: never sent to other hosts");
+
+    var dest3 = Path.Combine(dir, "hf-no-token");
+    var server3 = new FakeServer(data, true);
+    await new Downloader(_ => { }, (_, _, _) => { }, server3)
+        .DownloadManyAsync(new List<DownloadItem>
+            { new() { Url = hfUrl, Destination = dest3, MinimumBytes = 1000 } },
+            1, CancellationToken.None);
+    Check(server3.Authorizations.All(a => a == null),
+          "HF token: no header when no token is saved (ungated behaviour unchanged)");
+
+    var dest4 = Path.Combine(dir, "hf-gated");
+    var server4 = new FakeServer(data, true)
+    {
+        InterceptGet = (_, _) => new HttpResponseMessage(HttpStatusCode.Unauthorized),
+    };
+    string gatedError = "";
+    try
+    {
+        await new Downloader(_ => { }, (_, _, _) => { }, server4)
+            .DownloadManyAsync(new List<DownloadItem>
+                { new() { Url = hfUrl, Destination = dest4, MinimumBytes = 1000 } },
+                1, CancellationToken.None);
+    }
+    catch (IOException e) { gatedError = e.Message; }
+    Check(gatedError.Contains("licence-gated")
+          && gatedError.Contains("Hugging Face token")
+          && gatedError.Contains("Settings")
+          && gatedError.Contains(dest4)
+          && server4.GetCount == 1,
+          "gated 401: plain-language stop naming the file and the fix, no retry loop");
+}
+
+// HfTokenStore: app-data roundtrip; blank and corrupt both mean none.
+{
+    var root = Directory.CreateDirectory(Path.Combine(
+        Path.GetTempPath(), "lg-hftoken-" + Guid.NewGuid().ToString("N"))).FullName;
+    Check(HfTokenStore.Load(root) == null, "HF token store: missing file means no token");
+    Check(HfTokenStore.Save(root, "  hf_abc  ") && HfTokenStore.Load(root) == "hf_abc",
+          "HF token store: save trims and load returns it");
+    Check(HfTokenStore.Save(root, "") && HfTokenStore.Load(root) == null,
+          "HF token store: blank clears the token");
+    File.WriteAllText(HfTokenStore.PathFor(root), "{not json");
+    Check(HfTokenStore.Load(root) == null, "HF token store: corrupt file means no token");
+}
+
 // Segmented downloads (shared on-disk format with the Python app): small
 // injected segments and zero backoff, so every case runs in milliseconds
 // against the same fake server, now with ranges, ETags and failure
@@ -178,9 +247,11 @@ new Random(11).NextBytes(segData);
 const string SegUrl = "https://example.invalid/big.bin";
 const long Seg = 100_000;
 Downloader SegDownloader(FakeServer server, Action<long, long, string>? progress = null,
-                         int connections = 4, Func<int, TimeSpan, TimeSpan>? retryDelay = null) =>
+                         int connections = 4, Func<int, TimeSpan, TimeSpan>? retryDelay = null,
+                         string? hfToken = null) =>
     new(_ => { }, progress ?? ((_, _, _) => { }), server, segmentBytes: Seg,
-        maxConnections: connections, retryDelay: retryDelay ?? ((_, _) => TimeSpan.Zero));
+        maxConnections: connections, retryDelay: retryDelay ?? ((_, _) => TimeSpan.Zero),
+        hfToken: hfToken);
 DownloadItem SegItem(string dest, string url = SegUrl) =>
     new() { Url = url, Destination = dest, MinimumBytes = 1000 };
 byte[] Slice(long from, long to) => segData[(int)from..(int)to];
@@ -442,6 +513,29 @@ async Task SegRun(FakeServer server, string dest, int connections = 4) =>
           && delays.Contains(TimeSpan.FromSeconds(2)),
           "Retry-After respected and capped at 120s, plain backoff otherwise");
     Check(server.GetRanges.Any(r => r.From == 540_000), "early-ended segment resumes from its part length");
+}
+// Gated 403 on segments (2.6.1): every segment is refused once, the
+// download stops with the plain-language gated message, and the
+// token rides on the segment requests when one is saved
+{
+    var dest = Path.Combine(dir, "seg-gated");
+    var server = new FakeServer(segData, true)
+    {
+        InterceptGet = (_, _) => new HttpResponseMessage(HttpStatusCode.Forbidden),
+    };
+    string gatedError = "";
+    try
+    {
+        await SegDownloader(server, hfToken: "hf_test123")
+            .DownloadManyAsync(new List<DownloadItem>
+                { SegItem(dest, "https://huggingface.co/big.bin") }, 1, CancellationToken.None);
+    }
+    catch (IOException e) { gatedError = e.Message; }
+    Check(gatedError.Contains("licence-gated") && gatedError.Contains("Hugging Face token"),
+          "gated 403 on segments: plain-language stop, not a bare HTTP error");
+    Check(server.GetCount == 11, "gated 403 on segments: one attempt per segment, no retries");
+    Check(server.Authorizations.Where(a => a != null).All(a => a == "Bearer hf_test123"),
+          "HF token: Bearer header on segment requests too");
 }
 // Exact complete file with no state: skipped, no GET, even at segmented size
 {
@@ -946,18 +1040,18 @@ Check(Logic.ChooseInstallDir("exe", true, "old", true, "new", true) == "exe"
           "rerun controls: prompt and seed filled, Generate sticky and named, picker, batch warning, running and finished messages");
     // PanGen 1.5: one version, everywhere, and no development-build
     // name in user-facing copy.  Metadata and deliverables pinned.
-    Check(Logic.Version == "2.6.0" && Logic.DisplayName == "PanGen 2.6.0"
-          && Logic.SetupFileName == "PanGen-Setup-2.6.0.exe"
-          && csproj.Contains("<AssemblyVersion>2.6.0</AssemblyVersion>")
-          && csproj.Contains("<FileVersion>2.6.0</FileVersion>")
-          && csproj.Contains("<InformationalVersion>2.6.0</InformationalVersion>")
+    Check(Logic.Version == "2.6.1" && Logic.DisplayName == "PanGen 2.6.1"
+          && Logic.SetupFileName == "PanGen-Setup-2.6.1.exe"
+          && csproj.Contains("<AssemblyVersion>2.6.1</AssemblyVersion>")
+          && csproj.Contains("<FileVersion>2.6.1</FileVersion>")
+          && csproj.Contains("<InformationalVersion>2.6.1</InformationalVersion>")
           && src.Contains("Text = Logic.AppName;")
           && src.Contains("Logic.AppName + \" Setup\"")
           && src.Contains("Version \" + Logic.Version")
           && src.Contains("\"Uninstall \" + Logic.DisplayName")
           && src.Contains("DisplayVersion\", Logic.Version")
           && !src.Contains("PanGen v8") && !src.Contains("v8 "),
-          "PanGen 2.6.0 in window, Setup, uninstaller, Apps entry and exe metadata");
+          "PanGen 2.6.1 in window, Setup, uninstaller, Apps entry and exe metadata");
     Check(src.Contains("Panhead Industries. All rights reserved, and several lefts too.")
           && src.Contains("No pans were harmed.")
           && src.Contains("third-party models and software stay their owners'")
@@ -1014,9 +1108,21 @@ Check(Logic.ChooseInstallDir("exe", true, "old", true, "new", true) == "exe"
           && src.Contains("RefreshUninstallRegistration")
           && src.Contains("api.github.com/repos/")
           && !src.Contains("PANGEN_UPDATE") && !src.Contains("GetEnvironmentVariable(\"PAN")
-          && !src.Contains("Authorization")
           && !src.Contains("Dal" + "ton " + "Gro" + "ves"),
           "1.5 updater: background check, native popup, busy judge, Setup handoff, no token or backdoor");
+    // The updater itself still carries no credential anywhere; since
+    // 2.6.1 the one legitimate Authorization in the app is the Hugging
+    // Face token, and it lives only in the model downloader.
+    {
+        string updaterSrc = File.ReadAllText(Path.Combine(win!, "UpdateLogic.cs"))
+            + File.ReadAllText(Path.Combine(win!, "UpdateDialog.cs"));
+        var authFiles = Directory.GetFiles(win!, "*.cs")
+            .Where(f => File.ReadAllText(f).Contains("Authorization"))
+            .Select(f => Path.GetFileName(f)).OrderBy(n => n).ToList();
+        Check(!updaterSrc.Contains("Authorization")
+              && authFiles.SequenceEqual(new[] { "Downloads.cs" }),
+              "updater carries no token; the only Authorization in the app is the HF token in Downloads.cs");
+    }
     Check(src.Contains("if (_running || _generateStarting) return;")
           && src.Contains("MutationBlock")
           && src.Contains("Local\\PanGenSetup")
@@ -1116,12 +1222,14 @@ sealed class FakeServer : HttpMessageHandler
     public int GetDelayMs;        // makes concurrent connections overlap
     public Func<HttpRequestMessage, int, HttpResponseMessage?>? InterceptGet; // request, 1-based GET number
     public List<(long? From, long? To)> GetRanges = new();
+    public List<string?> Authorizations = new();
     public int GetCount;
     public int MaxActiveGets;
     public FakeServer(byte[] data, bool honourRange) { _data = data; _honourRange = honourRange; }
 
     protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage req, CancellationToken ct)
     {
+        lock (_lock) Authorizations.Add(req.Headers.Authorization?.ToString());
         if (req.Method == HttpMethod.Head)
         {
             var h = new HttpResponseMessage(HttpStatusCode.OK) { Content = new ByteArrayContent(Array.Empty<byte>()) };

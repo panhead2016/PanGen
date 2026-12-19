@@ -925,9 +925,20 @@ public sealed class NativeModelsDialog : Form
             var removed = NativeJson.Arr(r, "removed")?.Count ?? 0;
             var kept = (NativeJson.Arr(r, "kept") ?? new JsonArray()).OfType<JsonObject>()
                 .Select(k => $"{NativeJson.Str(k, "name")} ({NativeJson.Str(k, "reason")})").ToList();
-            _banner($"{label}: removed {removed} file(s)"
-                + (kept.Count > 0 ? "; kept " + string.Join(", ", kept) : "")
-                + ". Outputs untouched.");
+            // own_removed counts only the pack's own (not shared)
+            // files that were really on disk.  When it is 0 -- the
+            // gated-pack case, where the downloads never landed --
+            // say that plainly instead of a "removed 0 file(s)" that
+            // implies something was deleted.  An older backend that
+            // does not report it falls back to the total count.
+            long ownRemoved = NativeJson.Long(r, "own_removed") ?? removed;
+            _banner(ownRemoved == 0
+                ? $"{label}: nothing of this pack itself was on disk, so there was nothing to remove — it is not installed."
+                    + (removed > 0 ? $" ({removed} shared file(s) it used were deleted too.)" : "")
+                    + (kept.Count > 0 ? " Kept for other packs: " + string.Join(", ", kept) + "." : "")
+                : $"{label}: removed {removed} file(s)"
+                    + (kept.Count > 0 ? "; kept " + string.Join(", ", kept) : "")
+                    + ". Outputs untouched.");
             await LoadAsync();
             await _modelsChanged();
         }

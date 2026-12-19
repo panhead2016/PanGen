@@ -16,7 +16,8 @@ A panhead2016 production from Panhead Industries. All rights reserved, and sever
 - **2.4.1** fixes staged-pass join banding on fine grain in the Qwen route.
 - **2.5.0** adds a sixth Wallpaper engine (Ideogram 4.6 dev, precise-edit).
 - **2.6.0** adds a seventh Wallpaper engine (MOSS AnyPaint, community outpaint adapter).
-- These notes end at **PanGen 2.6.0**.
+- **2.6.1** fixes licence-gated pack downloads (a Hugging Face token setting), a pack that could sit at [partial] forever, and the Ideogram 4.6 engine's graph wiring.
+- These notes end at **PanGen 2.6.1**.
 
 Model weights have always downloaded separately rather than being bundled with the program. Outputs are PNG.
 
@@ -819,5 +820,22 @@ A minor release: a new generation engine is a major feature. The auto-updater of
 ### Unchanged
 - The Qwen, FLUX Fill, Klein 9B, Krea 2 and Full-frame routes are untouched: same passes, same prompts, same defaults.
 - Which engine makes the prettiest wallpaper is a GPU question: this release is verified in the app's tests and UI, and the A/B on real generations is yours to call. One honest note: the headline edit-leaderboard score belongs to Ideogram's hosted 4.6 with extra systems that are not in the open weights — the dev model here will differ from that.
+
+© Panhead Industries. All rights reserved, and several lefts too. No pans were harmed. Third-party models and software remain their owners', under their own licences.
+
+---
+
+## 2.6.1 — Licence-gated packs can actually download
+**December 19, 2026**
+
+A patch release: bug fixes and one small addition. The auto-updater offers it to 2.6.0 installs.
+
+### Fixed
+- **The Ideogram 4.6 engine failed instantly.** Every Ideogram job died in about three seconds with "Boolean value of Tensor with more than one value is ambiguous" inside the Magic Prompt node. PanGen wired the reference image into the Magic Prompt and Reference Multi Latent nodes as a plain link, but both nodes declare that input as a growable slot list (a ComfyUI Autogrow input): in the API form each image travels as its own slot entry, and a plain link hands the node the raw image where it expects the slot list — which is what raised the error. The graph now feeds the canvas through the proper slots (image1 on Magic Prompt, image0 on Reference Multi Latent, matching the official Ideogram 4.6 edit template) and sets Reference Multi Latent's resolution option explicitly. A graph-contract test now checks every node's inputs against the official template's wiring, so this class of mismatch is caught before it reaches a GPU.
+- **The licence-gated packs could never download.** The FLUX.2 Klein 9B backbone and the Ideogram 4.6 backbone + Magic Prompt LoRA live in Hugging Face repos that refuse anonymous downloads, and PanGen's downloader sent no sign-in — so every Resume died instantly at 0 KB with a bare "server said HTTP 401", however many times it was pressed. The in-app licence box was never the problem: it records acceptance locally, but Hugging Face only honours acceptance for a signed-in account. Both download paths (the Models window and Setup) now send the token from the new Settings field, below, and a gated refusal now stops with plain-language steps — accept the terms on the pack's official page while signed in, add a Hugging Face read token in Settings, then Resume; or download the file in a browser and place it where the message says — instead of the raw HTTP error, and it is never retry-looped.
+- **A pack could sit at [partial] forever, and Remove could not clear it.** Pack status counted shared files other packs installed (the Qwen encoder, the FLUX.2 VAE) as this pack being present, so the Ideogram pack read [partial] even though none of its own files had ever landed — and removing it changed nothing, because the shared files rightly stayed. A pack now reads as present only when something of its own is on disk: one of its own files, a partial download, or the whole pack. Shared files are still kept on disk for the packs that need them; they just no longer hold another pack at [partial]. And when a removal deletes none of the pack's own files, the result now says so plainly — "nothing of this pack itself was on disk" — instead of implying files were removed.
+
+### Added
+- **Hugging Face token in Settings.** One field, labelled for what it is for: the licence-gated model packs. Paste a read token from huggingface.co (Settings → Access Tokens) after accepting the pack's terms on its official page, and the gated packs download in PanGen like any other — in the Models window and in Setup. The token is stored only in this PanGen folder's app-data, is sent only to huggingface.co, and never appears in logs, presets or History. Leave it blank and everything ungated behaves exactly as before.
 
 © Panhead Industries. All rights reserved, and several lefts too. No pans were harmed. Third-party models and software remain their owners', under their own licences.

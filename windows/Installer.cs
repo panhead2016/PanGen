@@ -758,7 +758,11 @@ public sealed class InstallerForm : Form
         _installedRoot = root;
         _fileLog = new FileLog(root, "setup.log");
         var existing = Install.ReadJson(root);
-        var dl = new Downloader(Log, Bytes);
+        // A re-run over an existing install picks up the Hugging Face
+        // token saved in Settings, so the licence-gated packs can
+        // download here too; a first install has none yet, which is
+        // today's anonymous behaviour (ungated packs unaffected).
+        var dl = new Downloader(Log, Bytes, hfToken: HfTokenStore.Load(root));
 
         var target = Path.Combine(root, Logic.AppName + ".exe");
         // An update never leaves the old backend behind (panhead2016's

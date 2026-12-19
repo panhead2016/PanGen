@@ -216,6 +216,7 @@ public sealed class Downloader
     private readonly long _segmentedThresholdBytes;
     private readonly int _maxConnections;
     private readonly Func<int, TimeSpan, TimeSpan>? _retryDelay;
+    private readonly string? _hfToken;
     private List<DownloadItem> _batch = new();
     private readonly Dictionary<DownloadItem, SegmentState> _segmented = new();
     private readonly object _reportLock = new();
@@ -232,9 +233,11 @@ public sealed class Downloader
                       long segmentBytes = 64L * 1024 * 1024,
                       long? segmentedThresholdBytes = null,
                       int maxConnections = 12,
-                      Func<int, TimeSpan, TimeSpan>? retryDelay = null)
+                      Func<int, TimeSpan, TimeSpan>? retryDelay = null,
+                      string? hfToken = null)
     {
         _log = log; _progress = progress;
+        _hfToken = string.IsNullOrWhiteSpace(hfToken) ? null : hfToken.Trim();
         _segmentBytes = segmentBytes > 0 ? segmentBytes
             : throw new ArgumentOutOfRangeException(nameof(segmentBytes));
         _segmentedThresholdBytes = segmentedThresholdBytes ?? _segmentBytes;
@@ -327,6 +330,7 @@ public sealed class Downloader
         try
         {
             using var req = new HttpRequestMessage(HttpMethod.Head, i.Url);
+            Authorize(req, i.Url);
             using var resp = await Http.SendAsync(req, HttpCompletionOption.ResponseHeadersRead, ct);
             if (resp.IsSuccessStatusCode)
             {
@@ -369,6 +373,35 @@ public sealed class Downloader
     }
 
     private sealed class RangeUnsupportedException : Exception { }
+
+    // Hugging Face refused a licence-gated file (401/403). Never
+    // retried: retrying cannot change the answer, only accepting the
+    // terms and adding a token (or placing the file by hand) can.
+    private sealed class GatedDownloadException : Exception
+    {
+        public GatedDownloadException(string message) : base(message) { }
+    }
+
+    private static bool IsHfUrl(string url) =>
+        Uri.TryCreate(url, UriKind.Absolute, out var uri)
+        && (string.Equals(uri.Host, "huggingface.co", StringComparison.OrdinalIgnoreCase)
+            || string.Equals(uri.Host, "hf.co", StringComparison.OrdinalIgnoreCase));
+
+    /// Attach the saved Hugging Face token, but only to huggingface.co
+    /// requests: gated repos refuse anonymous downloads, and the token
+    /// never goes anywhere else.
+    private void Authorize(HttpRequestMessage req, string url)
+    {
+        if (_hfToken is { Length: > 0 } token && IsHfUrl(url))
+            req.Headers.Authorization = new AuthenticationHeaderValue("Bearer", token);
+    }
+
+    private static GatedDownloadException GatedError(DownloadItem i, HttpStatusCode status) =>
+        new($"{i.Name}: Hugging Face refused this file (HTTP {(int)status}) because it is " +
+            "licence-gated, and PanGen is not signed in to Hugging Face. To download it here: " +
+            "open the pack's official page, sign in to Hugging Face and accept the terms, then " +
+            "paste a Hugging Face read token into Settings (Hugging Face token) in PanGen and " +
+            $"run Setup again. Or download the file in your browser and put it at {i.Destination}.");
 
     private static string StatePath(DownloadItem i) => i.Destination + ".lgdownload.json";
     private static string PartsDir(DownloadItem i) => i.Destination + ".lgparts";
@@ -671,6 +704,7 @@ public sealed class Downloader
         long end = s.SegmentEnd(seg) - 1;
         using var req = new HttpRequestMessage(HttpMethod.Get, i.Url);
         req.Headers.Range = new RangeHeaderValue(start, end);
+        Authorize(req, i.Url);
         HttpResponseMessage resp;
         try { resp = await Http.SendAsync(req, HttpCompletionOption.ResponseHeadersRead, ct); }
         catch (Exception e) when (e is HttpRequestException or IOException)
@@ -678,6 +712,9 @@ public sealed class Downloader
         using (resp)
         {
             if (resp.StatusCode == HttpStatusCode.OK) throw new RangeUnsupportedException();
+            if ((resp.StatusCode is HttpStatusCode.Unauthorized or HttpStatusCode.Forbidden)
+                && IsHfUrl(i.Url))
+                throw GatedError(i, resp.StatusCode);
             if (Retryable(resp.StatusCode))
                 throw new TransientDownloadException(
                     $"server said {(int)resp.StatusCode} {resp.ReasonPhrase}", RetryAfter(resp));
@@ -794,6 +831,7 @@ public sealed class Downloader
         long have = Length(i.Destination);
         using var req = new HttpRequestMessage(HttpMethod.Get, i.Url);
         if (have > 0) req.Headers.Range = new RangeHeaderValue(have, null);
+        Authorize(req, i.Url);
         HttpResponseMessage resp;
         try { resp = await Http.SendAsync(req, HttpCompletionOption.ResponseHeadersRead, ct); }
         catch (IOException e) { throw new TransientDownloadException(e.Message); }
@@ -801,6 +839,9 @@ public sealed class Downloader
 
         if (resp.StatusCode == HttpStatusCode.RequestedRangeNotSatisfiable && i.RemoteBytes > 0 && have == i.RemoteBytes)
             return; // already complete
+        if ((resp.StatusCode is HttpStatusCode.Unauthorized or HttpStatusCode.Forbidden)
+            && IsHfUrl(i.Url))
+            throw GatedError(i, resp.StatusCode);
         if (Retryable(resp.StatusCode))
             throw new TransientDownloadException(
                 $"server said {(int)resp.StatusCode} {resp.ReasonPhrase}", RetryAfter(resp));
@@ -838,5 +879,63 @@ public sealed class Downloader
         dst.Flush(flushToDisk: true);
         if (i.RemoteBytes > 0 && Interlocked.Read(ref i.DoneBytes) != i.RemoteBytes)
             throw new TransientDownloadException("connection ended early");
+    }
+}
+
+/// The Hugging Face read token, used only for the licence-gated
+/// model packs (FLUX.2 Klein 9B, Ideogram 4.6): Hugging Face refuses
+/// anonymous downloads from gated repos, so the in-app licence tick
+/// alone could never fetch them before 2.6.1.  Stored only in
+/// app-data beside update-settings.json -- never in git, logs,
+/// presets or History -- and sent only as the Authorization header
+/// on huggingface.co requests (see Downloader.Authorize).  The Python
+/// backend reads the same file for the Models dialog's downloads, so
+/// one paste in Settings covers both download paths.
+public static class HfTokenStore
+{
+    public static string PathFor(string root) =>
+        Path.Combine(root, "app-data", "hf-token.json");
+
+    /// The saved token, or null when there is none: missing,
+    /// unreadable, corrupt and blank all mean "no token", so a broken
+    /// file just falls back to anonymous downloads instead of stopping
+    /// PanGen opening.
+    public static string? Load(string root)
+    {
+        try
+        {
+            string path = PathFor(root);
+            if (!File.Exists(path)) return null;
+            using var doc = JsonDocument.Parse(File.ReadAllText(path));
+            if (doc.RootElement.ValueKind != JsonValueKind.Object) return null;
+            if (doc.RootElement.TryGetProperty("hf_token", out var token)
+                && token.ValueKind == JsonValueKind.String
+                && token.GetString() is string value
+                && !string.IsNullOrWhiteSpace(value))
+                return value.Trim();
+            return null;
+        }
+        catch { return null; }
+    }
+
+    /// True when it landed.  Atomic (temp file, then move over), so a
+    /// crash mid-save leaves the old token, never half a file.  A
+    /// blank token clears the saved one.
+    public static bool Save(string root, string? token)
+    {
+        try
+        {
+            string path = PathFor(root);
+            Directory.CreateDirectory(Path.GetDirectoryName(path)!);
+            string json = JsonSerializer.Serialize(new Dictionary<string, object?>
+            {
+                ["hf_token"] = string.IsNullOrWhiteSpace(token) ? null : token.Trim(),
+            }, new JsonSerializerOptions { WriteIndented = true });
+            string temp = path + "." + Guid.NewGuid().ToString("N") + ".tmp";
+            File.WriteAllText(temp, json);
+            File.Move(temp, path, overwrite: true);
+            return true;
+        }
+        catch { return false; }
     }
 }

@@ -5657,15 +5657,23 @@ public sealed class NativeMainForm : Form
     private void ShowSettings()
     {
         using var d = new Form();
-        NativeUi.StyleDialog(d, "Settings", 520, 560);
+        NativeUi.StyleDialog(d, "Settings", 520, 700);
         var anim = new PanToggle("Animations") { On = PanMotion.Enabled };
         var sound = new PanToggle("Completion sound") { On = PanMotion.Sound };
+        var hfLabel = NativeUi.Text("Hugging Face token — needed for licence-gated model packs (FLUX.2 Klein 9B, Ideogram 4.6): Hugging Face refuses those downloads until you accept the terms on the pack's official page and PanGen can sign in. Paste a read token (huggingface.co → Settings → Access Tokens). It is stored only in this PanGen folder and sent only to huggingface.co.", 9.5f, muted: true);
+        var hfToken = NativeUi.Box();
+        hfToken.Text = HfTokenStore.Load(_root) ?? "";
+        hfToken.PlaceholderText = "hf_…";
         var checkUpdates = NativeUi.Button("Check for updates");
         var updateStatus = NativeUi.Text("", 9.5f, muted: true);
         var note = NativeUi.Text("Animations: the Complete! banner fades out; hover and press change colour only, nothing moves. Sound: a little sizzle when an image finishes (on by default). Output folder is in the toolbar; models and storage are under Models.", 9.5f, muted: true);
         var close = NativeUi.Button("Done", primary: true);
-        close.Click += (_, _) => d.Close();
-        d.Controls.AddRange(new Control[] { anim, sound, checkUpdates, updateStatus, note, close });
+        close.Click += (_, _) =>
+        {
+            HfTokenStore.Save(_root, hfToken.Text);
+            d.Close();
+        };
+        d.Controls.AddRange(new Control[] { anim, sound, hfLabel, hfToken, checkUpdates, updateStatus, note, close });
         void Layout()
         {
             // Measured at the real DPI: fixed 96-DPI boxes clipped
@@ -5676,6 +5684,9 @@ public sealed class NativeMainForm : Form
             y += Ui.Px(d, 64);
             sound.SetBounds(m, y, Math.Min(w, Ui.Px(d, 420)), Ui.Px(d, 52));
             y += Ui.Px(d, 68);
+            y += FitLabel(hfLabel, w, m, y) + Ui.Px(d, 6);
+            hfToken.SetBounds(m, y, w, Ui.Px(d, 36));
+            y += Ui.Px(d, 36) + Ui.Px(d, 16);
             var checkSize = Ui.ButtonSize(checkUpdates, w);
             int checkHeight = Math.Max(Ui.Px(d, 44), checkSize.Height);
             checkUpdates.SetBounds(m, y, checkSize.Width, checkHeight);
