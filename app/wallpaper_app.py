@@ -61,9 +61,9 @@ COMFY_URL = os.environ.get("COMFYUI_URL", "http://127.0.0.1:8188").rstrip("/")
 HOST = "127.0.0.1"
 PORT = int(os.environ.get("WALLPAPER_APP_PORT", "8765"))
 # The one backend version.  The native program carries the same release
-# as Windows metadata 2.0.3; BACKEND_BUILD below still distinguishes
+# as Windows metadata 2.0.4; BACKEND_BUILD below still distinguishes
 # stale code within a version, because a version string alone cannot.
-VERSION = "2.0.3"
+VERSION = "2.0.4"
 
 # This file's hash, taken once at import.  The launcher hashes the
 # installed app/wallpaper_app.py on disk and compares, so a backend left
@@ -2614,6 +2614,146 @@ def fit_whole_photo(source_size, frame_size, anchor="bottom") -> Placement:
     return Placement(x, y, width, height)
 
 
+# ---------------------------------------------------------------------------
+# Large subject placement (2.0.4).  Whole-photo placement fits a wide
+# photo inside a tall frame by width, so a 16:9 photo on iPhone fills
+# only about a quarter of the frame height and the subject reads tiny.
+# Large subject instead scales the photo UP until it fills about two
+# thirds of the frame height; the frame then keeps a window of the
+# placed photo and the sides outside the frame are trimmed from the
+# final image.  The pipeline downstream only ever sees the VISIBLE
+# rectangle (the placed rect clipped to the frame) plus the visible
+# crop of the photo at the placed scale, so every existing seam and
+# stage rule keeps working on an in-frame rectangle, and the visible
+# pixels are the original's own pixels at the placed scale -- the
+# same pixel-real guarantee as whole-photo mode, at a larger scale.
+# ---------------------------------------------------------------------------
+
+PLACEMENT_WHOLE = "whole"
+PLACEMENT_LARGE = "large"
+# The placed photo's height as a fraction of the frame height in
+# Large subject mode: big enough to fix "stupid small" (whole-photo
+# gives a 16:9 photo about 26% on iPhone), short of filling the frame
+# (100% would be a plain cover-crop with nothing left to generate and
+# the subject's head in the clock).
+LARGE_SUBJECT_HEIGHT_FRACTION = 0.65
+
+
+def normalize_placement_spec(spec):
+    """(mode, offset) from a payload/settings value, or None.
+
+    Anything unrecognised is whole-photo: a payload from an older
+    window, a history entry or a hand-written request can never turn
+    the new placement on by accident.  Offset is the fraction of the
+    trimmable slack kept on the left: 0 keeps the photo's left edge,
+    1 its right edge, 0.5 centres it.
+    """
+    if not isinstance(spec, dict):
+        return None
+    mode = spec.get("mode")
+    if mode not in (PLACEMENT_WHOLE, PLACEMENT_LARGE):
+        return None
+    try:
+        offset = float(spec.get("offset", 0.5))
+    except (TypeError, ValueError):
+        offset = 0.5
+    return {"mode": mode, "offset": max(0.0, min(1.0, offset))}
+
+
+def fit_large_subject(source_size, frame_size, offset=0.5):
+    """Large-subject placement: (placed, visible, fell_back).
+
+    ``placed`` is the photo's rectangle at the large scale in frame
+    coordinates -- it can extend past the left/right edges (negative
+    x).  ``visible`` is that rectangle clipped to the frame: the only
+    part that reaches the final image.  ``fell_back`` is True when the
+    whole-photo placement was used instead, either because the photo
+    already fills at least the target height whole (a portrait photo
+    on iPhone is already big) or because at the target height the
+    photo would be too narrow to cover the frame's width, which
+    would leave generated gaps at the sides.
+    """
+    sw, sh = (int(source_size[0]), int(source_size[1]))
+    fw, fh = (int(frame_size[0]), int(frame_size[1]))
+    if min(sw, sh, fw, fh) <= 0:
+        raise ValueError("Image and frame dimensions must be positive")
+    whole = fit_whole_photo(source_size, frame_size, "bottom")
+    target_scale = LARGE_SUBJECT_HEIGHT_FRACTION * fh / sh
+    whole_scale = min(fw / sw, fh / sh)
+    if target_scale <= whole_scale or sw * target_scale < fw:
+        return whole, whole, True
+    width = round(sw * target_scale)
+    height = round(sh * target_scale)
+    slack = width - fw
+    x = -round(max(0.0, min(1.0, offset)) * slack)
+    placed = Placement(x, fh - height, width, height)
+    visible = Placement(0, placed.y, fw, height)
+    return placed, visible, False
+
+
+def resolve_placement(source_size, frame_size, anchor, spec):
+    """(placed, visible, info) for one frame and placement spec.
+
+    Whole-photo (no spec, mode "whole", or a non-bottom anchor --
+    Large subject is a vertical-frame idea and the composer only
+    offers it there) is exactly fit_whole_photo, placed == visible.
+    The info dict is JSON-ready and is what the sidecar, the stored
+    generation state and the result details all record.
+    """
+    spec = normalize_placement_spec(spec)
+    whole = fit_whole_photo(source_size, frame_size, anchor)
+    if spec is None or spec["mode"] != PLACEMENT_LARGE or anchor != "bottom":
+        return whole, whole, {"mode": PLACEMENT_WHOLE,
+                              "offset": spec["offset"] if spec else 0.5,
+                              "fell_back": False,
+                              "placed": asdict(whole),
+                              "visible": asdict(whole)}
+    placed, visible, fell_back = fit_large_subject(
+        source_size, frame_size, spec["offset"])
+    return placed, visible, {"mode": PLACEMENT_LARGE,
+                             "offset": spec["offset"],
+                             "fell_back": fell_back,
+                             "placed": asdict(placed),
+                             "visible": asdict(visible)}
+
+
+def visible_crop(source, placed, visible):
+    """The visible part of the photo at the placed scale.
+
+    The photo is resized ONCE to the placed size (the same single
+    Lanczos resample whole-photo mode performs) and the frame's
+    window is cut out of it, so the returned image's pixels are the
+    original's pixels at the placed scale, and its size is exactly
+    the visible rectangle's size.
+    """
+    resized = source.resize((placed.width, placed.height), Image.LANCZOS)
+    box = (visible.x - placed.x, visible.y - placed.y,
+           visible.right - placed.x, visible.bottom - placed.y)
+    if box == (0, 0, placed.width, placed.height):
+        return resized
+    return resized.crop(box)
+
+
+def scaled_placement(placement, from_size, to_size):
+    """Edge-for-edge mapping with NO clamping to the target frame.
+
+    aligned_placement's rounding (floor for left/top, ceil for
+    right/bottom, edges on the source frame's boundary stay exact),
+    but a rectangle that extends past the source frame keeps
+    extending past the target frame: a stored Large-subject placed
+    rectangle must reproduce its overflow at an upscale target, or
+    the recomposite would frame a different window of the photo.
+    """
+    sx = to_size[0] / from_size[0]
+    sy = to_size[1] / from_size[1]
+    eps = 1e-9
+    x = math.floor(placement.x * sx + eps)
+    y = math.floor(placement.y * sy + eps)
+    right = math.ceil(placement.right * sx - eps)
+    bottom = math.ceil(placement.bottom * sy - eps)
+    return Placement(x, y, right - x, bottom - y)
+
+
 def generation_placement(final_placement, final_size, generation_size, kind):
     """Map the final-frame photo rectangle onto the generation canvas."""
     if kind == "padded-full":
@@ -2865,6 +3005,31 @@ def pass_padding(segment):
 # while protection hands over to the generated layer across a narrow
 # transition at the edge instead of ending in one pixel.  No content,
 # colour or photo is special-cased anywhere in this.
+#
+# V5 (2.0.4, the ultrawide wall retest of 2026-12-18): the rectangle
+# was STILL visible on plain and patterned walls -- fine real grain
+# on one side, a smoother generated surface on the other, and a thin
+# hard line between.  Two measured causes.  (1) Subject protection
+# compared |photo - redraw| blurred AFTER the difference, so every
+# edge of a periodic pattern the model redrew a few pixels out of
+# register (beadboard grooves, dotted paper) stayed at full mismatch
+# strength along the whole seam, protection pinned the photo opaque
+# and the feather collapsed to the 10px transition: a hard seam on
+# exactly the surfaces that show seams worst.  Protection now
+# compares low-frequency content (both sides blurred BEFORE the
+# difference): a shifted pattern has the same blurred tone as
+# itself and feathers; a real subject difference is a large-area
+# tone difference and still protects.  (2) The texture match
+# measured the redraw INSIDE the rectangle against the photo, but
+# the step the eye catches is between the photo's grain inside the
+# edge and the generated band OUTSIDE it, which a sized-up
+# generation leaves smoother even when the redraw measured fine.
+# Each generated edge now gets its own band measurement and, when
+# the outside really is softer, a local unsharp + grain treatment
+# fading out over about a feather's depth (_match_boundary_texture).
+# The feather itself also follows the frame's width on wide frames
+# (_feather_px): a 3754-wide ultrawide seam blends over ~146px, not
+# the 82 its short side alone would give.
 SEAM_TONE_BAND_PX = 80      # inside the photo, at a 1080px short side
 SEAM_CORRECTION_PX = 80     # outside it, same scale; cosine to nothing
 SEAM_TONE_GAIN = (0.85, 1.18)
@@ -2952,6 +3117,21 @@ def _seam_scale(frame_size):
     gets twice the correction depth of the 3754x1056 one it is sized
     from, and an iPhone file a little more than an ultrawide."""
     return max(0.5, min(2.5, min(frame_size) / 1080.0))
+
+
+def _feather_px(frame_size, scale):
+    """Feather width for a composite, in frame pixels.
+
+    The historical rule is 84px at the seam scale (which follows the
+    frame's SHORT side).  On a wide frame the seam is a long line
+    the eye tracks across the whole picture, so the width follows
+    the frame's width too: 2160px of width earns the base 84, the
+    3754-wide ultrawide about 146, a 7680 file the capped 210.
+    Portrait frames are unchanged -- their short-side scale already
+    exceeds the width rule (iPhone 1320 wide: 1.22 against 0.61).
+    """
+    return max(12, round(SEAM_FEATHER_PX * max(
+        scale, min(2.5, frame_size[0] / 2160.0))))
 
 
 def _boundary_repair_px(from_size, to_size):
@@ -3472,6 +3652,106 @@ def _match_generated_texture(frame, photo, placement, scale):
     return frame, info
 
 
+def _match_boundary_texture(frame, photo, placement, edges, scale,
+                            feather):
+    """Bring the generated band beside each seam up to the photo.
+
+    The v3/v4 texture match measures the model's redraw of the photo
+    (inside the rectangle) against the photo, and treats the whole
+    frame at once.  But the step the eye catches at a composite
+    boundary is between the photo's own grain just inside the edge
+    and the GENERATED band just outside it -- a band that interior
+    measurement never looks at, and that a sized-up generation
+    leaves smoother than the photo even when the redraw inside
+    measured fine (the ultrawide wall slice of 2026-12-18: fine real
+    grain one side, smooth generated surface the other, one hard
+    line between).  So, per generated edge: measure fine-detail
+    energy in the photo band inside the edge and the generated band
+    outside it, and only when the outside really is softer, unsharp
+    it and add fine grain there -- full strength at the edge, fading
+    to nothing about a feather beyond it, so texture ramps across
+    the boundary instead of stepping at it.  The photo rectangle
+    itself is never touched; the interior stays the photo's own
+    pixels, and the paste that follows is unchanged.
+    """
+    info = {}
+    depth_max = max(int(feather), round(140 * scale))
+    for edge in edges:
+        p = placement
+        if edge == "left":
+            out_box = (max(0, p.x - depth_max), p.y, p.x, p.bottom)
+            in_box = (0, 0, min(depth_max, p.width), p.height)
+        elif edge == "right":
+            out_box = (p.right, p.y,
+                       min(frame.width, p.right + depth_max), p.bottom)
+            in_box = (max(0, p.width - depth_max), 0, p.width, p.height)
+        elif edge == "top":
+            out_box = (p.x, max(0, p.y - depth_max), p.right, p.y)
+            in_box = (0, 0, p.width, min(depth_max, p.height))
+        else:
+            out_box = (p.x, p.bottom, p.right,
+                       min(frame.height, p.bottom + depth_max))
+            in_box = (0, max(0, p.height - depth_max), p.width, p.height)
+        if out_box[2] <= out_box[0] or out_box[3] <= out_box[1]:
+            continue
+        band_out = frame.crop(out_box)
+        band_in = photo.crop(in_box)
+        vertical = edge in ("left", "right")
+        depth = band_out.width if vertical else band_out.height
+        e_in = _texture_energy(band_in)
+        e_out = _texture_energy(band_out)
+        deficit = e_in - e_out
+        entry = {"photo_detail": round(e_in, 2),
+                 "generated_detail": round(e_out, 2),
+                 "unsharp_percent": 0, "grain_sigma": 0.0,
+                 "depth_px": depth}
+        info[edge] = entry
+        if deficit <= 0.8:
+            continue
+        percent = int(min(95, 35 + deficit * 15))
+        sigma = min(5.0, deficit * 1.05)
+        treated = band_out.filter(ImageFilter.UnsharpMask(
+            radius=max(1.2, 2.2 * scale), percent=percent, threshold=3))
+        if sigma > 0:
+            grain = Image.effect_noise(band_out.size, sigma)
+            treated = ImageChops.add(treated, grain.convert("RGB"),
+                                     1.0, -128)
+        # Calibrate against the band itself: the unsharp/grain
+        # recipe comes from the whole-frame match, and applied to
+        # one band at full strength it can overshoot -- a band more
+        # textured than the photo is the same visible step with the
+        # sign flipped.  Blend the treatment back toward the
+        # untreated band by the measured overshoot, so the band
+        # lands on the photo's energy, not past it.
+        e_treated = _texture_energy(treated)
+        if e_treated > e_in and e_treated > e_out:
+            share = (e_in - e_out) / (e_treated - e_out)
+            treated = Image.blend(band_out, treated,
+                                  max(0.0, min(1.0, share)))
+        # Fade: full strength for the first half of the band (the
+        # part beside the seam, where the step would show), then a
+        # cosine falloff to nothing at the band's far edge, so the
+        # treatment itself has no edge to see.
+        half = max(1, depth // 2)
+        ramp = [255 if d < half else round(
+            255 * 0.5 * (1 + math.cos(math.pi * (d - half) / half)))
+            for d in range(depth)]
+        if edge in ("left", "top"):
+            ramp = ramp[::-1]
+        if vertical:
+            strip = Image.new("L", (depth, 1))
+            strip.putdata(ramp)
+            fade = strip.resize(band_out.size)
+        else:
+            strip = Image.new("L", (1, depth))
+            strip.putdata(ramp)
+            fade = strip.resize(band_out.size)
+        frame.paste(treated, (out_box[0], out_box[1]), fade)
+        entry.update(unsharp_percent=percent,
+                     grain_sigma=round(sigma, 2))
+    return frame, info
+
+
 def _edge_distance_mask(photo, placement, edges, depth):
     """0 at each generated edge, smoothstep to 255 ``depth`` pixels in,
     min across edges so corners agree."""
@@ -3502,12 +3782,26 @@ def _edge_distance_mask(photo, placement, edges, depth):
 def _seam_mask(frame, photo, placement, edges, feather, scale):
     """(wide smooth feather with the real subject protected, transition).
 
-    Alpha rises on a smoothstep from each generated edge.  A blurred
+    Alpha rises on a smoothstep from each generated edge.  A
     real-vs-redraw mismatch map then raises it: bedding, wall and sky
     correspond and feather fully; anything the model redrew differently
     stays opaque, so there is no ghost or double subject.  The map is
     dilated and blurred, so protection has soft borders of its own
     and cannot wobble pixel to pixel along the seam.
+
+    V5 (2.0.4): the mismatch is measured on LOW-FREQUENCY content --
+    both sides blurred before the difference, not the difference
+    blurred after.  Blurring |photo - redraw| keeps every misregistered
+    edge at full strength, so a periodic pattern the model redrew a
+    few pixels out of register (beadboard grooves, dotted paper, any
+    regular texture) read as "a different thing" along the whole
+    edge, protection pinned the photo opaque, and the feather
+    collapsed to the narrow edge transition -- a hard seam with a
+    thin line, on exactly the plain/patterned surfaces that show
+    seams worst.  A pattern shifted a few pixels has the same
+    blurred tone as itself, so it now feathers like the plain
+    background it is; a genuine subject difference is a large-area
+    tone difference and survives the blur at full strength.
 
     Protection itself is capped by a narrow transition at the edge:
     opaque right to the rectangle was a razor cut against the softer
@@ -3521,11 +3815,12 @@ def _seam_mask(frame, photo, placement, edges, feather, scale):
     p = placement
     mask = _edge_distance_mask(photo, p, edges, feather)
     redraw = frame.crop((p.x, p.y, p.right, p.bottom))
-    diff = ImageChops.difference(photo, redraw)
+    blur = ImageFilter.GaussianBlur(max(2.0, 4 * scale))
+    diff = ImageChops.difference(photo.filter(blur), redraw.filter(blur))
     red, green, blue = diff.split()
     mismatch = ImageChops.lighter(ImageChops.lighter(red, green), blue)
     mismatch = mismatch.filter(ImageFilter.GaussianBlur(
-        max(2.0, 4 * scale)))
+        max(1.5, 2 * scale)))
     lut = []
     for v in range(256):
         if v <= SEAM_PROTECT_LO:
@@ -3585,6 +3880,7 @@ def composite_photo_back(frame, photo, placement, interior_redrawn=False,
         "tone_match": None,
         "local_gain": None,
         "texture_match": None,
+        "boundary_texture": None,
     }
     coefficients = None
     if edges and interior_redrawn and not redraw_allowed:
@@ -3611,9 +3907,10 @@ def composite_photo_back(frame, photo, placement, interior_redrawn=False,
                     lut.append(max(0, min(255, round(value + move))))
             frame = frame.point(lut)
     if edges and interior_redrawn and coefficients:
-        # V3/V4.  Feather never eats more than a third of the photo on an
-        # axis that has generated edges, however small the source.
-        feather = max(12, round(SEAM_FEATHER_PX * scale))
+        # V3/V4, feather widened for wide frames in V5.  Feather never
+        # eats more than a third of the photo on an axis that has
+        # generated edges, however small the source.
+        feather = _feather_px(frame.size, scale)
         spans = [placement.width if e in ("left", "right")
                  else placement.height for e in edges]
         feather = min(feather, max(8, min(spans) // 3))
@@ -3636,16 +3933,23 @@ def composite_photo_back(frame, photo, placement, interior_redrawn=False,
                                       feather, scale)
         frame, treatment["texture_match"] = _match_generated_texture(
             frame, photo, placement, scale)
+        frame, treatment["boundary_texture"] = _match_boundary_texture(
+            frame, photo, placement, edges, scale, feather)
         frame.paste(photo, (placement.x, placement.y), mask)
         treatment.update(
-            method="v4: global edge-band tone fit, local blurred gain "
+            method="v5: global edge-band tone fit, local blurred gain "
                    "map, boundary correction on both sides of each "
                    "edge, boundary line repaired across it without "
                    "erasing anything cut off at the crop, generated "
-                   "texture matched to the photo, whole uncropped "
-                   "photo through a wide subject-protected feather "
-                   "with a narrow subject transition at the edge, "
-                   "pixel-exact beyond the feather",
+                   "texture matched to the photo and, per edge, the "
+                   "generated band outside the seam matched to the "
+                   "photo band inside it, whole uncropped photo "
+                   "through a wide subject-protected feather "
+                   "(protection measured on low-frequency content, so "
+                   "a misregistered pattern feathers instead of "
+                   "pinning the photo hard at the edge) with a narrow "
+                   "subject transition at the edge, pixel-exact "
+                   "beyond the feather",
             interior_feather_px=feather,
             correction_depth_px=max(
                 8, round(SEAM_QWEN_CORRECTION_PX * scale)),
@@ -3659,6 +3963,12 @@ def composite_photo_back(frame, photo, placement, interior_redrawn=False,
     for edge in edges:
         _check_cancelled(cancel_event)
         _repair_boundary_line(frame, photo, placement, edge, repair_px)
+    if edges:
+        # The generated strips can be smoother than the photo too;
+        # the same per-edge band match as the redrawn-interior path.
+        frame, treatment["boundary_texture"] = _match_boundary_texture(
+            frame, photo, placement, edges, scale,
+            _feather_px(frame.size, scale))
     frame.paste(photo, (placement.x, placement.y))
     return frame, treatment
 
@@ -4358,21 +4668,56 @@ def is_oom(error: Exception) -> bool:
 
 def generate_one(source, preset_key, mode_key, prompt, seed, steps, guidance,
                  ultrawide_7680, progress, profile=None, model=None,
-                 cancel_event=None, state_out=None):
+                 cancel_event=None, state_out=None, placement_spec=None):
     profile = profile or ACTIVE_PROFILE
     preset = get_presets(profile)[preset_key]
     mode = preset["modes"][mode_key]
     source = flatten_on_white(source)[0]   # the worker already does; never alpha-drop
-    final_placement = fit_whole_photo(source.size, preset["final"], preset["anchor"])
-    gen_placement = generation_placement(
-        final_placement, preset["final"], mode["generation"], mode["kind"]
-    )
+    placed_final, visible_final, placement_info = resolve_placement(
+        source.size, preset["final"], preset["anchor"], placement_spec)
+    large = (placement_info["mode"] == PLACEMENT_LARGE
+             and not placement_info["fell_back"])
+    if large:
+        # The strip pipeline grows outward from an in-frame
+        # rectangle, so it works on the visible rectangle at
+        # generation scale; the finish composites the visible crop
+        # at final scale, whose own fit is exactly that rectangle.
+        gen_placement = generation_placement(
+            visible_final, preset["final"], mode["generation"],
+            mode["kind"])
+        gen_placed = (placed_final if mode["kind"] == "padded-full"
+                      else scaled_placement(placed_final, preset["final"],
+                                            mode["generation"]))
+        work_source = visible_crop(source, gen_placed, gen_placement)
+        finish_source = visible_crop(source, placed_final, visible_final)
+        placement_state = {"mode": placement_info["mode"],
+                           "offset": placement_info["offset"],
+                           "fell_back": False,
+                           "placed": asdict(gen_placed),
+                           "visible": asdict(gen_placement)}
+    else:
+        gen_placement = generation_placement(
+            visible_final, preset["final"], mode["generation"],
+            mode["kind"])
+        work_source = finish_source = source
+        placement_state = None
     passes = expansion_plan(gen_placement, mode["generation"])
     total = sum(len(p.segments) for p in passes)
     progress(f"Planned {total} outpaint pass(es), {steps} steps each.",
              {"passes_total": total, "pass_current": 0, "step": 0,
               "steps": steps, "phase": "planned"})
-    current = source.resize((gen_placement.width, gen_placement.height), Image.LANCZOS)
+    if placement_info["mode"] == PLACEMENT_LARGE:
+        progress(
+            "Large subject cannot cover this frame's width at the "
+            "large size (or the photo is already that big placed "
+            "whole), so the whole photo was placed as usual."
+            if placement_info["fell_back"] else
+            "Large subject: the photo is placed bigger, the frame "
+            "keeps the chosen window of it, and only the remaining "
+            "gap is generated.",
+            {"passes_total": total, "pass_current": 0, "step": 0,
+             "steps": steps, "phase": "planned"})
+    current = work_source.resize((gen_placement.width, gen_placement.height), Image.LANCZOS)
     rect = gen_placement
     done = 0
     for index, step in enumerate(passes):
@@ -4417,8 +4762,14 @@ def generate_one(source, preset_key, mode_key, prompt, seed, steps, guidance,
     if not passes:
         current = current.resize(mode["generation"], Image.LANCZOS)
     pre_finish = current.copy()
-    image, info = finish_result(current, source, preset_key, mode_key,
+    image, info = finish_result(current, finish_source, preset_key, mode_key,
                                 ultrawide_7680, profile, model=model)
+    info["placement"] = (placement_state if large else
+                         {"mode": placement_info["mode"],
+                          "offset": placement_info["offset"],
+                          "fell_back": placement_info["fell_back"],
+                          "placed": placement_info["placed"],
+                          "visible": placement_info["visible"]})
     info.update({"outpaint_method": "one side at a time, limited context, "
                  "ImagePadForOutpaint feathering 24, original composited back",
                  "outpaint_passes": total, "passes": total,
@@ -4440,6 +4791,7 @@ def generate_one(source, preset_key, mode_key, prompt, seed, steps, guidance,
             "native_original": gen_placement,
             "generation_final_original": Placement(
                 **info["source_placement"]),
+            "placement": placement_state,
             "qwen_stages": None,
             "flux": {"mode_kind": mode["kind"],
                      "generation_size": list(mode["generation"]),
@@ -4630,7 +4982,7 @@ def _qwen_rect_placement(rect, outer, size):
 
 
 def qwen_outpaint_plan(source_size, preset_key, mode_key, stages=None,
-                       variant="current"):
+                       variant="current", placement_spec=None):
     """The whole staged plan, decided from geometry alone.
 
     No setting and no UI control: the photo's kept fraction and its
@@ -4642,14 +4994,24 @@ def qwen_outpaint_plan(source_size, preset_key, mode_key, stages=None,
     deliberately the Original-prompt plan object for object.  V1 is the one
     exception: one pass on the Safe canvas for Standard and Safe
     alike, because its training targets were no more than about 1 MP.
+
+    ``placement_spec`` (2.0.4) is the one payload-driven input: the
+    composer's Placement choice.  The plan is built on the VISIBLE
+    rectangle (see resolve_placement), so stage geometry, kept
+    fractions and side extensions are all computed on the in-frame
+    rectangle the final image will actually show; the full placed
+    rectangle rides along as ``placed_placement`` for the composite
+    and the stored state.  With no spec (or a spec that falls back)
+    the plan is the whole-photo plan it always was.
     """
     variant = _qwen_variant(variant=variant)
     if mode_key not in QWEN_SIZES[preset_key]:
         mode_key = "safe"
     canvas_mode = "safe" if variant == "v1" else mode_key
     frame_size = QWEN_SIZES[preset_key][canvas_mode]
-    placement = fit_whole_photo(source_size, frame_size,
-                                PRESETS_16GB[preset_key]["anchor"])
+    placed, placement, placement_info = resolve_placement(
+        source_size, frame_size, PRESETS_16GB[preset_key]["anchor"],
+        placement_spec)
     kept = (placement.width * placement.height
             / (frame_size[0] * frame_size[1]))
     count = (1 if variant == "v1" else
@@ -4681,8 +5043,27 @@ def qwen_outpaint_plan(source_size, preset_key, mode_key, stages=None,
     return {"preset": preset_key, "mode": mode_key,
             "canvas_mode": canvas_mode, "qwen_variant": variant,
             "frame_size": frame_size, "placement": placement,
+            "placed_placement": placed,
+            "placement_info": placement_info,
             "kept_fraction": kept, "stage_count": count,
             "rects": rects, "stages": planned}
+
+
+def plan_source(plan, source):
+    """The image a plan's geometry calls "the photo".
+
+    Whole-photo plans: the source itself, untouched, so every
+    existing caller keeps its byte-for-byte path.  A Large-subject
+    plan that did not fall back: the visible crop of the photo at the
+    placed scale, whose size is exactly the plan's (visible)
+    placement -- from there on the pipeline cannot tell it apart
+    from a photo that was always that shape.
+    """
+    info = plan.get("placement_info") or {}
+    if info.get("mode") == PLACEMENT_LARGE and not info.get("fell_back"):
+        return visible_crop(source, plan["placed_placement"],
+                            plan["placement"])
+    return source
 
 
 def _qwen_composite_stage(frame, known_image, known_placement, source,
@@ -5187,7 +5568,8 @@ def _qc_profile_ranges(oriented):
     return swing(depth), swing(span), round(step, 2)
 
 
-def _qwen_plain_background(source, preset_key, mode_key, variant):
+def _qwen_plain_background(source, preset_key, mode_key, variant,
+                           placement_spec=None):
     """Is every large extension beside a measured-plain background?
 
     The same strip measurement the repetition check uses on a
@@ -5203,9 +5585,10 @@ def _qwen_plain_background(source, preset_key, mode_key, variant):
     reading = {"plain": False, "sides": {}}
     try:
         plan = qwen_outpaint_plan(source.size, preset_key, mode_key,
-                                  variant=variant)
+                                  variant=variant,
+                                  placement_spec=placement_spec)
         p, (frame_w, frame_h) = plan["placement"], plan["frame_size"]
-        photo = flatten_on_white(source)[0].resize(
+        photo = flatten_on_white(plan_source(plan, source))[0].resize(
             (p.width, p.height), Image.LANCZOS)
         strips = {
             "top": (p.y, p.height, photo.crop(
@@ -5289,7 +5672,7 @@ def _qwen_plain_background(source, preset_key, mode_key, variant):
 def _generate_qwen_once(source, preset_key, mode_key, prompt, seed, steps,
                         ultrawide_7680, progress, model=None,
                         cancel_event=None, stages=None, state_out=None,
-                        announce_plan=True):
+                        announce_plan=True, placement_spec=None):
     if mode_key not in QWEN_SIZES[preset_key]:
         mode_key = "safe"
     source = flatten_on_white(source)[0]   # the worker already does; never alpha-drop
@@ -5299,10 +5682,14 @@ def _generate_qwen_once(source, preset_key, mode_key, prompt, seed, steps,
     route_label = (model or {}).get("label") or route["label"]
     files = qwen_files_for(variant=variant)
     plan = qwen_outpaint_plan(source.size, preset_key, mode_key, stages=stages,
-                              variant=variant)
+                              variant=variant, placement_spec=placement_spec)
     count = plan["stage_count"]
     native_placement = plan["placement"]
     frame_size = plan["frame_size"]
+    placement_info = plan["placement_info"]
+    # The photo this plan's geometry means: the source itself, or the
+    # Large-subject visible crop at the placed scale.
+    effective = plan_source(plan, source)
 
     def _check_cancel():
         if cancel_event is not None and cancel_event.is_set():
@@ -5329,7 +5716,29 @@ def _generate_qwen_once(source, preset_key, mode_key, prompt, seed, steps,
              "stage_current": 0, "stage_total": count, "step": 0,
              "steps": steps, "phase": "planned", "step_progress": False,
              "model_key": model_key, "qwen_variant": variant})
-    known_image = source
+        if placement_info["mode"] == PLACEMENT_LARGE:
+            if placement_info["fell_back"]:
+                progress(
+                    "Large subject cannot cover this frame's width at "
+                    "the large size (or the photo is already that big "
+                    "placed whole), so the whole photo was placed as "
+                    "usual.", dict(
+                        {"passes_total": count, "pass_current": 0,
+                         "stage_current": 0, "stage_total": count,
+                         "step": 0, "steps": steps, "phase": "planned",
+                         "step_progress": False, "model_key": model_key,
+                         "qwen_variant": variant}))
+            else:
+                progress(
+                    "Large subject: the photo is placed bigger, the "
+                    "frame keeps the chosen window of it, and only the "
+                    "remaining gap is generated.", dict(
+                        {"passes_total": count, "pass_current": 0,
+                         "stage_current": 0, "stage_total": count,
+                         "step": 0, "steps": steps, "phase": "planned",
+                         "step_progress": False, "model_key": model_key,
+                         "qwen_variant": variant}))
+    known_image = effective
     captured = {}
     stage_info = []
     frame = seam = placement = output_size = None
@@ -5382,7 +5791,7 @@ def _generate_qwen_once(source, preset_key, mode_key, prompt, seed, steps,
             # stage's known content.
             frame, seams = _qwen_composite_stage(
                 generated, known_image,
-                known_at if index else None, source,
+                known_at if index else None, effective,
                 stage["original_placement"],
                 _boundary_repair_px(canvas_size, canvas_size))
             known_image = frame
@@ -5411,7 +5820,7 @@ def _generate_qwen_once(source, preset_key, mode_key, prompt, seed, steps,
                 frame, known_image,
                 (aligned_placement(stage["known_rect"], frame_size,
                                    output_size) if index else None),
-                source, placement,
+                effective, placement,
                 _boundary_repair_px(frame_size, output_size))
             seam = seams["original"]
             captured["seams"] = seams
@@ -5442,6 +5851,7 @@ def _generate_qwen_once(source, preset_key, mode_key, prompt, seed, steps,
         "native_generation_resolution": list(frame_size),
         "final_file_resolution": list(output_size),
         "source_placement": asdict(placement),
+        "placement": placement_info,
         "seam_treatment": seam,
         "native_source_placement": asdict(native_placement),
         "native_7680_generation": False,
@@ -5504,6 +5914,13 @@ def _generate_qwen_once(source, preset_key, mode_key, prompt, seed, steps,
             "frame_interior": "model redraw of the whole canvas",
             "native_original": native_placement,
             "generation_final_original": placement,
+            "placement": (
+                {"mode": placement_info["mode"],
+                 "offset": placement_info["offset"],
+                 "fell_back": placement_info["fell_back"],
+                 "placed": asdict(plan["placed_placement"]),
+                 "visible": asdict(native_placement)}
+                if placement_info["mode"] == PLACEMENT_LARGE else None),
             "qwen_stages": stage_info, "flux": None,
             "seam_known": (captured.get("seams") or {}).get("known"),
             "seam_original": seam,
@@ -5514,7 +5931,7 @@ def _generate_qwen_once(source, preset_key, mode_key, prompt, seed, steps,
 
 def generate_qwen_one(source, preset_key, mode_key, prompt, seed, steps,
                       ultrawide_7680, progress, model=None, cancel_event=None,
-                      stages=None, state_out=None):
+                      stages=None, state_out=None, placement_spec=None):
     """One Qwen candidate, with the plain-background repetition check.
 
     The explicit v1 test route is left exactly as it was: a test
@@ -5544,13 +5961,15 @@ def generate_qwen_one(source, preset_key, mode_key, prompt, seed, steps,
         return _generate_qwen_once(
             source, preset_key, mode_key, prompt, seed, steps,
             ultrawide_7680, progress, model=model,
-            cancel_event=cancel_event, stages=stages, state_out=state_out)
+            cancel_event=cancel_event, stages=stages, state_out=state_out,
+            placement_spec=placement_spec)
     # Measured before generating, on the source alone.  Only the
     # training route with no user words gets the Scene sentence;
     # the Original route already describes plain continuation at
     # length and a custom Scene is the user's.  An explicit stage
     # override (tests) is never second-guessed.
-    plain = _qwen_plain_background(source, preset_key, mode_key, variant)
+    plain = _qwen_plain_background(source, preset_key, mode_key, variant,
+                                   placement_spec=placement_spec)
     scene_first = bool(plain["plain"] and variant == "training"
                        and prompt == QWEN_TRIGGER)
     if plain.get("one_stage_exception") and stages is None:
@@ -5566,10 +5985,24 @@ def generate_qwen_one(source, preset_key, mode_key, prompt, seed, steps,
             source, preset_key, mode_key, attempt_prompt, attempt_seed,
             steps, ultrawide_7680, progress, model=model,
             cancel_event=cancel_event, stages=stages, state_out=captured,
-            announce_plan=attempt == 0)
+            announce_plan=attempt == 0, placement_spec=placement_spec)
         try:
+            # The check measures the photo the frame actually holds:
+            # for a Large-subject frame that is the visible crop at
+            # the placed scale, not the whole source squeezed into
+            # the visible rectangle.
+            assess_source = source
+            placed_info = info.get("placement") or {}
+            if (placed_info.get("mode") == PLACEMENT_LARGE
+                    and not placed_info.get("fell_back")):
+                placed_out = scaled_placement(
+                    Placement(**placed_info["placed"]),
+                    tuple(info["native_generation_resolution"]),
+                    tuple(info["final_file_resolution"]))
+                assess_source = visible_crop(
+                    source, placed_out, Placement(**info["source_placement"]))
             assessment = _qwen_repetition_assessment(
-                frame, source, Placement(**info["source_placement"]))
+                frame, assess_source, Placement(**info["source_placement"]))
         except GenerationCancelled:
             raise
         except Exception as exc:
@@ -6217,7 +6650,8 @@ SETTINGS_KEYS = ("action", "output", "resolution", "model", "attempts",
                  "ultrawide_7680", "auto_fallback", "alsomake",
                  "mask_feather", "upscale_scale", "upscale_width",
                  "upscale_model", "background_method", "trim_logo",
-                 "edit_model", "logo_model", "create_model")
+                 "edit_model", "logo_model", "create_model",
+                 "placement", "placement_offset")
 
 
 def _clean_settings(settings):
@@ -6515,10 +6949,16 @@ def _store_wallpaper_state(state, info, original_bytes, result_id,
             "placements": {
                 "native_original": asdict(state["native_original"]),
                 "generation_final_original":
-                    asdict(state["generation_final_original"])},
+                    asdict(state["generation_final_original"]),
+                # 2.0.4: the Large-subject record (placed rectangle in
+                # coordinate space, possibly extending past the frame)
+                # when the run used it; absent for whole-photo runs,
+                # whose manifests are exactly what they always were.
+                **({"placement": state["placement"]}
+                   if state.get("placement") else {})},
             "qwen_stages": state.get("qwen_stages"),
             "flux": state.get("flux"),
-            "seam": {"algorithm": "v4 measured seam (composite_photo_back)",
+            "seam": {"algorithm": "v5 measured seam (composite_photo_back)",
                      "generation_known": state.get("seam_known"),
                      "generation_original": state.get("seam_original"),
                      "known_redraw_allowed": _redraw_allowed(state.get("seam_known")),
@@ -6549,6 +6989,40 @@ def _valid_placement(data, bounds=None):
     if bounds and (at.right > bounds[0] or at.bottom > bounds[1]):
         return None
     return at
+
+
+def _valid_placement_record(data, bounds=None):
+    """A stored 2.0.4 placement block, or None when malformed.
+
+    The placed rectangle may extend past the frame (negative x is
+    the whole point of Large subject), so it is checked loosely --
+    integer fields, positive size -- while the visible rectangle
+    must satisfy the strict in-frame rule.  A record that is present
+    but malformed invalidates the manifest: an upscale that guessed
+    at the framing would crop the photo differently from the file
+    Dalton approved, which is worse than no upscale data at all.
+    """
+    if not isinstance(data, dict):
+        return None
+    if data.get("mode") not in (PLACEMENT_WHOLE, PLACEMENT_LARGE):
+        return None
+    offset = data.get("offset")
+    if (not isinstance(offset, (int, float)) or isinstance(offset, bool)
+            or not 0.0 <= float(offset) <= 1.0):
+        return None
+    if not isinstance(data.get("fell_back"), bool):
+        return None
+    placed = data.get("placed")
+    if not isinstance(placed, dict):
+        return None
+    values = [placed.get(k) for k in ("x", "y", "width", "height")]
+    if not all(isinstance(v, int) and not isinstance(v, bool) for v in values):
+        return None
+    if values[2] <= 0 or values[3] <= 0:
+        return None
+    if _valid_placement(data.get("visible"), bounds) is None:
+        return None
+    return data
 
 
 def _load_generation(generation_id, data_dir=None):
@@ -6583,6 +7057,9 @@ def _load_generation(generation_id, data_dir=None):
                                     coordinate) is None
                 or _valid_placement(
                     placements.get("generation_final_original")) is None
+                or ("placement" in placements
+                    and _valid_placement_record(
+                        placements.get("placement"), coordinate) is None)
                 or not isinstance(seam, dict)
                 or not all(isinstance(seam.get(k, True), bool) for k in
                            ("known_redraw_allowed", "original_redraw_allowed"))):
@@ -9512,6 +9989,17 @@ def state_upscale(manifest, target, model, progress=None, cancel_event=None,
     coordinate = tuple(manifest["coordinate_size"])
     native_original = _placement_from(manifest["placements"]["native_original"])
     original_at = aligned_placement(native_original, coordinate, target)
+    # 2.0.4 Large subject: native_original is the VISIBLE rectangle.
+    # The layer that belongs there is the same window of the original
+    # at the placed scale, so the placed rectangle is mapped too --
+    # unclamped, overflow and all -- and the rendered original is
+    # cropped to the visible window before the composite.
+    placement_record = (manifest.get("placements") or {}).get("placement")
+    placed_at = None
+    if (placement_record and placement_record.get("mode") == PLACEMENT_LARGE
+            and not placement_record.get("fell_back")):
+        placed_at = scaled_placement(
+            _placement_from(placement_record["placed"]), coordinate, target)
     known = manifest.get("known")
     known_at = (aligned_placement(_placement_from(known["rect_in_coordinate"]),
                                   coordinate, target) if known else None)
@@ -9554,9 +10042,18 @@ def state_upscale(manifest, target, model, progress=None, cancel_event=None,
             repair_px=repair(coordinate, target), seam_scale=seam_scale,
             redraw_allowed=manifest["seam"].get("known_redraw_allowed", True),
             cancel_event=cancel_event)
-    rendered, layers["original"] = render_upscale_layer(
-        original, (original_at.width, original_at.height), model, progress,
-        cancel_event, "original photo")
+    if placed_at is not None:
+        full_layer, layers["original"] = render_upscale_layer(
+            original, (placed_at.width, placed_at.height), model, progress,
+            cancel_event, "original photo")
+        rendered = full_layer.crop((
+            original_at.x - placed_at.x, original_at.y - placed_at.y,
+            original_at.right - placed_at.x,
+            original_at.bottom - placed_at.y))
+    else:
+        rendered, layers["original"] = render_upscale_layer(
+            original, (original_at.width, original_at.height), model,
+            progress, cancel_event, "original photo")
     if progress:
         progress("Joining your original photo back at the target size...")
     original_repair = (repair(tuple(known["canvas_size"]),
@@ -9573,7 +10070,9 @@ def state_upscale(manifest, target, model, progress=None, cancel_event=None,
                    "native_original": asdict(native_original),
                    "generation_final_original":
                        manifest["placements"]["generation_final_original"],
+                   "placement": placement_record,
                    "target_original": asdict(original_at),
+                   "target_placed": asdict(placed_at) if placed_at else None,
                    "target_known": asdict(known_at) if known_at else None,
                    "original_oriented_size": list(original.size),
                    "generated_edges": True,
@@ -9785,17 +10284,25 @@ def _job_worker(job_id, payload):
         results = []
         actual_mode = mode_key
         state_out = {}
+        # The composer's Placement choice (2.0.4): top-level payload
+        # keys, normalised here once; an absent or unrecognised value
+        # is whole-photo placement, exactly as before it existed.
+        placement_spec = normalize_placement_spec({
+            "mode": payload.get("placement"),
+            "offset": payload.get("placement_offset", 0.5)})
         def _generate(mode, this_seed):
             state_out.clear()
             if model.get("engine") == "qwen":
                 return generate_qwen_one(
                     source, preset_key, mode, prompt, this_seed, steps,
                     ultrawide_7680, tracker.update, model=model,
-                    cancel_event=cancel_event, state_out=state_out)
+                    cancel_event=cancel_event, state_out=state_out,
+                    placement_spec=placement_spec)
             return generate_one(
                 source, preset_key, mode, prompt, this_seed, steps,
                 guidance, ultrawide_7680, tracker.update, model=model,
-                cancel_event=cancel_event, state_out=state_out)
+                cancel_event=cancel_event, state_out=state_out,
+                placement_spec=placement_spec)
         for attempt in range(attempts):
             this_seed = _seed_offset(seed, attempt)
             if cancel_event is not None and cancel_event.is_set():

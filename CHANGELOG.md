@@ -8,8 +8,8 @@ A panhead2016 production from Panhead Industries. All rights reserved, and sever
 - Each separately packaged and delivered rebuild gets its own 0.x number, including builds that turned out broken and separately delivered hotfixes. Plans, research, and unbuilt ideas do not get version numbers.
 - **1.0** was the first numbered release.
 - **1.1, 1.2, 1.3, 1.4, 1.5, 1.5.1, 1.6, 1.6.1, 1.6.2, 1.6.3, 1.6.4, 1.6.5…** are smaller releases and bugfixes. An AMD **1.6-beta.1** pre-release also exists; stable 1.6 was Qwen Edit, 1.6.1 fixed the upscale, 1.6.2 restores the results pane and adds a plain-background repetition check, 1.6.3 fixes that check's missed band shape, 1.6.4 changes the plain-background method itself, 1.6.5 adds Qwen Create, **2.0** is the left-panel/results rework, and the existing AMD **1.7-beta.1** pre-release stays as-is (not renumbered).
-- **2.0** is the current major release; **2.0.1**, **2.0.2** and **2.0.3** are its bug-fix releases so far.
-- These notes end at **PanGen 2.0.3**.
+- **2.0** is the current major release; **2.0.1**, **2.0.2**, **2.0.3** and **2.0.4** are its bug-fix releases so far.
+- These notes end at **PanGen 2.0.4**.
 
 Model weights have always downloaded separately rather than being bundled with the program. Outputs are PNG.
 
@@ -679,5 +679,28 @@ A small-addition release. The auto-updater offers it to 2.0.2 installs (2.0.3 is
 
 ### Unchanged
 - Single-result Delete, History, the models and the prompts are untouched, and generation itself is unchanged — the trio button only sets the existing Size and Also make controls and presses the existing Generate. Results in other folders are never in Delete all's scope: a same-named file elsewhere is a different result and stays, file and History entry alike.
+
+© Panhead Industries. All rights reserved, and several lefts too. No pans were harmed. Third-party models and software remain their owners', under their own licences.
+
+---
+
+## 2.0.4 — Large subject placement, and the seam fix
+**December 18, 2026**
+
+A patch release: one small addition and one fix. The auto-updater offers it to 2.0.3 installs (2.0.4 is newer than 2.0.3).
+
+### Added
+- **Placement, in the Wallpaper composer: "Whole photo" or "Large subject".** Whole photo is what PanGen has always done and stays the default: the photo sits in the frame complete, and the space around it is generated. That is also its weakness on a phone frame — a wide photo (16:9) placed whole in the tall iPhone frame fills only about a quarter of the frame's height, so the subject comes out small and most of the wallpaper is invented wall. **Large subject** scales the photo up instead, to about **65% of the frame height**, anchored to the bottom as before: the photo overflows the left and right edges of the frame, the parts outside are trimmed away, and PanGen generates only what is still missing — usually just the strip above the photo. The part of the photo that stays is the original at that larger scale, composited back pixel-exact by the same path as always. The choice appears only where it can change anything — a vertical size (iPhone or iPad) is the run's size or is ticked in Also make; on Ultrawide and Mac it would be meaningless and does not appear. One choice covers the whole run: in an iPhone + iPad + Ultrawide run, the two phone frames use it and the ultrawide is unaffected.
+- **Drag the kept window in the preview.** With Large subject picked for a vertical size, the photo preview shows the placed photo with the frame window outlined in amber and the trimmed sides dimmed. Drag sideways to choose which part is kept — the head-versus-feet trade on a lying-down shot. The drag is clamped so the photo always covers the full frame width: no side gap can ever be chosen. If a photo is too narrow to cover the frame width at the large scale (or already fills the frame placed whole), that photo is placed whole instead and the run's status line says so. The placement — mode and offset — is saved with the run like any other setting: History Rerun and saved presets bring it back, and each result's stored generation state records it, so a later upscale or recomposite of that result reproduces the identical framing.
+
+### Fixed
+- **The visible seam where the photo meets the generated background, worst in Ultrawide.** On plain or regularly patterned surfaces — beadboard, dotted paper, sand — a finished wallpaper could show a hard vertical line at the photo's edge: fine real grain on the photo side, a smoother generated surface on the other. Tracing the route found three places a seam can come from, and this release fixes the two that are PanGen's own compositing:
+  - *The composite boundary itself (fixed).* The composite protects the photo from blending wherever the model's redraw "differs" from the photo — but it measured that difference on the sharp images, so a pattern the model redrew a few pixels out of register (exactly what beadboard grooves and dotted paper do) read as "different" along the whole edge, the protection pinned the photo fully opaque right up to the edge, and the blend collapsed to a few pixels: a hard line. Protection is now measured on blurred (low-frequency) content, where a shifted pattern agrees with itself and a genuinely different subject still protects. The blend width also follows the frame's width now, not only its short side — an ultrawide seam blends over ~146px instead of ~82px (7680-wide recomposites: ~210px).
+  - *The generated band beside the seam (fixed).* The tone/texture matching measured the model's redraw *inside* the photo's area, but the band that actually shows is the generated surface *outside* it, which the model leaves smoothest. Each generated edge now gets its own measurement — the photo's grain just inside the edge against the generated band just outside — and where the band is flatter, it is sharpened and grained up toward the photo's level, calibrated so it does not overshoot, fading out over ~140px so the treatment has no edge of its own. Measured on a synthetic beadboard-style test (grainy photo, smooth shifted redraw), the texture step from deep inside the photo to just outside the edge drops from about 2.4 to about 0.1–0.5.
+  - *Joins inside the generated region (described honestly, not changed).* A pattern's scale can still step where a staged pass's known region was itself generated at a different scale — that comes from how the intermediate passes are sized, and changing it trades against generation quality in ways that cannot be validated without the GPU, so it is left as it is rather than papered over. FLUX strip joins are not crossfaded either: each strip is generated with 512px of real neighbouring context, so the joins are the model's own, and blending round-tripped pixels over real ones at the photo edge would soften the photo itself.
+  - The photo's interior is untouched by all of this: outside the blend margin at its edge, the original pixels are byte-for-byte the photo, as before — the headless tests assert exactly that, and assert the placement state above still round-trips. The same composite is used at every size and by the exact-7680 recomposite, so the fix applies to iPhone and iPad too (a fainter join of the same family was measured there). Real-generation proof is still the GPU's word: these changes are verified on synthetic composites and in the app's own tests, not on a live ComfyUI run.
+
+### Unchanged
+- Whole-photo placement is pixel-for-pixel the behaviour of every earlier release, and it is still the default. Prompts, models, Attempts, batch and Also make work exactly as before; a run that never touches Placement sends the same job it sent in 2.0.3.
 
 © Panhead Industries. All rights reserved, and several lefts too. No pans were harmed. Third-party models and software remain their owners', under their own licences.

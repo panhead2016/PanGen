@@ -48,6 +48,15 @@ public sealed class NativeSettings
     public string? EditModel { get; set; }
     public string? LogoModel { get; set; }
     public string? CreateModel { get; set; }
+    /// Wallpaper placement for vertical sizes (2.0.4): "whole" keeps
+    /// the whole photo in the frame (the gaps are generated); "large"
+    /// scales the photo up to about 65% of the frame height and
+    /// trims what falls outside the sides.  PlacementOffset is the
+    /// horizontal window position for "large", 0 = keep the left,
+    /// 1 = keep the right.  The backend's vocabulary exactly
+    /// (placement / placement_offset in SETTINGS_KEYS).
+    public string Placement { get; set; } = "whole";
+    public double PlacementOffset { get; set; } = 0.5;
 
     public NativeSettings Clone() => new()
     {
@@ -59,6 +68,7 @@ public sealed class NativeSettings
         UpscaleWidth = UpscaleWidth, UpscaleModel = UpscaleModel,
         BackgroundMethod = BackgroundMethod, TrimLogo = TrimLogo,
         EditModel = EditModel, LogoModel = LogoModel, CreateModel = CreateModel,
+        Placement = Placement, PlacementOffset = PlacementOffset,
     };
 
     // The one settings shape saved prompts, history tweak and the saved
@@ -86,6 +96,8 @@ public sealed class NativeSettings
         ["edit_model"] = EditModel,
         ["logo_model"] = LogoModel,
         ["create_model"] = CreateModel,
+        ["placement"] = Placement,
+        ["placement_offset"] = PlacementOffset,
     };
 
     /// Overlay a settings object from the backend onto a copy of this one.
@@ -128,7 +140,85 @@ public sealed class NativeSettings
             r.LogoModel = NativeEditModel.Valid(NativeJson.Str(s, "logo_model"));
         if (s.ContainsKey("create_model"))
             r.CreateModel = NativeEditModel.Valid(NativeJson.Str(s, "create_model"));
+        if (NativeJson.Str(s, "placement") is { } pl)
+            r.Placement = pl is "large" or "whole" ? pl : "whole";
+        if (NativeJson.Double(s, "placement_offset") is { } po)
+            r.PlacementOffset = Math.Clamp(po, 0.0, 1.0);
         return r;
+    }
+}
+
+/// The composer's placement geometry, mirroring the backend's
+/// fit_whole_photo / fit_large_subject (app/wallpaper_app.py) so the
+/// preview overlay shows exactly the window generation will keep.
+/// Rectangles are (x, y, width, height); a Large placement's x is
+/// negative -- the photo overflows the frame's sides on purpose.
+public static class NativePlacement
+{
+    public const string Whole = "whole";
+    public const string Large = "large";
+    public const double LargeHeightFraction = 0.65;
+
+    /// Final pixel size of the fixed outputs (the composer's cards).
+    public static (int W, int H)? FrameSize(string? key) => key switch
+    {
+        "iphone" => (1320, 2860),
+        "ipad" => (1320, 1760),
+        "ultrawide" => (3754, 1056),
+        "mac" => (3024, 1964),
+        _ => null,
+    };
+
+    public static bool IsVertical(string? key) => key is "iphone" or "ipad";
+
+    private static int Round(double v) => (int)Math.Round(v);
+
+    public static System.Drawing.Rectangle FitWhole(
+        (int W, int H) source, (int W, int H) frame, bool bottomAnchor)
+    {
+        double scale = Math.Min((double)frame.W / source.W,
+                                (double)frame.H / source.H);
+        int w = Math.Max(1, Round(source.W * scale));
+        int h = Math.Max(1, Round(source.H * scale));
+        int y = bottomAnchor ? frame.H - h : (frame.H - h) / 2;
+        return new System.Drawing.Rectangle((frame.W - w) / 2, y, w, h);
+    }
+
+    /// (placed, visible, fellBack): the photo scaled to
+    /// LargeHeightFraction of the frame height, bottom-anchored,
+    /// its kept window slid by offset (0 = left, 1 = right, clamped
+    /// so the photo always covers the full frame width).  Falls
+    /// back to the whole placement when scaling up gains nothing or
+    /// the source cannot cover the width at that height.
+    public static (System.Drawing.Rectangle Placed,
+                   System.Drawing.Rectangle Visible, bool FellBack)
+        FitLarge((int W, int H) source, (int W, int H) frame, double offset)
+    {
+        var whole = FitWhole(source, frame, bottomAnchor: true);
+        double targetScale = LargeHeightFraction * frame.H / source.H;
+        double wholeScale = Math.Min((double)frame.W / source.W,
+                                     (double)frame.H / source.H);
+        if (targetScale <= wholeScale || source.W * targetScale < frame.W)
+            return (whole, whole, true);
+        int w = Round(source.W * targetScale);
+        int h = Round(source.H * targetScale);
+        double clamped = Math.Clamp(offset, 0.0, 1.0);
+        int x = -Round(clamped * (w - frame.W));
+        int y = frame.H - h;
+        var placed = new System.Drawing.Rectangle(x, y, w, h);
+        var visible = new System.Drawing.Rectangle(0, y, frame.W, h);
+        return (placed, visible, false);
+    }
+
+    public static (System.Drawing.Rectangle Placed,
+                   System.Drawing.Rectangle Visible, bool FellBack)
+        Resolve((int W, int H) source, (int W, int H) frame,
+                bool bottomAnchor, string? mode, double offset)
+    {
+        if (mode == Large && bottomAnchor)
+            return FitLarge(source, frame, offset);
+        var whole = FitWhole(source, frame, bottomAnchor);
+        return (whole, whole, false);
     }
 }
 
@@ -1362,6 +1452,8 @@ public static class NativePayload
             ["transparent"] = sent.Transparent,
             ["ultrawide_7680"] = sent.Ultrawide7680,
             ["auto_fallback"] = sent.AutoFallback,
+            ["placement"] = sent.Placement,
+            ["placement_offset"] = sent.PlacementOffset,
         };
         Merge(body, ToolParams(sent, action));
         var settings = sent.ToJson();

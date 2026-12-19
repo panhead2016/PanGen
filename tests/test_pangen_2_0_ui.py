@@ -3,9 +3,9 @@ ROOT = pathlib.Path(__file__).resolve().parents[1]
 class PanGen20(unittest.TestCase):
     def read(self, p): return (ROOT/p).read_text()
     def test_version(self):
-        self.assertIn('Version = "2.0.3"', self.read("windows/Logic.cs"))
-        self.assertIn('VERSION = "2.0.3"', self.read("app/wallpaper_app.py"))
-        self.assertIn('VERSION="2.0.3"', self.read("windows/build.sh"))
+        self.assertIn('Version = "2.0.4"', self.read("windows/Logic.cs"))
+        self.assertIn('VERSION = "2.0.4"', self.read("app/wallpaper_app.py"))
+        self.assertIn('VERSION="2.0.4"', self.read("windows/build.sh"))
     def test_ui_spec(self):
         app = self.read("windows/NativeApp.cs"); ui = self.read("windows/Native20.cs")
         for s in ["Cut out a logo","Drop an image or a whole folder here",
@@ -440,6 +440,31 @@ class PanGen20(unittest.TestCase):
         logic = self.read("windows/NativeLogic.cs")
         self.assertIn('TrioPrimary = "iphone"', logic)
         self.assertIn('TrioAlsoMake = { "ipad", "ultrawide" }', logic)
+
+    def test_placement_section(self):
+        # 2.0.4: a Placement choice (Whole photo default / Large
+        # subject) in the Wallpaper composer, shown only for
+        # vertical sizes, its offset draggable in the drop preview,
+        # and the choice carried in settings and the job body.
+        app = self.read("windows/NativeApp.cs")
+        logic = self.read("windows/NativeLogic.cs")
+        for name in ['("whole", "Whole photo"', '("large", "Large subject"',
+                     "bool PlacementApplies()", "void PlacementSection()",
+                     "NativePlacement.IsVertical(SelectedKey(_output))",
+                     "Image(); Sizes(); PlacementSection(); Prompt(); Options();",
+                     "Placement = _placement,", "PlacementOffset = _placementOffset,",
+                     "OffsetDragged", "SyncDropOverlay()",
+                     "ConsumeDragMoved()"]:
+            self.assertIn(name, app)
+        for name in ["class NativePlacement", "LargeHeightFraction = 0.65",
+                     '"placement"', '"placement_offset"',
+                     'public string Placement { get; set; } = "whole";']:
+            self.assertIn(name, logic)
+        # The drop preview draws the window and dims the trim.
+        for name in ["OverlayGeometry()", "geo.Window", "OffsetDragged?.Invoke"]:
+            self.assertIn(name, app)
+        docs = self.read("CHANGELOG.md")
+        self.assertIn("## 2.0.4 — Large subject placement", docs)
 
     def test_docs(self):
         self.assertIn("# PanGen 2.0", self.read("README.md"))

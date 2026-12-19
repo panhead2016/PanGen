@@ -202,6 +202,11 @@ public sealed class NativeMainForm : Form
     private string _upscaleModel = "realesrgan";
     private readonly List<PanChoiceButton> _backgroundButtons = new();
     private string _backgroundMethod = "ai";
+    private readonly List<PanChoiceButton> _placementButtons = new();
+    private readonly Label _placementLabel;
+    private readonly Label _placementNote;
+    private string _placement = "whole";
+    private double _placementOffset = 0.5;
     private readonly ComboBox _output;
     // The route sentence as the backend decided it, and the plain
     // label that details a working route under TECHNICAL DETAIL.
@@ -406,7 +411,11 @@ public sealed class NativeMainForm : Form
         // ---- composer ---------------------------------------------------
         _imageLabel = Section("Your image");
         _drop = new DropPanel { AllowDrop = true, Cursor = Cursors.Hand };
-        _drop.Click += (_, _) => { if (!_running) PickPhotos(_batch.Count > 0); };
+        _drop.Click += (_, _) =>
+        {
+            if (_drop.ConsumeDragMoved()) return;   // that was a window drag, not a pick
+            if (!_running) PickPhotos(_batch.Count > 0);
+        };
         WireDrop(_drop);
         WireDrop(this);
 
@@ -773,6 +782,29 @@ public sealed class NativeMainForm : Form
                 Math.Max(1f, PanPaint.Scale(_promptCard, 1f)));
         };
         _otherSizesLabel = NativeUi.Text("Other sizes", muted: true);
+        // Placement (2.0.4): how the photo sits in a vertical frame.
+        // Whole photo is the original behaviour and stays the
+        // default; Large subject scales the photo up to about 65%
+        // of the frame height and trims the sides.  The section
+        // only shows for vertical sizes (see PlacementApplies).
+        _placementLabel = Section("Placement");
+        _placementNote = NativeUi.Text("", 9f, muted: true);
+        _placementNote.TextAlign = ContentAlignment.TopLeft;
+        foreach (var (key, text, detail) in new[]
+        {
+            ("whole", "Whole photo", "Everything kept, gaps generated"),
+            ("large", "Large subject", "Fills more of the frame"),
+        })
+        {
+            var button = new PanChoiceButton(key, text, detail);
+            button.Click += (_, _) =>
+            {
+                _placement = button.Key;
+                SyncDropOverlay();
+                UpdateToolUi(); Changed();
+            };
+            _placementButtons.Add(button);
+        }
         _optionsLabel = Section("Options");
         _attemptsLabel = NativeUi.Text("Attempts", muted: true);
         _seedLabel = NativeUi.Text("Seed", muted: true);
@@ -794,6 +826,17 @@ public sealed class NativeMainForm : Form
         foreach (var b in _taskButtons) _header.Controls.Add(b);
         foreach (var b in _editModeButtons) _composer.Controls.Add(b);
         foreach (var b in _sizeButtons) _composer.Controls.Add(b);
+        foreach (var b in _placementButtons) _composer.Controls.Add(b);
+        _composer.Controls.Add(_placementLabel);
+        _composer.Controls.Add(_placementNote);
+        _drop.OffsetDragged += offset =>
+        {
+            // A drag on the preview moves the kept window only: no
+            // relayout, just the new offset and a repaint.
+            _placementOffset = offset;
+            _drop.SetOverlayOffset(offset);
+            ScheduleBatchSave();
+        };
         _leftScroll.Controls.Add(_composer);
 
         // ---- actions ------------------------------------------------------
@@ -1622,6 +1665,9 @@ public sealed class NativeMainForm : Form
             _advanced };
         taskControls.AddRange(_editModeButtons);
         taskControls.AddRange(_sizeButtons);
+        taskControls.Add(_placementLabel);
+        taskControls.Add(_placementNote);
+        taskControls.AddRange(_placementButtons);
         _actionLabel.Visible = false;
         _advancedToggle.Visible = false;
         _dropButtons.Visible = false;
@@ -1703,6 +1749,44 @@ public sealed class NativeMainForm : Form
                 ? new[] { "3840", "2560", "1920", "original", "square", "landscape", "portrait", "auto" }
                 : new[] { "3840", "2560", "1920", "auto" });
             y += D(42);
+        }
+
+        // Placement shows only where it can change anything: a
+        // vertical primary size (iPhone/iPad), or a wallpaper run
+        // whose Also make list includes one -- it then applies to
+        // the vertical sizes in the run and leaves the rest alone.
+        bool PlacementApplies()
+        {
+            if (task == "wallpaper")
+                return NativePlacement.IsVertical(SelectedKey(_output))
+                    || _alsoMake.Any(kv => kv.Value.Checked
+                        && NativePlacement.IsVertical(kv.Key));
+            return task == "auto" && kind == "extend"
+                && NativePlacement.IsVertical(SelectedKey(_output));
+        }
+
+        void PlacementSection()
+        {
+            if (!PlacementApplies()) return;
+            _placementLabel.Text = "Placement";
+            SectionRow(_placementLabel);
+            int bw = (width - D(16)) / 2;
+            for (int i = 0; i < _placementButtons.Count; i++)
+            {
+                var b = _placementButtons[i];
+                b.Active = b.Key == _placement;
+                b.Font = DF(30, semibold: true);
+                Put(b, x + (i % 2) * (bw + D(16)), y + (i / 2) * D(112), bw, D(96));
+            }
+            y += ((_placementButtons.Count + 1) / 2) * D(112) + D(8);
+            _placementNote.Text = _placement == NativePlacement.Large
+                ? "The photo is scaled up to fill about 65% of the frame height; "
+                  + "what falls outside the sides is trimmed. Drag the photo in the "
+                  + "preview sideways to choose the part that is kept. A photo too "
+                  + "narrow to fill the width this way is placed whole instead."
+                : "The whole photo stays in the frame and PanGen generates the "
+                  + "space around it.";
+            Wrapped(_placementNote, 42);
         }
 
         void Prompt()
@@ -1889,7 +1973,7 @@ public sealed class NativeMainForm : Form
         switch (task)
         {
             case "wallpaper":
-                Image(); Sizes(); Prompt(); Options();
+                Image(); Sizes(); PlacementSection(); Prompt(); Options();
                 break;
             case "create":
                 Prompt(); Sizes(); Options();
@@ -1910,7 +1994,7 @@ public sealed class NativeMainForm : Form
                 Image(); Upscale();
                 break;
             case "auto":
-                Image(); Prompt(); Sizes(); Options();
+                Image(); Prompt(); Sizes(); PlacementSection(); Options();
                 break;
             default: // Edit: modes as 2x2 cards in the same shell
                 Image();
@@ -2693,6 +2777,8 @@ public sealed class NativeMainForm : Form
         EditModel = _editModelPick,
         LogoModel = _logoModelPick,
         CreateModel = _createModelPick,
+        Placement = _placement,
+        PlacementOffset = _placementOffset,
     };
 
     /// What a job, saved prompt or queue snapshot writes down: only
@@ -2761,6 +2847,8 @@ public sealed class NativeMainForm : Form
             _upscaleScale = ValidPill(_upscaleScaleButtons, s.UpscaleScale, "2");
             _upscaleModel = ValidPill(_upscaleModelButtons, s.UpscaleModel, "realesrgan");
             _backgroundMethod = ValidPill(_backgroundButtons, s.BackgroundMethod, "ai");
+            _placement = ValidPill(_placementButtons, s.Placement, "whole");
+            _placementOffset = Math.Clamp(s.PlacementOffset, 0.0, 1.0);
             if (s.UpscaleWidth is { } w) _upscaleWidth.Text = w.ToString(CultureInfo.InvariantCulture);
             _maskFeather = s.MaskFeather;
             _attempts.Value = Math.Clamp(s.Attempts, 1, 6);
@@ -2837,8 +2925,23 @@ public sealed class NativeMainForm : Form
         finally { _applying = was; }
     }
 
+    /// The preview's Large-subject overlay follows the placement
+    /// choice, the primary size and the current single image: it is
+    /// live only when a drag on the preview would mean something.
+    private void SyncDropOverlay()
+    {
+        string task = CurrentTask();
+        var frame = NativePlacement.FrameSize(SelectedKey(_output));
+        bool active = _placement == NativePlacement.Large
+            && frame != null && NativePlacement.IsVertical(SelectedKey(_output))
+            && (task == "wallpaper" || task == "auto")
+            && _input?.Bitmap != null && _batch.Count == 0;
+        _drop.SetOverlay(active, frame ?? (0, 0), _placementOffset);
+    }
+
     private void UpdateToolUi()
     {
+        SyncDropOverlay();
         _maskState.Text = _input?.Bitmap == null && _input != null
             ? "This image could not be previewed, so there is nothing to paint on. " + (_input.PreviewError ?? "")
             : _mask != null
@@ -5793,6 +5896,96 @@ public sealed class NativeMainForm : Form
             set { if (_dragging != value) { _dragging = value; Invalidate(); } }
         }
 
+        // Large-subject placement overlay (2.0.4): the frame window
+        // over the placed photo, draggable sideways.  The geometry
+        // mirrors the backend through NativePlacement, computed on
+        // the preview bitmap (same aspect as the source).
+        private bool _overlay;
+        private (int W, int H) _overlayFrame;
+        private double _overlayOffset = 0.5;
+        private bool _windowDrag;
+        private int _windowDragStartX;
+        private double _windowDragStartOffset;
+        private bool _dragMoved;
+        public event Action<double>? OffsetDragged;
+
+        public void SetOverlay(bool active, (int W, int H) frame, double offset)
+        {
+            _overlay = active; _overlayFrame = frame; _overlayOffset = offset;
+            Invalidate();
+        }
+
+        public void SetOverlayOffset(double offset)
+        {
+            _overlayOffset = offset;
+            Invalidate();
+        }
+
+        public bool ConsumeDragMoved()
+        {
+            bool moved = _dragMoved;
+            _dragMoved = false;
+            return moved;
+        }
+
+        private (RectangleF Window, RectangleF Placed, double OverflowPx)?
+            OverlayGeometry()
+        {
+            if (!_overlay || _preview == null || _overlayFrame.W <= 0)
+                return null;
+            int Px(int v) => Ui.Px(this, v);
+            int caption = Px(30);
+            int h = Math.Max(Px(40), Height - caption - Px(14));
+            double aspect = (double)_overlayFrame.W / _overlayFrame.H;
+            double winW = Math.Min(Width - Px(24), h * aspect);
+            double winH = winW / aspect;
+            var window = new RectangleF((Width - (float)winW) / 2f,
+                Px(10) + (float)(h - winH), (float)winW, (float)winH);
+            var (placed, _, fellBack) = NativePlacement.FitLarge(
+                (_preview.Width, _preview.Height), _overlayFrame, _overlayOffset);
+            if (fellBack) return null;
+            double s = winW / _overlayFrame.W;
+            var placedRect = new RectangleF(
+                window.X + (float)(placed.X * s), window.Y + (float)(placed.Y * s),
+                (float)(placed.Width * s), (float)(placed.Height * s));
+            return (window, placedRect, (placed.Width - _overlayFrame.W) * s);
+        }
+
+        protected override void OnMouseDown(MouseEventArgs e)
+        {
+            base.OnMouseDown(e);
+            if (e.Button == MouseButtons.Left && OverlayGeometry() != null)
+            {
+                _windowDrag = true;
+                _windowDragStartX = e.X;
+                _windowDragStartOffset = _overlayOffset;
+                _dragMoved = false;
+                Capture = true;
+            }
+        }
+
+        protected override void OnMouseMove(MouseEventArgs e)
+        {
+            base.OnMouseMove(e);
+            if (!_windowDrag || OverlayGeometry() is not { } geo) return;
+            int dx = e.X - _windowDragStartX;
+            if (Math.Abs(dx) > 4) _dragMoved = true;
+            if (geo.OverflowPx <= 0) return;
+            // Dragging the photo right keeps more of its left side:
+            // the window slides the other way over the photo.
+            double next = Math.Clamp(
+                _windowDragStartOffset - dx / geo.OverflowPx, 0.0, 1.0);
+            if (Math.Abs(next - _overlayOffset) > 0.0005)
+                OffsetDragged?.Invoke(next);
+        }
+
+        protected override void OnMouseUp(MouseEventArgs e)
+        {
+            base.OnMouseUp(e);
+            _windowDrag = false;
+            Capture = false;
+        }
+
         public DropPanel()
         {
             DoubleBuffered = true;
@@ -5829,6 +6022,39 @@ public sealed class NativeMainForm : Form
                 using var path = PanPaint.Path(
                     new RectangleF(1, 1, Width - 2, Height - 2), PanPaint.Scale(this, 9f));
                 g.DrawPath(pen, path);
+            }
+            if (_preview != null && OverlayGeometry() is { } geo)
+            {
+                // Large subject: the photo at its placed size, the
+                // trimmed sides dimmed, the frame window outlined --
+                // what is inside the amber window is what the
+                // wallpaper keeps.
+                using var font = Theme.FontPx((float)(12.5 * u));
+                int caption = Px(30);
+                var oldClip = g.Clip;
+                using (var path = NativeProgressBar.Rounded(
+                           (int)geo.Placed.X, (int)geo.Placed.Y,
+                           (int)geo.Placed.Width, (int)geo.Placed.Height, Px(6)))
+                    g.SetClip(path);
+                if (_transparent) NativeImages.DrawCheckerboard(g, Rectangle.Round(geo.Placed), Px(10));
+                g.InterpolationMode = InterpolationMode.HighQualityBicubic;
+                g.PixelOffsetMode = PixelOffsetMode.Half;
+                g.DrawImage(_preview, geo.Placed);
+                g.Clip = oldClip;
+                using (var dim = new SolidBrush(Color.FromArgb(150, 10, 8, 6)))
+                {
+                    var p = geo.Placed; var win = geo.Window;
+                    g.FillRectangle(dim, p.X, p.Y, win.X - p.X, p.Height);
+                    g.FillRectangle(dim, win.Right, p.Y, p.Right - win.Right, p.Height);
+                    g.FillRectangle(dim, win.X, p.Y, win.Width, win.Y - p.Y);
+                }
+                using (var pen = new Pen(Theme.Accent, Math.Max(1.5f, PanPaint.Scale(this, 2f))))
+                    g.DrawRectangle(pen, geo.Window.X, geo.Window.Y,
+                        geo.Window.Width, geo.Window.Height);
+                TextRenderer.DrawText(g, _title ?? "", font,
+                    new Rectangle(Px(12), Height - caption, Width - Px(24), caption), Theme.Muted,
+                    TextFormatFlags.HorizontalCenter | TextFormatFlags.EndEllipsis | TextFormatFlags.NoPrefix);
+                return;
             }
             if (_preview != null)
             {

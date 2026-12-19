@@ -500,7 +500,11 @@ class OomRetryTests(unittest.TestCase):
         def fake_generate(source, preset, mode, prompt, seed, steps,
                           ultrawide_7680, progress, model=None,
                           cancel_event=None, **kw):
-            self.assertEqual(set(kw), {"state_out"})  # no stages from the payload
+            # No stages from the payload (there is no such setting);
+            # the composer's Placement choice is one, and a payload
+            # without it arrives as None (whole-photo).
+            self.assertEqual(set(kw), {"state_out", "placement_spec"})
+            self.assertIsNone(kw["placement_spec"])
             plan = w.qwen_outpaint_plan(source.size, preset, mode)
             calls.append((mode, plan["stage_count"], plan["frame_size"]))
             if len(calls) == 1:

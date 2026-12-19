@@ -281,7 +281,9 @@ class QwenSeamTests(unittest.TestCase):
         self.assertEqual(seam["generated_edges"], ["left", "right"])
         self.assertTrue(seam["tone_match"]["applied"], seam)
         self.assertEqual(seam["correction_depth_px"], 293)  # long v3 decay
-        self.assertEqual(seam["interior_feather_px"], 82)
+        # 2.0.4: the feather follows the frame's width as well as its
+        # short side -- a 3754-wide seam blends over 146px, not 82.
+        self.assertEqual(seam["interior_feather_px"], 146)
         self.assertLess(_low_step(image, p["x"] + p["width"]), 1.5)
 
 
@@ -290,7 +292,8 @@ class FluxAndGeometryTests(unittest.TestCase):
         # FLUX's frame holds the original pixels inside the rectangle,
         # so there is no redraw to measure a tone match from; the strip
         # tone step is taken out at the boundary, and the background
-        # beyond the correction is left exactly as generated.
+        # beyond every boundary treatment (correction, and the 2.0.4
+        # boundary texture band) is left exactly as generated.
         size, p = (1600, 600), w.Placement(550, 0, 500, 600)
         scene = _scene(size)
         photo = scene.crop((p.x, p.y, p.right, p.bottom))
@@ -303,7 +306,9 @@ class FluxAndGeometryTests(unittest.TestCase):
         self.assertLess(_low_step(fixed, p.x), 1.0)
         self.assertEqual(fixed.crop((p.x, p.y, p.right, p.bottom)).tobytes(),
                          photo.tobytes())
-        beyond = (p.right + seam["correction_depth_px"] + 4, 0, 1600, 600)
+        treated = max(seam["correction_depth_px"],
+                      seam["boundary_texture"]["right"]["depth_px"])
+        beyond = (p.right + treated + 4, 0, 1600, 600)
         self.assertEqual(fixed.crop(beyond).tobytes(),
                          generated.crop(beyond).tobytes())
 
@@ -712,7 +717,14 @@ class SeamV3Tests(unittest.TestCase):
         self.assertLess(_line_anomaly(fixed, p.right, 500, 700), 2.5)
         def detail(image, box):
             return w._texture_energy(image.crop(box))
-        left, right = (1080, 500, 1145, 700), (1155, 500, 1220, 700)
+        # The step that reads as a seam is between the photo's own
+        # texture (inside, beyond the feather) and the generated
+        # surface just outside the edge: 2.0.4's boundary texture
+        # match is what closes it, so the windows sit there, not in
+        # the feather blend itself.
+        feather = seam["interior_feather_px"]
+        left = (p.right - feather - 69, 500, p.right - feather - 4, 700)
+        right = (1155, 500, 1220, 700)
         self.assertGreater(detail(hard, left) - detail(hard, right), 2.5)
         self.assertLess(abs(detail(fixed, left) - detail(fixed, right)),
                         1.0, (detail(fixed, left), detail(fixed, right)))
