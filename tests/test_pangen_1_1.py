@@ -87,8 +87,11 @@ class PanGen11Tests(unittest.TestCase):
 
         for profile in ("12gb", "8gb"):
             self.assertEqual(w.DEFAULT_WALLPAPER_MODEL[profile], "q3_k_s")
+            # FLUX everywhere except the Full-frame engine's own
+            # row, which 2.4.0 adds to 12GB only.
             self.assertTrue(all(m["engine"] == "flux"
-                                for m in w.wallpaper_models(profile, cfg)))
+                                for m in w.wallpaper_models(profile, cfg)
+                                if m["key"] != "qwen_full_frame"))
 
     def test_auto_omitted_model_executes_training_and_records_it(self):
         comfy, cfg = self.cfg()
