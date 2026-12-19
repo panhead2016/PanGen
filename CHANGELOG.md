@@ -15,7 +15,8 @@ A panhead2016 production from Panhead Industries. All rights reserved, and sever
 - **2.4.0** adds a fifth Wallpaper engine (Full-frame, Gemini-style whole-picture regeneration on Qwen Edit) — the one engine that does not composite the original back.
 - **2.4.1** fixes staged-pass join banding on fine grain in the Qwen route.
 - **2.5.0** adds a sixth Wallpaper engine (Ideogram 4.6 dev, precise-edit).
-- These notes end at **PanGen 2.5.0**.
+- **2.6.0** adds a seventh Wallpaper engine (MOSS AnyPaint, community outpaint adapter).
+- These notes end at **PanGen 2.6.0**.
 
 Model weights have always downloaded separately rather than being bundled with the program. Outputs are PNG.
 
@@ -789,6 +790,21 @@ A patch release: a bug fix, no new engine. The auto-updater offers it to 2.4.0 i
 - This treats the texture-energy step at the join. It cannot make two stages invent the *same* scene: a pattern the model draws at a different scale, or a faint pattern it amplifies into splotches over a large empty area, is model behaviour no composite can undo — a descriptive whole-scene prompt and another seed remain the tools there, and the other engines are unaffected either way.
 
 © Panhead Industries. All rights reserved, and several lefts too. No pans were harmed. Third-party models and software remain their owners', under their own licences.
+
+## 2.6.0 — MOSS AnyPaint joins Wallpaper as a seventh engine
+**December 19, 2026**
+
+A minor release: a new generation engine is a major feature. The auto-updater offers it to 2.5.0 installs.
+
+### Added
+- **MOSS AnyPaint**, a seventh Wallpaper engine beside Qwen, FLUX Fill, FLUX.2 Klein 9B, Krea 2, Full-frame and Ideogram 4.6. MOSS-Image-Base (OpenMOSS, 5B, Apache 2.0) with the community **MOSS AnyPaint** rank-32 outpaint adapter (Apache 2.0) and MIT ComfyUI nodes: known pixels are held during sampling via timestep-matched latent constraints, with a 32 px redraw band inside the photo's edges, in one 8-step pass (euler, simple, CFG 1.0, AnyPaint + 8-step DMD2 LoRAs at 1.0). The prompt describes the complete desired output; blank sends a built-in whole-scene default. PanGen still composites your original photo back pixel-real — the final decode can shift pixels, so the guarantee comes from the composite, exactly as labelled.
+- **New model pack "MOSS AnyPaint Wallpaper"** (about 16.7 GB, 16 GB profile only): Base int8, Qwen3.5 9B int8 encoder and small FLUX.2 VAE from Comfy-Org's MOSS-Image repack, the AnyPaint adapter and the DMD2 LoRA. **Apache 2.0 throughout — no licence gate, no licence tick.** The MIT nodes install with the pack (restart PanGen once so ComfyUI loads them; the engine refuses plainly until then). Everything else is full parity: sizes, Whole photo / Large subject placement, Attempts, batch + Also make + trio, presets, stored state and upscale treatment like the other single-pass engines, and per-engine defaults that never cross engines.
+
+### Honest limits
+- This is an **unofficial community adapter**, not an OpenMOSS route. Its showcase sources are synthetic only, and it reads your photo through a **384 px-capped semantic reference** — fine detail in the invented area is its known weak point. Quality on real photos is unproven until it is A/B'd on a real GPU against the other engines.
+- MOSS-Image-Base is a ~1–2 MP class model, so generation is capped near 2.1 MP (aspect preserved) and resized to the target before the composite; the working size is recorded with each result. Ultrawide output from this engine starts softer than Qwen's staged route — the Remacri upscale path is the sharpening step.
+
+---
 
 ## 2.5.0 — Ideogram 4.6 dev joins Wallpaper as a sixth engine
 **December 19, 2026**

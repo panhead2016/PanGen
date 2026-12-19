@@ -61,9 +61,9 @@ COMFY_URL = os.environ.get("COMFYUI_URL", "http://127.0.0.1:8188").rstrip("/")
 HOST = "127.0.0.1"
 PORT = int(os.environ.get("WALLPAPER_APP_PORT", "8765"))
 # The one backend version.  The native program carries the same release
-# as Windows metadata 2.5.0; BACKEND_BUILD below still distinguishes
+# as Windows metadata 2.6.0; BACKEND_BUILD below still distinguishes
 # stale code within a version, because a version string alone cannot.
-VERSION = "2.5.0"
+VERSION = "2.6.0"
 
 # This file's hash, taken once at import.  The launcher hashes the
 # installed app/wallpaper_app.py on disk and compares, so a backend left
@@ -401,6 +401,13 @@ WALLPAPER_MODEL_DEFS = {
     # for 24GB cards, so on 16GB the encoder is offloaded and the
     # magic-prompt rewrite is slower.  Gated weights under the
     # Ideogram 4.6 Non-Commercial License.
+    "moss_anypaint": {
+        "file": "moss_image_base_int8_convrot.safetensors", "installer_toggle": "MOSS AnyPaint Wallpaper",
+        "engine": "moss", "qwen_variant": None, "size_table": "flux",
+        "auto_steps": 8, "prompt_route": "moss", "filename_token": "moss-anypaint",
+        "label": "MOSS AnyPaint \u2014 known pixels held, one pass",
+        "note": "About 16.7 GB: MOSS-Image-Base (5B) plus its encoder and VAE, the community AnyPaint outpaint adapter and the 8-step DMD2 LoRA, all Apache 2.0. The MOSS engine (2.6.0): known pixels are held during sampling with a 32 px redraw band at the photo's edges, then PanGen composites your original photo back pixel-real. Unofficial community adapter; it reads your photo through a 384 px semantic reference, so fine detail in the invented area is its weak point. 16GB profile only.",
+    },
     "ideogram_46": {
         "file": "ideogram_4.6_int8_convrot.safetensors", "installer_toggle": "Ideogram 4.6 Wallpaper",
         "engine": "ideogram", "qwen_variant": None, "size_table": "flux",
@@ -443,7 +450,7 @@ WALLPAPER_MODEL_DEFS = {
 }
 WALLPAPER_MODEL_ORDER = {"16gb": ("qwen_v2_training_prompt", "qwen_outpaint",
                                   "qwen_v1_zoom_out", "q6_k", "q8_0", "q3_k_s",
-                                  "klein_9b", "krea2_turbo", "qwen_full_frame", "ideogram_46"),
+                                  "klein_9b", "krea2_turbo", "qwen_full_frame", "ideogram_46", "moss_anypaint"),
                          "12gb": ("q3_k_s", "q6_k", "qwen_full_frame"),
                          "8gb": ("q3_k_s", "q6_k", "q8_0")}
 DEFAULT_WALLPAPER_MODEL = {"16gb": "qwen_v2_training_prompt", "12gb": "q3_k_s", "8gb": "q3_k_s"}
@@ -567,6 +574,7 @@ KLEIN_INSTALLER_TOGGLE = "FLUX.2 Klein 4B Edit + Create"
 KLEIN9B_INSTALLER_TOGGLE = "FLUX.2 Klein 9B Wallpaper"
 KREA2_INSTALLER_TOGGLE = "Krea 2 Wallpaper (community outpaint LoRA)"
 IDEOGRAM_INSTALLER_TOGGLE = "Ideogram 4.6 Wallpaper"
+MOSS_INSTALLER_TOGGLE = "MOSS AnyPaint Wallpaper"
 
 # Painted-mask edit, AI upscale, AI background removal (verified against
 # primary sources 2026-12-14).  Masked edit is FLUX.1 Fill only: there is
@@ -761,6 +769,8 @@ def _wallpaper_required_specs(key):
         return list(MODEL_PACKS["krea2"]["files"])
     if info.get("engine") == "ideogram":
         return list(MODEL_PACKS["ideogram_46"]["files"])
+    if info.get("engine") == "moss":
+        return list(MODEL_PACKS["moss_anypaint"]["files"])
     if info.get("engine") == "full_frame":
         # The Qwen Edit base trio, by name from the Outpaint pack
         # (the same three specs the Edit pack carries on 12GB).
@@ -880,7 +890,7 @@ def default_model_key_for_engine(engine, profile=None):
     want = {"qwen": "qwen", "flux_fill": "flux",
             "klein9b": "klein9b", "krea2": "krea2",
             "full_frame": "full_frame",
-            "ideogram": "ideogram"}.get(engine, "flux")
+            "ideogram": "ideogram", "moss": "moss"}.get(engine, "flux")
     for key in WALLPAPER_MODEL_ORDER[profile]:
         if WALLPAPER_MODEL_DEFS[key].get("engine", "flux") == want:
             return key
@@ -925,6 +935,12 @@ KLEIN_FILES={"unet":"flux-2-klein-4b-fp8.safetensors","clip":"qwen_3_4b.safetens
 KLEIN9B_FILES={"unet":"flux-2-klein-9b-fp8.safetensors","clip":"qwen_3_8b_fp8mixed.safetensors","vae":"flux2-vae.safetensors"}
 KREA2_FILES={"unet":"krea2_turbo_int8_convrot.safetensors","clip":"qwen3vl_4b_fp8_scaled.safetensors","vae":"qwen_image_vae.safetensors","lora":"krea2_outpaint_rank32.safetensors"}
 IDEOGRAM_FILES={"unet":"ideogram_4.6_int8_convrot.safetensors","clip":"qwen3vl_8b_int8_convrot.safetensors","vae":"flux2-vae.safetensors","lora":"qwen3vl_8b_ideogram_4.6_magic_prompt_lora_bf16.safetensors"}
+MOSS_FILES={"unet":"moss_image_base_int8_convrot.safetensors","clip":"qwen3.5_9b_int8_convrot.safetensors","vae":"flux2-vae_small.safetensors","anypaint":"moss_anypaint_rank32.safetensors","dmd2":"lora_dmd2.safetensors"}
+MOSS_DEFAULT_PROMPT=("The complete scene, photorealistic, extended naturally "
+                     "beyond the photo on every side: the same person, "
+                     "outfit, pose and surroundings, continuing the same "
+                     "light, colours and detail to the edges of the frame.")
+MOSS_MAX_PIXELS=2_100_000
 LOGO_STYLES={
  "retro_pinball":"original retro 1970s and 1980s pinball backglass lettering, bold painted display type, period arcade artwork",
  "chrome":"polished chrome arcade lettering with clean bevels and strong highlights",
@@ -2118,6 +2134,28 @@ def require_rebels_krea_nodes():
             "this again. Nothing was generated, and PanGen did not "
             "quietly use another model.")
     return True
+
+def require_moss_nodes():
+    """Plain refusal when ComfyUI has not loaded the MOSS AnyPaint
+    nodes -- same pattern as the Krea 2 nodes: installed with the
+    pack, loaded only at ComfyUI startup, no quiet substitution."""
+    try:
+        info = _request_json(
+            COMFY_URL + "/object_info/MOSSAnyPaintPrepare", timeout=10)
+    except ComfyError as exc:
+        if "HTTP 404" not in str(exc):
+            raise
+        info = {}
+    if not isinstance(info, dict) or "MOSSAnyPaintPrepare" not in info:
+        raise ValueError(
+            "ComfyUI has not loaded the MOSS AnyPaint nodes "
+            "(moss-anypaint). They install with the MOSS AnyPaint "
+            "pack in Models; if the pack is downloaded, close and "
+            "reopen PanGen so ComfyUI loads the node, then run this "
+            "again. Nothing was generated, and PanGen did not "
+            "quietly use another model.")
+    return True
+
 
 # Transparency, handled in one place.  The RGB under a fully transparent
 # pixel is undefined -- a real upscaled logo (2026-12-14) carried magenta,
@@ -5817,6 +5855,201 @@ def generate_ideogram_one(source, preset_key, mode_key, prompt, seed,
     return image, info
 
 
+def build_moss_workflow(source_name, prompt, seed, steps=8,
+                        padding=(0, 0, 0, 0), prefix="wallpaper_moss"):
+    """The official MOSS AnyPaint API graph (alexw5702-afk nodes).
+
+    The source is the placed photo alone; Prepare pads it by the
+    placement margins and builds the semantic reference (source
+    read at a 384 px maximum edge), known image and keep mask with
+    its 32 px boundary redraw band; Encode conditions on all three;
+    one 8-step euler/simple pass at CFG 1.0 with the AnyPaint and
+    DMD2 LoRAs at 1.0 and the KV-cache model patch holds known
+    pixels during sampling.  The decoded output can still shift
+    pixels, so PanGen's composite of the original is the
+    pixel-real guarantee, exactly as labelled.
+    """
+    left, top, right, bottom = (int(v) for v in padding)
+    return {
+     "1": {"class_type": "UNETLoader", "inputs": {
+         "unet_name": MOSS_FILES["unet"], "weight_dtype": "default"}},
+     "2": {"class_type": "LoraLoaderModelOnly", "inputs": {
+         "model": ["1", 0], "lora_name": MOSS_FILES["anypaint"],
+         "strength_model": 1.0}},
+     "3": {"class_type": "LoraLoaderModelOnly", "inputs": {
+         "model": ["2", 0], "lora_name": MOSS_FILES["dmd2"],
+         "strength_model": 1.0}},
+     "4": {"class_type": "MOSSAnyPaintModelPatch", "inputs": {
+         "model": ["3", 0], "kv_cache": True}},
+     "5": {"class_type": "CLIPLoader", "inputs": {
+         "clip_name": MOSS_FILES["clip"], "type": "moss_image"}},
+     "6": {"class_type": "VAELoader", "inputs": {
+         "vae_name": MOSS_FILES["vae"]}},
+     "7": {"class_type": "LoadImage", "inputs": {"image": source_name}},
+     "8": {"class_type": "MOSSAnyPaintPrepare", "inputs": {
+         "source": ["7", 0], "generated_mask": ["7", 1],
+         "left": left, "top": top, "right": right, "bottom": bottom,
+         "reference_max_edge": 384, "boundary_redraw_px": 32}},
+     "9": {"class_type": "MOSSAnyPaintEncode", "inputs": {
+         "clip": ["5", 0], "vae": ["6", 0],
+         "semantic_reference": ["8", 0], "known_image": ["8", 1],
+         "keep_mask": ["8", 3], "prompt": prompt}},
+     "10": {"class_type": "CLIPTextEncode", "inputs": {
+         "text": "", "clip": ["5", 0]}},
+     "11": {"class_type": "KSampler", "inputs": {
+         "model": ["4", 0], "positive": ["9", 0],
+         "negative": ["10", 0], "latent_image": ["9", 1],
+         "seed": int(seed), "steps": int(steps), "cfg": 1.0,
+         "sampler_name": "euler", "scheduler": "simple",
+         "denoise": 1.0}},
+     "12": {"class_type": "VAEDecode", "inputs": {
+         "samples": ["11", 0], "vae": ["6", 0]}},
+     "13": {"class_type": "SaveImage", "inputs": {
+         "images": ["12", 0], "filename_prefix": prefix}}}
+
+
+def generate_moss_one(source, preset_key, mode_key, prompt, seed,
+                      steps, guidance, ultrawide_7680, progress,
+                      profile=None, model=None, cancel_event=None,
+                      state_out=None, placement_spec=None):
+    """MOSS AnyPaint as a Wallpaper engine (2.6.0): ONE outpaint
+    pass where Prepare pads the placed photo by the placement
+    margins, then finish_result composites the original back
+    (interior_redrawn=True).  MOSS-Image-Base is a ~1-2 MP class
+    model, so generation is capped near 2.1 MP preserving aspect
+    and resized back to the mode's generation size before the
+    composite; the working size is recorded in info.  ``guidance``
+    is recorded, not applied: the profile is CFG 1.0.
+    """
+    require_moss_nodes()
+    profile = profile or ACTIVE_PROFILE
+    preset = get_presets(profile)[preset_key]
+    mode = preset["modes"][mode_key]
+    source = flatten_on_white(source)[0]
+    placed_final, visible_final, placement_info = resolve_placement(
+        source.size, preset["final"], preset["anchor"], placement_spec)
+    large = (placement_info["mode"] == PLACEMENT_LARGE
+             and not placement_info["fell_back"])
+    gen_placement = generation_placement(
+        visible_final, preset["final"], mode["generation"],
+        mode["kind"])
+    if large:
+        gen_placed = (placed_final if mode["kind"] == "padded-full"
+                      else scaled_placement(placed_final, preset["final"],
+                                            mode["generation"]))
+        work_source = visible_crop(source, gen_placed, gen_placement)
+        finish_source = visible_crop(source, placed_final, visible_final)
+        placement_state = {"mode": placement_info["mode"],
+                           "offset": placement_info["offset"],
+                           "fell_back": False,
+                           "placed": asdict(gen_placed),
+                           "visible": asdict(gen_placement)}
+    else:
+        work_source = finish_source = source
+        placement_state = None
+    progress("Planned 1 outpaint pass (MOSS AnyPaint, single-pass), "
+             f"{steps} steps.",
+             {"passes_total": 1, "pass_current": 0, "step": 0,
+              "steps": steps, "phase": "planned"})
+    if placement_info["mode"] == PLACEMENT_LARGE:
+        progress(
+            "Large subject cannot cover this frame's width at the "
+            "large size (or the photo is already that big placed "
+            "whole), so the whole photo was placed as usual."
+            if placement_info["fell_back"] else
+            "Large subject: the photo is placed bigger, the frame "
+            "keeps the chosen window of it, and only the remaining "
+            "gap is generated.",
+            {"passes_total": 1, "pass_current": 0, "step": 0,
+             "steps": steps, "phase": "planned"})
+    gen_w, gen_h = mode["generation"]
+    scale = min(1.0, (MOSS_MAX_PIXELS / float(gen_w * gen_h)) ** 0.5)
+    work_w = max(64, int(round(gen_w * scale / 16.0)) * 16)
+    work_h = max(64, int(round(gen_h * scale / 16.0)) * 16)
+    ratio_x, ratio_y = work_w / gen_w, work_h / gen_h
+    placed_w = max(16, int(round(gen_placement.width * ratio_x)))
+    placed_h = max(16, int(round(gen_placement.height * ratio_y)))
+    left = max(0, int(round(gen_placement.x * ratio_x)))
+    top = max(0, int(round(gen_placement.y * ratio_y)))
+    right = max(0, work_w - left - placed_w)
+    bottom = max(0, work_h - top - placed_h)
+    placed_image = work_source.resize((placed_w, placed_h), Image.LANCZOS)
+    token = hashlib.sha256(
+        f"{seed}-{preset_key}-{mode_key}-moss".encode()).hexdigest()[:12]
+    image_name = upload_image(placed_image, f"wallpaper_moss_{token}.png")
+    workflow = build_moss_workflow(image_name, prompt, seed, steps,
+                                   (left, top, right, bottom))
+    state = {"pass_current": 1, "passes_total": 1, "step": 0,
+             "steps": steps, "phase": "generating", "step_progress": False}
+    label = "MOSS AnyPaint pass 1 of 1 (single-pass, known pixels held). "
+
+    def _on_step(value, maximum, state=state, label=label):
+        state.update(step=value, steps=maximum, step_progress=True)
+        progress(label + f"Step {value} of {maximum}.", dict(state))
+
+    progress(label + "Starting...", dict(state))
+    generated = run_comfy(
+        workflow,
+        lambda m: progress(label + m, dict(state)),
+        on_step=_on_step, cancel_event=cancel_event,
+        on_feed=feed_callback(state))
+    if generated.size != mode["generation"]:
+        generated = generated.resize(mode["generation"], Image.LANCZOS)
+    progress(label + "Pass finished.",
+             dict(state, step=state["steps"], pass_completed=1))
+    pre_finish = generated.copy()
+    image, info = finish_result(generated, finish_source, preset_key,
+                                mode_key, ultrawide_7680, profile,
+                                model=model, interior_redrawn=True)
+    info["placement"] = (placement_state if large else
+                         {"mode": placement_info["mode"],
+                          "offset": placement_info["offset"],
+                          "fell_back": placement_info["fell_back"],
+                          "placed": placement_info["placed"],
+                          "visible": placement_info["visible"]})
+    margin = _feather_px(mode["generation"],
+                         _seam_scale(mode["generation"]))
+    info.update({
+        "engine": "moss",
+        "prompt_route": "moss",
+        "outpaint_method": "single-pass MOSS AnyPaint outpaint "
+                           "(community adapter on MOSS-Image-Base; "
+                           "known pixels held during sampling, "
+                           "32 px redraw band, 384 px semantic "
+                           "reference), original composited back "
+                           "by PanGen",
+        "outpaint_passes": 1, "passes": 1,
+        "working_size": [work_w, work_h],
+        "prompt_sent": prompt})
+    if state_out is not None:
+        padded = mode["kind"] == "padded-full"
+        state_out.clear(); state_out.update({
+            "engine": "flux", "frame_image": pre_finish,
+            "known_image": None, "known_rect": None,
+            "coordinate_size": tuple(preset["final"] if padded
+                                     else mode["generation"]),
+            "frame_crop": ([0, 0, preset["final"][0], preset["final"][1]]
+                           if padded else None),
+            "comfyui_returned_size": list(pre_finish.size),
+            "frame_interior": "original pixels at generation size "
+                              "inside the rectangle; single-pass "
+                              "MOSS AnyPaint outside it",
+            "native_original": gen_placement,
+            "generation_final_original": Placement(
+                **info["source_placement"]),
+            "placement": placement_state,
+            "qwen_stages": None,
+            "flux": {"mode_kind": mode["kind"],
+                     "generation_size": list(mode["generation"]),
+                     "crop": ([0, 0, preset["final"][0],
+                               preset["final"][1]] if padded else None),
+                     "passes": 1, "single_pass": True,
+                     "route": "moss", "margin_px": margin},
+            "seam_known": None, "seam_original": info.get("seam_treatment"),
+            "route_extra": {"seed": seed, "steps": steps}})
+    return image, info
+
+
 def generate_fullframe_one(source, preset_key, mode_key, prompt, seed,
                            steps, guidance, ultrawide_7680, progress,
                            profile=None, model=None, cancel_event=None,
@@ -9405,6 +9638,15 @@ _IDEOGRAM_LICENCE = {
     "requires_acceptance": True}
 
 
+_MOSS_LICENCE = {
+    "name": "Apache License 2.0",
+    "text": ("MOSS-Image-Base and the MOSS AnyPaint adapter are "
+             "Apache 2.0; the ComfyUI nodes are MIT. No licence "
+             "gate: the pack downloads like any other."),
+    "url": "https://huggingface.co/yijunwang2/moss-anypaint",
+    "requires_acceptance": False}
+
+
 MODEL_PACKS = {
     "qwen_outpaint": {
         "label": "Qwen 2.1 Outpaint",
@@ -9616,6 +9858,46 @@ MODEL_PACKS = {
              "approx_bytes": 336_211_292, "minimum_bytes": 300_000_000},
         ],
     },
+    "moss_anypaint": {
+        "label": MOSS_INSTALLER_TOGGLE,
+        "description": ("MOSS AnyPaint as a Wallpaper engine (2.6.0), about "
+                        "16.7 GB: MOSS-Image-Base int8, its Qwen3.5 9B int8 "
+                        "encoder and small FLUX.2 VAE from Comfy-Org's "
+                        "repack, the community AnyPaint rank-32 adapter and "
+                        "the 8-step DMD2 LoRA. One outpaint pass with known "
+                        "pixels held during sampling (32 px redraw band), "
+                        "original photo composited back. Unofficial "
+                        "community adapter reading the source through a "
+                        "384 px semantic reference. 16GB profile only. "
+                        "Weights download separately and are never bundled."),
+        "licence": _MOSS_LICENCE,
+        "requires_node": "moss-anypaint",
+        "profiles": ["16gb"],
+        "files": [
+            {"name": "moss_image_base_int8_convrot.safetensors",
+             "folder": "diffusion_models", "alt_folders": ["unet"],
+             "shared": False,
+             "url": "https://huggingface.co/Comfy-Org/MOSS-Image/resolve/main/diffusion_models/moss_image_base_int8_convrot.safetensors",
+             "approx_bytes": 5_413_698_958, "minimum_bytes": 5_100_000_000},
+            {"name": "qwen3.5_9b_int8_convrot.safetensors",
+             "folder": "text_encoders", "alt_folders": ["clip"],
+             "shared": False,
+             "url": "https://huggingface.co/Comfy-Org/MOSS-Image/resolve/main/text_encoders/qwen3.5_9b_int8_convrot.safetensors",
+             "approx_bytes": 9_748_121_532, "minimum_bytes": 9_200_000_000},
+            {"name": "flux2-vae_small.safetensors", "folder": "vae",
+             "alt_folders": [], "shared": False,
+             "url": "https://huggingface.co/Comfy-Org/MOSS-Image/resolve/main/vae/flux2-vae_small.safetensors",
+             "approx_bytes": 249_521_340, "minimum_bytes": 230_000_000},
+            {"name": "moss_anypaint_rank32.safetensors",
+             "folder": "loras", "alt_folders": [], "shared": False,
+             "url": "https://huggingface.co/yijunwang2/moss-anypaint/resolve/main/moss_anypaint_rank32.safetensors",
+             "approx_bytes": 148_693_368, "minimum_bytes": 140_000_000},
+            {"name": "lora_dmd2.safetensors",
+             "folder": "loras", "alt_folders": [], "shared": False,
+             "url": "https://huggingface.co/lodestones/MOSS-Image-Base-8-steps-dmd/resolve/main/lora_dmd2.safetensors",
+             "approx_bytes": 1_189_176_800, "minimum_bytes": 1_100_000_000},
+        ],
+    },
     "ai_upscale": {
         "label": UPSCALE_INSTALLER_TOGGLE,
         "description": ("Real AI upscale, about 134 MB total: RealESRGAN "
@@ -9666,6 +9948,7 @@ MODEL_PACKS = {
 
 GGUF_NODE_URL = "https://github.com/city96/ComfyUI-GGUF/archive/refs/heads/main.zip"
 REBELS_KREA_NODE_URL = "https://github.com/RealRebelAI/ComfyUI-Rebels-Krea2-Outpaint/archive/refs/heads/main.zip"
+MOSS_NODE_URL = "https://github.com/alexw5702-afk/moss-anypaint/archive/refs/heads/main.zip"
 
 
 class ModelDownloadCancelled(RuntimeError):
@@ -9925,6 +10208,11 @@ def gguf_node_installed(comfy):
                             / "nodes.py").is_file()
 
 
+def moss_node_installed(comfy):
+    return bool(comfy) and (Path(comfy) / "custom_nodes"
+                            / "moss-anypaint" / "nodes.py").is_file()
+
+
 def rebels_krea_node_installed(comfy):
     return bool(comfy) and (Path(comfy) / "custom_nodes"
                             / "ComfyUI-Rebels-Krea2-Outpaint"
@@ -9954,6 +10242,8 @@ def model_packs_status(comfy_dir=None, packs=None, profile=None):
                                if node == "comfyui-gguf" and available else
                                rebels_krea_node_installed(comfy)
                                if node == "rebels-krea2-outpaint" and available else
+                               moss_node_installed(comfy)
+                               if node == "moss-anypaint" and available else
                                None if node else True),
             "files": files,
             "installed": available and all(f["installed"] for f in files),
@@ -10697,6 +10987,63 @@ def _ensure_rebels_krea_node(comfy, cancel_event=None, download_dir=None):
     return True
 
 
+
+def _ensure_moss_node(comfy, cancel_event=None, download_dir=None):
+    """Install the moss-anypaint node if missing.
+
+    The MOSS AnyPaint nodes (alexw5702-afk, MIT).
+    Same guards as the GGUF installer: zip members cannot escape
+    the extract folder, a half-installed folder is reported
+    instead of deleted.  Returns True when it newly installed the
+    node (ComfyUI then needs a restart to load it).
+    """
+    comfy = Path(comfy)
+    node_dir = comfy / "custom_nodes" / "moss-anypaint"
+    if (node_dir / "nodes.py").is_file():
+        return False
+    if node_dir.exists():
+        raise RuntimeError(
+            f"{node_dir} exists but has no nodes.py, so the Krea 2 "
+            "outpaint node is half-installed. Delete that one folder "
+            "by hand, then press Download again. Nothing was changed.")
+    folder = Path(download_dir) if download_dir else ROOT_DIR / "downloads"
+    archive = folder / "moss-anypaint-main.zip"
+    download_model_file({"url": MOSS_NODE_URL,
+                         "minimum_bytes": 10_000},
+                        archive, cancel_event=cancel_event)
+    extract = Path(tempfile.mkdtemp(prefix="moss-anypaint-extract-",
+                                     dir=folder))
+    try:
+        with zipfile.ZipFile(archive) as bundle:
+            for member in bundle.namelist():
+                target = (extract / member).resolve()
+                if extract.resolve() not in target.parents and target != extract.resolve():
+                    raise RuntimeError("The MOSS AnyPaint node zip "
+                                       "contains a path outside its "
+                                       "folder; refusing to extract it.")
+            bundle.extractall(extract)
+        source = next((p.parent for p in extract.rglob("nodes.py")), None)
+        if source is None:
+            raise RuntimeError("The MOSS AnyPaint node zip had no "
+                               "nodes.py.")
+        node_dir.parent.mkdir(parents=True, exist_ok=True)
+        shutil.move(str(source), str(node_dir))
+    finally:
+        shutil.rmtree(extract, ignore_errors=True)
+    requirements = node_dir / "requirements.txt"
+    if requirements.is_file():
+        python = install_config().get("python") or sys.executable
+        done = subprocess.run(
+            [str(python), "-s", "-m", "pip", "install", "-r",
+             str(requirements)], capture_output=True, text=True,
+            timeout=900)
+        if done.returncode != 0:
+            tail = (done.stdout + done.stderr).strip()[-600:]
+            raise RuntimeError("The MOSS AnyPaint node was extracted, "
+                               "but installing its requirements failed: "
+                               f"{tail}")
+    return True
+
 MODEL_DOWNLOADS = {}
 MODEL_DOWNLOAD_LOCK = threading.Lock()
 MODEL_CANCEL_EVENTS = {}
@@ -10740,6 +11087,10 @@ def _model_download_worker(job_id, key, comfy, packs):
             set_job(message="Installing the Krea 2 outpaint custom node "
                             "first (RealRebelAI, MIT)...")
             node_new = _ensure_rebels_krea_node(comfy, cancel_event)
+        if pack.get("requires_node") == "moss-anypaint" and not moss_node_installed(comfy):
+            set_job(message="Installing the MOSS AnyPaint custom node "
+                            "first (alexw5702-afk, MIT)...")
+            node_new = _ensure_moss_node(comfy, cancel_event)
         if pack.get("pip_packages"):
             set_job(message="Checking this pack's Python packages ("
                             + ", ".join(pack["pip_packages"])
@@ -11625,6 +11976,8 @@ def wallpaper_steps(supplied=None, engine="flux"):
             return 25
         if engine == "ideogram":
             return 12
+        if engine == "moss":
+            return 8
         return 28
     if isinstance(supplied, bool):
         raise ValueError("Steps must be a whole number, or blank for auto.")
@@ -11653,7 +12006,7 @@ def _job_worker(job_id, payload):
         requested_model = payload.get("model") or None
         if requested_model is None and payload.get("engine") in (
                 "qwen", "flux_fill", "klein9b", "krea2", "full_frame",
-                "ideogram"):
+                "ideogram", "moss"):
             requested_model = default_model_key_for_engine(
                 payload["engine"])
         model = resolve_wallpaper_model(requested_model)
@@ -11684,6 +12037,10 @@ def _job_worker(job_id, payload):
             # An instruction to the editor, exactly as written; a
             # blank prompt gets the route's own default.
             prompt = raw_prompt.strip() or IDEOGRAM_DEFAULT_PROMPT
+        if model.get("engine") == "moss":
+            # AnyPaint's prompt describes the complete desired
+            # output; blank gets a plain whole-scene default.
+            prompt = raw_prompt.strip() or MOSS_DEFAULT_PROMPT
         if model.get("engine") == "full_frame":
             # The Edit route takes the user's words as the scene
             # instruction, exactly as written; a blank prompt gets
@@ -11724,6 +12081,12 @@ def _job_worker(job_id, payload):
                     placement_spec=placement_spec)
             if model.get("engine") == "ideogram":
                 return generate_ideogram_one(
+                    source, preset_key, mode, prompt, this_seed, steps,
+                    guidance, ultrawide_7680, tracker.update, model=model,
+                    cancel_event=cancel_event, state_out=state_out,
+                    placement_spec=placement_spec)
+            if model.get("engine") == "moss":
+                return generate_moss_one(
                     source, preset_key, mode, prompt, this_seed, steps,
                     guidance, ultrawide_7680, tracker.update, model=model,
                     cancel_event=cancel_event, state_out=state_out,

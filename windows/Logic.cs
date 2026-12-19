@@ -10,7 +10,7 @@ namespace LocalGenerator;
 
 public enum RunMode { Launcher, Installer, Uninstaller }
 
-public enum Pack { Qwen, QwenEdit, FillQ6, FillQ8, FillQ3, Klein, Klein9B, Krea2, Ideogram, Upscale, BackgroundRemoval }
+public enum Pack { Qwen, QwenEdit, FillQ6, FillQ8, FillQ3, Klein, Klein9B, Krea2, Ideogram, Moss, Upscale, BackgroundRemoval }
 
 public static class Logic
 {
@@ -23,7 +23,7 @@ public static class Logic
     /// the versioned deliverable names in build.sh are pinned to it
     /// by the tests.  This never replaces the backend build-hash
     /// handshake, which is what proves the code on disk is running.
-    public const string Version = "2.5.0";
+    public const string Version = "2.6.0";
     public const string DisplayName = AppName + " " + Version;
     public const string SetupFileName = "PanGen-Setup-" + Version + ".exe";
     /// The name before 2026-12-14, for migration only: detecting an
@@ -133,7 +133,7 @@ public static class Logic
 
     public static bool IsFill(Pack p) => p is Pack.FillQ6 or Pack.FillQ8 or Pack.FillQ3;
     // Add-ons alone are not a wallpaper install.
-    public static bool IsWallpaper(Pack p) => p == Pack.Qwen || p == Pack.Klein9B || p == Pack.Krea2 || p == Pack.Ideogram || IsFill(p);
+    public static bool IsWallpaper(Pack p) => p == Pack.Qwen || p == Pack.Klein9B || p == Pack.Krea2 || p == Pack.Ideogram || p == Pack.Moss || IsFill(p);
     public static bool IsQwen(Pack p) => p is Pack.Qwen or Pack.QwenEdit;
 
     // The upscale pack bundles 4x_foolhardy_Remacri (CC BY-NC-SA 4.0,
@@ -171,6 +171,10 @@ public static class Logic
         // (Qwen3-VL encoder, shared with Qwen) + 840,052,936
         // (Magic Prompt LoRA) + 336,211,292 (FLUX.2 VAE, shared).
         Pack.Ideogram => 19_115_279_894L,
+        // Exact: 5,413,698,958 (Base int8) + 9,748,121,532
+        // (Qwen3.5 encoder) + 249,521,340 (small VAE) +
+        // 148,693,368 (AnyPaint adapter) + 1,189,176,800 (DMD2).
+        Pack.Moss => 16_749_211_998L,
         // Exact: RealESRGAN_x4plus.pth 67,040,989 + 4x_foolhardy_Remacri.pth 67,025,055.
         Pack.Upscale => 134_066_044L,
         // ~224 MB BiRefNet model, rounded up for the CPU onnxruntime wheel.

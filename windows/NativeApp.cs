@@ -823,6 +823,7 @@ public sealed class NativeMainForm : Form
             ("krea2", "Krea 2", "One pass, whole canvas"),
             ("full_frame", "Full-frame", "Redraws the whole picture"),
             ("ideogram", "Ideogram 4.6", "Precise edit, one pass"),
+            ("moss", "MOSS AnyPaint", "Known pixels held"),
         })
         {
             var button = new PanChoiceButton(key, text, detail);
@@ -2143,7 +2144,7 @@ public sealed class NativeMainForm : Form
         Field("Steps (blank = auto)", _steps, 1, 3);
         Field("FLUX Fill guidance", _guidance, 2, 3);
         _advancedNote = Caption(
-            "Auto steps: Qwen wallpaper 25 a stage, FLUX Fill 28, FLUX.2 Klein 9B 4 and Krea 2 8 (both distilled), Full-frame 25, Ideogram 4.6 12.\r\n\r\n"
+            "Auto steps: Qwen wallpaper 25 a stage, FLUX Fill 28, FLUX.2 Klein 9B 4 and Krea 2 8 (both distilled), Full-frame 25, Ideogram 4.6 12, MOSS AnyPaint 8.\r\n\r\n"
             + "Edit steps are fixed and a wallpaper override is ignored there: Qwen Edit 25, Qwen Cut out a logo 40, Klein 4 (distilled).\r\n\r\n"
             + "Guidance 30 is the official FLUX Fill value and does not apply to Qwen or Klein.\r\n\r\n"
             + "Edits have no strength, denoise, negative prompt, or CFG control: the official graphs do not support them meaningfully.");

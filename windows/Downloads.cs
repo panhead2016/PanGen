@@ -125,6 +125,23 @@ public static class Catalog
             Add("https://huggingface.co/Comfy-Org/flux2-dev/resolve/main/split_files/vae/flux2-vae.safetensors",
                 M("vae", "flux2-vae.safetensors"), 300_000_000L);
         }
+        if (set.Contains(Pack.Moss))
+        {
+            // The Wallpaper engine pack (2.6.0): MOSS-Image-Base
+            // int8 + encoder + small VAE (Comfy-Org repack), the
+            // AnyPaint adapter and the 8-step DMD2 LoRA.  Apache
+            // 2.0 throughout, no gate.
+            Add("https://huggingface.co/Comfy-Org/MOSS-Image/resolve/main/diffusion_models/moss_image_base_int8_convrot.safetensors",
+                M("diffusion_models", "moss_image_base_int8_convrot.safetensors"), 5_100_000_000L);
+            Add("https://huggingface.co/Comfy-Org/MOSS-Image/resolve/main/text_encoders/qwen3.5_9b_int8_convrot.safetensors",
+                M("text_encoders", "qwen3.5_9b_int8_convrot.safetensors"), 9_200_000_000L);
+            Add("https://huggingface.co/Comfy-Org/MOSS-Image/resolve/main/vae/flux2-vae_small.safetensors",
+                M("vae", "flux2-vae_small.safetensors"), 230_000_000L);
+            Add("https://huggingface.co/yijunwang2/moss-anypaint/resolve/main/moss_anypaint_rank32.safetensors",
+                M("loras", "moss_anypaint_rank32.safetensors"), 140_000_000L);
+            Add("https://huggingface.co/lodestones/MOSS-Image-Base-8-steps-dmd/resolve/main/lora_dmd2.safetensors",
+                M("loras", "lora_dmd2.safetensors"), 1_100_000_000L);
+        }
         if (set.Any(Logic.IsQwen))
         {
             // The base trio both Qwen packs share; only the 16 GB

@@ -358,6 +358,8 @@ public sealed class InstallerForm : Form
                             "A fourth way to extend wallpapers: Krea 2 Turbo with the community krea2-outpaint LoRA (registered outpainting), original photo composited back. A young community adapter, not an official Krea route. Krea Community License.");
         PackBox(Pack.Ideogram, "Ideogram 4.6 Wallpaper — Wallpaper engine, 16 GB only   ·   ~19.1 GB\r\n" +
                                "A sixth way to extend wallpapers: Ideogram's precise-editing model, one 12-step pass, original photo composited back. The text encoder runs on CPU on 16 GB, so it starts slower. Ideogram 4.6 Non-Commercial License (gated).");
+        PackBox(Pack.Moss, "MOSS AnyPaint Wallpaper — Wallpaper engine, 16 GB only   ·   ~16.7 GB\r\n" +
+                               "A seventh way to extend wallpapers: MOSS-Image-Base with the community AnyPaint adapter holds known pixels during sampling, original photo composited back. Unofficial adapter; reads the source through a 384 px reference. Apache 2.0, no licence gate.");
         PackBox(Pack.FillQ6, "FLUX.1 Fill Q6_K — required for masked/brush edits (16 GB; may spill on 12 GB)   ·   9.9 GB + shared ~5.7 GB\r\n" +
                              "Repaint just the masked area; also the FLUX wallpaper fallback. Qwen can't do masked edits.");
         PackBox(Pack.FillQ8, "FLUX.1 Fill Q8_0 — optional   ·   12.7 GB\r\n" +
@@ -439,6 +441,8 @@ public sealed class InstallerForm : Form
         if (profile != "16gb") _packs[Pack.Krea2].Checked = false;
         _packs[Pack.Ideogram].Enabled = profile == "16gb"; // int8 pair is a 24 GB set; CPU encoder on 16 GB
         if (profile != "16gb") _packs[Pack.Ideogram].Checked = false;
+        _packs[Pack.Moss].Enabled = profile == "16gb"; // Base + encoder is a 16 GB set
+        if (profile != "16gb") _packs[Pack.Moss].Checked = false;
         _packs[Pack.QwenEdit].Enabled = profile == "12gb";
         if (profile != "12gb") _packs[Pack.QwenEdit].Checked = false;
         // Q8 below 16 GB is a spill with a download attached; the

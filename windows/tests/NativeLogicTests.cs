@@ -168,7 +168,7 @@ static class NativeLogicTests
                      .Select(m => NativeJson.Str(m, "key")).SequenceEqual(new[] { "klein_9b" }),
               "the Krea 2 row belongs to the Krea 2 engine only -- never under another engine");
 
-        // ---- engine (2.5.0): Full-frame joins the same rails ----
+        // ---- engine (2.6.0): Full-frame joins the same rails ----
         Check(new NativeSettings().With(Wire(new JsonObject
                   { ["engine"] = "full_frame" })).Engine == "full_frame",
               "engine overlay: full_frame sticks like the other engines");
