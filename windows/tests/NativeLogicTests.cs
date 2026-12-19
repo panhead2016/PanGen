@@ -167,6 +167,19 @@ static class NativeLogicTests
               && NativeModels.ForEngine(engineRows.Concat(new[] { kleinRow, kreaRow }), "klein9b")
                      .Select(m => NativeJson.Str(m, "key")).SequenceEqual(new[] { "klein_9b" }),
               "the Krea 2 row belongs to the Krea 2 engine only -- never under another engine");
+
+        // ---- engine (2.4.0): Full-frame joins the same rails ----
+        Check(new NativeSettings().With(Wire(new JsonObject
+                  { ["engine"] = "full_frame" })).Engine == "full_frame",
+              "engine overlay: full_frame sticks like the other engines");
+        var fullFrameRow = new JsonObject { ["key"] = "qwen_full_frame", ["engine"] = "full_frame" };
+        Check(NativeModels.EngineOf(fullFrameRow) == "full_frame"
+              && NativeModels.ForEngine(engineRows.Concat(new[] { kleinRow, kreaRow, fullFrameRow }), "full_frame")
+                     .Select(m => NativeJson.Str(m, "key")).SequenceEqual(new[] { "qwen_full_frame" })
+              && NativeModels.ForEngine(engineRows.Concat(new[] { kleinRow, kreaRow, fullFrameRow }), "qwen")
+                     .Select(m => NativeJson.Str(m, "key")).SequenceEqual(
+                         new[] { "qwen_v2_training_prompt", "qwen_outpaint" }),
+              "the Full-frame row belongs to the Full-frame engine only -- the Qwen engine keeps its staged models");
         var iphone = NativePlacement.FrameSize("iphone")!.Value;
         var (placed, visible, fellBack) = NativePlacement.FitLarge((1920, 1080), iphone, 0.5);
         Check(!fellBack && Math.Abs(placed.Height / (double)iphone.H - 0.65) < 0.01

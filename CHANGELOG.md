@@ -12,7 +12,8 @@ A panhead2016 production from Panhead Industries. All rights reserved, and sever
 - **2.1.0** adds a second Wallpaper engine (FLUX.1 Fill, single-pass) beside Qwen.
 - **2.2.0** adds a third Wallpaper engine (FLUX.2 Klein 9B, single-pass) beside Qwen and FLUX Fill.
 - **2.3.0** adds a fourth Wallpaper engine (Krea 2, single-pass, community outpaint LoRA) beside the other three.
-- These notes end at **PanGen 2.3.0**.
+- **2.4.0** adds a fifth Wallpaper engine (Full-frame, Gemini-style whole-picture regeneration on Qwen Edit) — the one engine that does not composite the original back.
+- These notes end at **PanGen 2.4.0**.
 
 Model weights have always downloaded separately rather than being bundled with the program. Outputs are PNG.
 
@@ -754,5 +755,21 @@ A minor release: a new generation engine is a major feature. The auto-updater of
 ### Unchanged, and one honest caveat
 - The Qwen, FLUX Fill and Klein 9B routes are untouched: same passes, same prompts, same defaults.
 - The caveat: this engine rests on a **young, single-author community adapter**, not an official Krea route. Its graph follows the reference implementation exactly and is verified in the app's tests, but its quality proof is a real generation on your GPU — the A/B against Qwen, Fill and Klein 9B is yours to call.
+
+© Panhead Industries. All rights reserved, and several lefts too. No pans were harmed. Third-party models and software remain their owners', under their own licences.
+
+## 2.4.0 — Full-frame joins Wallpaper as a fifth engine
+**December 19, 2026**
+
+A minor release: a new generation engine is a major feature. The auto-updater offers it to 2.3.0 installs (2.4.0 is newer than 2.3.0).
+
+### Added
+- **A fifth Engine choice in the Wallpaper composer: Full-frame**, beside Qwen (the default, behaviour unchanged), FLUX Fill, FLUX.2 Klein 9B and Krea 2. Every other engine masks the scene and composites your original photo back pixel-real; this one does what Gemini does. The photo is placed on the target canvas with the current Placement setting (Whole photo or Large subject) and **Qwen-Image-Edit 2.1 regenerates the entire frame in one pass** from your prompt as a scene instruction — a blank prompt sends a built-in default (extend the scene naturally to fill the frame, keep the person, outfit and photographic style). Generation runs at the Edit route's own size for the frame's shape on your profile, then the result is delivered at the exact target size through the existing Remacri upscale path when the target is bigger (the 7680×2160 ultrawide file is sized on from the finished frame, as with every engine — never claimed as native 7680 generation).
+- **The trade is stated where you pick it.** The engine's own caption reads "Redraws the whole picture", and the model's note under the picker says it plainly: this engine redraws the whole picture, including the person — **the photo is repainted, not preserved**, and no original pixels are composited back. History Details labels the engine distinctly ("Qwen Full-frame — whole picture regenerated (Qwen Edit)"), and a Full-frame result stores **no generation state**: its record claims no source placement and no seam treatment, because there was no composite, and a later upscale of a Full-frame result is a plain AI upscale of the generated frame — exactly what the result's own data says.
+- **Nothing new to download.** Full-frame runs on the Qwen Edit model you already have: the Qwen 2.1 Outpaint pack on 16 GB, the Qwen 2.1 Edit (12GB) pack on 12 GB — and the missing-pack message names the pack your profile actually uses. Full parity otherwise: every Wallpaper size, both placements, Attempts, batch, Also make and the trio button, presets. Not offered on the 8 GB profile, where the Edit route has no size budget.
+
+### Unchanged
+- The Qwen, FLUX Fill, Klein 9B and Krea 2 routes are untouched: same passes, same prompts, same defaults, same pixel-real composite.
+- Which engine you reach for is a taste question this release deliberately does not decide: the four compositing engines keep your photo exact; Full-frame trades that away for a single coherent repainted frame, the Gemini bargain. The A/B on real generations is yours to call.
 
 © Panhead Industries. All rights reserved, and several lefts too. No pans were harmed. Third-party models and software remain their owners', under their own licences.

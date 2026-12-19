@@ -61,9 +61,9 @@ COMFY_URL = os.environ.get("COMFYUI_URL", "http://127.0.0.1:8188").rstrip("/")
 HOST = "127.0.0.1"
 PORT = int(os.environ.get("WALLPAPER_APP_PORT", "8765"))
 # The one backend version.  The native program carries the same release
-# as Windows metadata 2.3.0; BACKEND_BUILD below still distinguishes
+# as Windows metadata 2.4.0; BACKEND_BUILD below still distinguishes
 # stale code within a version, because a version string alone cannot.
-VERSION = "2.3.0"
+VERSION = "2.4.0"
 
 # This file's hash, taken once at import.  The launcher hashes the
 # installed app/wallpaper_app.py on disk and compares, so a backend left
@@ -110,6 +110,14 @@ DEFAULT_PROMPT = (
     "anatomy and separate limbs, plain quiet setting, "
     "soft daylight, matching colours and texture, photorealistic"
 )
+
+# The Full-frame engine's built-in scene instruction when the
+# prompt is blank (2.4.0): the Edit model gets one plain sentence
+# saying what Gemini-style regeneration should do with the frame.
+FULL_FRAME_DEFAULT_PROMPT = (
+    "Extend the scene naturally to fill the whole frame, keeping "
+    "the same person, the same outfit and the same photographic "
+    "style, with matching light and colours.")
 
 def wallpaper_prompt(text=""):
     """FLUX Fill wants a description of the missing picture, not Gemini-style
@@ -353,6 +361,23 @@ WALLPAPER_MODEL_DEFS = {
         "label": "Krea 2 Turbo \u2014 single-pass extension (community outpaint LoRA)",
         "note": "About 19.2 GB with its Qwen3-VL encoder, the Qwen Image VAE and the outpaint LoRA. The Krea 2 engine (2.3.0): Krea 2 Turbo extended by the community krea2-outpaint LoRA through registered outpainting -- one 8-step pass, original composited back. A young community adapter, not an official Krea route. 16GB profile only. Krea Community License: see the licence terms. This route reads the prompt as a description of the whole finished picture.",
     },
+    # Full-frame (2.4.0): the Gemini-style route, and the one
+    # engine that does NOT composite the original back.  The photo
+    # is placed on the target canvas per Placement and Qwen-Image-
+    # Edit 2.1 regenerates the ENTIRE frame in one pass from the
+    # prompt as scene instruction -- the person is repainted, not
+    # preserved.  No new download: the Edit pack's base trio, which
+    # is the Qwen 2.1 Outpaint pack on 16GB and the Qwen 2.1 Edit
+    # (12GB) pack on 12GB (the toggle name is set per profile in
+    # wallpaper_models).  No generation state is stored, so a
+    # later upscale is a plain AI upscale of the generated frame.
+    "qwen_full_frame": {
+        "file": "qwen_image_2.1_int8_convrot.safetensors", "installer_toggle": "Qwen 2.1 Outpaint",
+        "engine": "full_frame", "qwen_variant": None, "size_table": "flux",
+        "auto_steps": 25, "prompt_route": "full_frame", "filename_token": "full-frame",
+        "label": "Qwen Full-frame \u2014 whole picture regenerated (Qwen Edit)",
+        "note": "No extra download: it runs on the Qwen Edit model. This engine redraws the WHOLE picture, including the person -- the photo is repainted, not preserved, and no original pixels are composited back. One Qwen Edit pass at the Edit route's size for the frame, then sized to the exact target (Remacri upscale when the target is bigger). Pick it when you want the Gemini-style result and accept the repaint.",
+    },
     # Three explicit Qwen routes.  Qwen v2 (called Training prompt
     # until 1.5.1, display name only; labelled Qwen v2 · Recommended
     # from 2.0.1, still display only) became the 16 GB
@@ -388,8 +413,8 @@ WALLPAPER_MODEL_DEFS = {
 }
 WALLPAPER_MODEL_ORDER = {"16gb": ("qwen_v2_training_prompt", "qwen_outpaint",
                                   "qwen_v1_zoom_out", "q6_k", "q8_0", "q3_k_s",
-                                  "klein_9b", "krea2_turbo"),
-                         "12gb": ("q3_k_s", "q6_k"),
+                                  "klein_9b", "krea2_turbo", "qwen_full_frame"),
+                         "12gb": ("q3_k_s", "q6_k", "qwen_full_frame"),
                          "8gb": ("q3_k_s", "q6_k", "q8_0")}
 DEFAULT_WALLPAPER_MODEL = {"16gb": "qwen_v2_training_prompt", "12gb": "q3_k_s", "8gb": "q3_k_s"}
 
@@ -703,6 +728,13 @@ def _wallpaper_required_specs(key):
         return list(MODEL_PACKS["flux2_klein_9b"]["files"])
     if info.get("engine") == "krea2":
         return list(MODEL_PACKS["krea2"]["files"])
+    if info.get("engine") == "full_frame":
+        # The Qwen Edit base trio, by name from the Outpaint pack
+        # (the same three specs the Edit pack carries on 12GB).
+        by_name = {spec["name"]: spec
+                   for spec in MODEL_PACKS["qwen_outpaint"]["files"]}
+        return [by_name[QWEN_FILES[name]]
+                for name in ("unet", "clip", "vae")]
     return list(MODEL_PACKS["flux_fill_" + key]["files"])
 
 
@@ -725,6 +757,13 @@ def wallpaper_models(profile=None, cfg=None):
     for key in WALLPAPER_MODEL_ORDER[profile]:
         info = dict(WALLPAPER_MODEL_DEFS[key])
         info["key"] = key
+        if key == "qwen_full_frame":
+            # The Edit trio rides in different packs per profile:
+            # name the one this profile actually downloads, so a
+            # missing-pack refusal points at a real toggle.
+            info["installer_toggle"] = (
+                "Qwen 2.1 Outpaint" if profile == "16gb"
+                else "Qwen 2.1 Edit (12GB)")
         info["default"] = key == DEFAULT_WALLPAPER_MODEL[profile]
         info.setdefault("engine", "flux")
         specs = _wallpaper_required_specs(key)
@@ -806,7 +845,8 @@ def default_model_key_for_engine(engine, profile=None):
     engine's default model and run that instead of refusing."""
     profile = profile or ACTIVE_PROFILE
     want = {"qwen": "qwen", "flux_fill": "flux",
-            "klein9b": "klein9b", "krea2": "krea2"}.get(engine, "flux")
+            "klein9b": "klein9b", "krea2": "krea2",
+            "full_frame": "full_frame"}.get(engine, "flux")
     for key in WALLPAPER_MODEL_ORDER[profile]:
         if WALLPAPER_MODEL_DEFS[key].get("engine", "flux") == want:
             return key
@@ -5501,6 +5541,162 @@ def generate_krea2_one(source, preset_key, mode_key, prompt, seed, steps,
                      "route": "krea2", "margin_px": margin},
             "seam_known": None, "seam_original": info.get("seam_treatment"),
             "route_extra": {"seed": seed, "steps": steps}})
+    return image, info
+
+
+def generate_fullframe_one(source, preset_key, mode_key, prompt, seed,
+                           steps, guidance, ultrawide_7680, progress,
+                           profile=None, model=None, cancel_event=None,
+                           state_out=None, placement_spec=None):
+    """Full-frame (2.4.0): the Gemini-style engine.  The photo is
+    placed on the target canvas with the current Placement setting
+    and Qwen-Image-Edit 2.1 regenerates the ENTIRE frame in one
+    pass from the prompt as scene instruction -- the person is
+    repainted, not preserved, and NO composite of the original
+    happens afterwards.  That is the whole point of the engine,
+    and everything downstream is told so: the info carries no
+    source placement, and state_out is deliberately left empty,
+    so the result stores no generation state and a later upscale
+    is a plain AI upscale of the generated frame (the app's
+    finished-pixels fallback), never a recomposite.
+
+    Generation runs at the Edit route's own size for the target
+    aspect on the active profile (the QWEN_EDIT_BUDGETS budgets);
+    delivery is at the exact target size through the existing
+    Remacri upscale path when the target is bigger than the
+    native frame, Lanczos when smaller, and the 7680 ultrawide
+    file is sized on from the final frame exactly like
+    finish_result does it (Lanczos, never claimed as native).
+    ``guidance`` is the shared wallpaper-job argument; the Edit
+    graph fixes CFG 1, so it is recorded, not applied.  ``prompt``
+    arrives ready from the worker: the user's words as written,
+    or FULL_FRAME_DEFAULT_PROMPT when blank.
+    """
+    profile = profile or ACTIVE_PROFILE
+    preset = get_presets(profile)[preset_key]
+    mode = preset["modes"][mode_key]
+    source = flatten_on_white(source)[0]
+    placed_final, visible_final, placement_info = resolve_placement(
+        source.size, preset["final"], preset["anchor"], placement_spec)
+    large = (placement_info["mode"] == PLACEMENT_LARGE
+             and not placement_info["fell_back"])
+    gen_placement = generation_placement(
+        visible_final, preset["final"], mode["generation"],
+        mode["kind"])
+    if large:
+        gen_placed = (placed_final if mode["kind"] == "padded-full"
+                      else scaled_placement(placed_final, preset["final"],
+                                            mode["generation"]))
+        work_source = visible_crop(source, gen_placed, gen_placement)
+        placement_state = {"mode": placement_info["mode"],
+                           "offset": placement_info["offset"],
+                           "fell_back": False,
+                           "placed": asdict(gen_placed),
+                           "visible": asdict(gen_placement)}
+    else:
+        work_source = source
+        placement_state = None
+    budget_key = "safe" if mode_key == "safe" else "standard"
+    resolution, native = _qwen_edit_native(
+        mode["generation"], QWEN_EDIT_BUDGETS[profile][budget_key])
+    progress("Planned 1 full-frame pass (Qwen Edit regenerates the "
+             f"whole picture), {steps} steps.",
+             {"passes_total": 1, "pass_current": 0, "step": 0,
+              "steps": steps, "phase": "planned"})
+    if placement_info["mode"] == PLACEMENT_LARGE:
+        progress(
+            "Large subject cannot cover this frame's width at the "
+            "large size (or the photo is already that big placed "
+            "whole), so the whole photo was placed as usual."
+            if placement_info["fell_back"] else
+            "Large subject: the photo is placed bigger, the frame "
+            "keeps the chosen window of it, and the whole frame is "
+            "regenerated from that placement.",
+            {"passes_total": 1, "pass_current": 0, "step": 0,
+             "steps": steps, "phase": "planned"})
+    require_qwen_edit_nodes()
+    placed_image = work_source.resize(
+        (gen_placement.width, gen_placement.height), Image.LANCZOS)
+    canvas = _fill_canvas(placed_image, gen_placement,
+                          mode["generation"])
+    token = uuid.uuid4().hex[:12]
+    image_name = upload_image(canvas,
+                              f"wallpaper_fullframe_{token}.png")
+    workflow = build_qwen_edit_workflow(
+        image_name, prompt, seed, resolution, steps=steps,
+        prefix="wallpaper_fullframe")
+    state = {"pass_current": 1, "passes_total": 1, "step": 0,
+             "steps": steps, "phase": "generating", "step_progress": False}
+    label = "Full-frame pass 1 of 1 (whole picture regenerated). "
+
+    def _on_step(value, maximum, state=state, label=label):
+        state.update(step=value, steps=maximum, step_progress=True)
+        progress(label + f"Step {value} of {maximum}.", dict(state))
+
+    progress(label + "Starting...", dict(state))
+    generated = run_comfy(
+        workflow,
+        lambda m: progress(label + m, dict(state)),
+        on_step=_on_step, cancel_event=cancel_event,
+        on_feed=feed_callback(state))
+    progress(label + "Pass finished. Sizing to the target frame...",
+             dict(state, step=state["steps"], pass_completed=1))
+    final_size = tuple(preset["final"])
+    output_size = ((7680, 2160)
+                   if preset_key == "ultrawide" and ultrawide_7680
+                   else final_size)
+    image = generated
+    layer = None
+    if image.size != final_size:
+        image, layer = render_upscale_layer(
+            image, final_size, "remacri",
+            lambda m: progress(m, dict(state, phase="upscaling")),
+            cancel_event, "generated frame")
+    if output_size != final_size:
+        image = image.resize(output_size, Image.LANCZOS)
+    info = {
+        "preset": preset_key,
+        "mode": mode_key,
+        "native_generation_resolution": list(native),
+        "final_file_resolution": list(output_size),
+        # No composite of the original exists for this engine, so
+        # there is no source placement to record -- claiming one
+        # would be a lie in the result's own data.
+        "source_placement": None,
+        "native_source_placement": None,
+        "seam_treatment": None,
+        "native_7680_generation": False,
+        "hardware_profile": profile,
+        "model_file": QWEN_FILES["unet"],
+        "model": (model or {}).get("label"),
+        "model_label": (model or {}).get("label"),
+        "model_key": (model or {}).get("key"),
+        "model_files": [spec["name"] for spec in
+                        _wallpaper_required_specs("qwen_full_frame")],
+        "prompt_route": "full_frame",
+        "qwen_variant": None,
+        "engine": "full_frame",
+        "prompt_sent": prompt,
+        "outpaint_method": "full-frame regeneration (Qwen-Image-"
+                           "Edit 2.1): the placed photo and the "
+                           "prompt go in, the model repaints the "
+                           "ENTIRE frame in one pass -- person, "
+                           "outfit and setting included -- and no "
+                           "original pixels are composited back",
+        "outpaint_passes": 1, "passes": 1,
+        "placement": (placement_state if large else
+                      {"mode": placement_info["mode"],
+                       "offset": placement_info["offset"],
+                       "fell_back": placement_info["fell_back"],
+                       "placed": placement_info["placed"],
+                       "visible": placement_info["visible"]}),
+        "full_frame": {"native_size": list(native),
+                       "resolution_budget": resolution,
+                       "delivery_layer": layer},
+    }
+    # state_out stays empty on purpose: no generation state, so
+    # _store_wallpaper_state declines and any later upscale uses
+    # the finished pixels only.
     return image, info
 
 
@@ -11103,6 +11299,8 @@ def wallpaper_steps(supplied=None, engine="flux"):
             return 4
         if engine == "krea2":
             return 8
+        if engine == "full_frame":
+            return 25
         return 28
     if isinstance(supplied, bool):
         raise ValueError("Steps must be a whole number, or blank for auto.")
@@ -11130,7 +11328,7 @@ def _job_worker(job_id, payload):
         # then refuses cleanly if that pack is not installed.
         requested_model = payload.get("model") or None
         if requested_model is None and payload.get("engine") in (
-                "qwen", "flux_fill", "klein9b", "krea2"):
+                "qwen", "flux_fill", "klein9b", "krea2", "full_frame"):
             requested_model = default_model_key_for_engine(
                 payload["engine"])
         model = resolve_wallpaper_model(requested_model)
@@ -11157,6 +11355,12 @@ def _job_worker(job_id, payload):
             # The route decides the words; OOM Safe below reuses this
             # exact prompt and model, never a different route.
             prompt = qwen_prompt_for_variant(raw_prompt, _qwen_variant(model))
+        if model.get("engine") == "full_frame":
+            # The Edit route takes the user's words as the scene
+            # instruction, exactly as written; a blank prompt gets
+            # the route's own built-in default, never another
+            # engine's prompt handling.
+            prompt = raw_prompt.strip() or FULL_FRAME_DEFAULT_PROMPT
         cancel_event = CANCEL_EVENTS.get(job_id)
         tracker = ProgressTracker(job_id, attempts)
         out_dir = require_output_folder()  # one snapshot for the whole job
@@ -11185,6 +11389,12 @@ def _job_worker(job_id, payload):
                     placement_spec=placement_spec)
             if model.get("engine") == "krea2":
                 return generate_krea2_one(
+                    source, preset_key, mode, prompt, this_seed, steps,
+                    guidance, ultrawide_7680, tracker.update, model=model,
+                    cancel_event=cancel_event, state_out=state_out,
+                    placement_spec=placement_spec)
+            if model.get("engine") == "full_frame":
+                return generate_fullframe_one(
                     source, preset_key, mode, prompt, this_seed, steps,
                     guidance, ultrawide_7680, tracker.update, model=model,
                     cancel_event=cancel_event, state_out=state_out,
@@ -11235,7 +11445,7 @@ def _job_worker(job_id, payload):
                      WALLPAPER_MODEL_DEFS.get(model.get("key"), {}).get(
                          "filename_token"))
             parts = ([preset_key, token, actual_mode]
-                     if model.get("engine") in ("qwen", "klein9b", "krea2") and token
+                     if model.get("engine") in ("qwen", "klein9b", "krea2", "full_frame") and token
                      else [preset_key, actual_mode])
             name = make_output_name(parts, this_seed,
                                     payload.get("source_name", ""),
@@ -11281,7 +11491,13 @@ def _job_worker(job_id, payload):
             _record_history_quietly(info, payload)
             results.append(info)
             _set_job(job_id, results=results)
-        tracker.finish("Done. The real photo was composited back over its exact rectangle.")
+        tracker.finish(
+            "Done. The whole picture was regenerated by the "
+            "Full-frame engine -- the photo was repainted, not "
+            "composited back."
+            if model.get("engine") == "full_frame" else
+            "Done. The real photo was composited back over its "
+            "exact rectangle.")
         _set_job(job_id, status="done")
     except GenerationCancelled:
         _set_job(job_id, status="cancelled",
