@@ -918,18 +918,18 @@ Check(Logic.ChooseInstallDir("exe", true, "old", true, "new", true) == "exe"
           "rerun controls: prompt and seed filled, Generate sticky and named, picker, batch warning, running and finished messages");
     // PanGen 1.5: one version, everywhere, and no development-build
     // name in user-facing copy.  Metadata and deliverables pinned.
-    Check(Logic.Version == "2.0.4" && Logic.DisplayName == "PanGen 2.0.4"
-          && Logic.SetupFileName == "PanGen-Setup-2.0.4.exe"
-          && csproj.Contains("<AssemblyVersion>2.0.4</AssemblyVersion>")
-          && csproj.Contains("<FileVersion>2.0.4</FileVersion>")
-          && csproj.Contains("<InformationalVersion>2.0.4</InformationalVersion>")
+    Check(Logic.Version == "2.1.0" && Logic.DisplayName == "PanGen 2.1.0"
+          && Logic.SetupFileName == "PanGen-Setup-2.1.0.exe"
+          && csproj.Contains("<AssemblyVersion>2.1.0</AssemblyVersion>")
+          && csproj.Contains("<FileVersion>2.1.0</FileVersion>")
+          && csproj.Contains("<InformationalVersion>2.1.0</InformationalVersion>")
           && src.Contains("Text = Logic.AppName;")
           && src.Contains("Logic.AppName + \" Setup\"")
           && src.Contains("Version \" + Logic.Version")
           && src.Contains("\"Uninstall \" + Logic.DisplayName")
           && src.Contains("DisplayVersion\", Logic.Version")
           && !src.Contains("PanGen v8") && !src.Contains("v8 "),
-          "PanGen 2.0.4 in window, Setup, uninstaller, Apps entry and exe metadata");
+          "PanGen 2.1.0 in window, Setup, uninstaller, Apps entry and exe metadata");
     Check(src.Contains("Panhead Industries. All rights reserved, and several lefts too.")
           && src.Contains("No pans were harmed.")
           && src.Contains("third-party models and software stay their owners'")

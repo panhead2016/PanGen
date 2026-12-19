@@ -250,7 +250,7 @@ class _Once:
 
     def __call__(self, source, preset, mode, prompt, seed, steps, ultra,
                  progress, model=None, cancel_event=None, stages=None,
-                 state_out=None, announce_plan=True):
+                 state_out=None, announce_plan=True, placement_spec=None):
         index = len(self.calls)
         self.calls.append({"prompt": prompt, "seed": seed,
                            "stages": stages,
@@ -565,7 +565,7 @@ class WorkerDisclosureTests(unittest.TestCase):
 
         def fake_generate(source, preset, mode, prompt, seed, steps,
                           ultrawide_7680, progress, model=None,
-                          cancel_event=None, state_out=None):
+                          cancel_event=None, state_out=None, placement_spec=None):
             self.assertEqual(prompt, w.QWEN_TRIGGER)
             return Image.new("RGB", (64, 64)), {
                 "preset": preset, "mode": mode,

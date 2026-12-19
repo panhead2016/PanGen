@@ -207,6 +207,9 @@ public sealed class NativeMainForm : Form
     private readonly Label _placementNote;
     private string _placement = "whole";
     private double _placementOffset = 0.5;
+    private readonly List<PanChoiceButton> _engineButtons = new();
+    private readonly Label _engineLabel;
+    private string _engine = "qwen";
     private readonly ComboBox _output;
     // The route sentence as the backend decided it, and the plain
     // label that details a working route under TECHNICAL DETAIL.
@@ -805,6 +808,23 @@ public sealed class NativeMainForm : Form
             };
             _placementButtons.Add(button);
         }
+        // Engine (2.1.0): which generation family the Wallpaper
+        // route uses.  Qwen is the default and unchanged; FLUX
+        // Fill runs one inpaint pass over the whole canvas.  The
+        // Model picker only ever shows the chosen engine's models
+        // (see FillModels), so a Qwen prompt preset can never
+        // label a Fill run or the reverse.
+        _engineLabel = Section("Engine");
+        foreach (var (key, text, detail) in new[]
+        {
+            ("qwen", "Qwen", "Staged whole-scene"),
+            ("flux_fill", "FLUX Fill", "One pass, whole canvas"),
+        })
+        {
+            var button = new PanChoiceButton(key, text, detail);
+            button.Click += (_, _) => SetEngine(button.Key);
+            _engineButtons.Add(button);
+        }
         _optionsLabel = Section("Options");
         _attemptsLabel = NativeUi.Text("Attempts", muted: true);
         _seedLabel = NativeUi.Text("Seed", muted: true);
@@ -829,6 +849,8 @@ public sealed class NativeMainForm : Form
         foreach (var b in _placementButtons) _composer.Controls.Add(b);
         _composer.Controls.Add(_placementLabel);
         _composer.Controls.Add(_placementNote);
+        foreach (var b in _engineButtons) _composer.Controls.Add(b);
+        _composer.Controls.Add(_engineLabel);
         _drop.OffsetDragged += offset =>
         {
             // A drag on the preview moves the kept window only: no
@@ -1947,6 +1969,26 @@ public sealed class NativeMainForm : Form
             if (fields.Count == 0) return;
             _optionsLabel.Text = "Options";
             SectionRow(_optionsLabel);
+            if (task == "wallpaper" || (task == "auto" && kind == "extend"))
+            {
+                // The engine pills sit directly under Options,
+                // above the Model field they filter (2.1.0).
+                _engineLabel.Text = "Engine";
+                _engineLabel.Font = DF(25, semibold: true);
+                _engineLabel.ForeColor = Theme.Muted;
+                placed.Add(_engineLabel); _engineLabel.Visible = true;
+                Fixed(_engineLabel, x, y, width, D(34));
+                y += D(40);
+                int ebw = (width - D(16)) / 2;
+                for (int i = 0; i < _engineButtons.Count; i++)
+                {
+                    var b = _engineButtons[i];
+                    b.Active = b.Key == _engine;
+                    b.Font = DF(30, semibold: true);
+                    Put(b, x + (i % 2) * (ebw + D(16)), y + (i / 2) * D(112), ebw, D(96));
+                }
+                y += ((_engineButtons.Count + 1) / 2) * D(112) + D(8);
+            }
             var columns = LayoutLogic.TwoColumns(width, D(20));
             for (int i = 0; i < fields.Count; i++)
             {
@@ -2599,21 +2641,39 @@ public sealed class NativeMainForm : Form
         try
         {
             _model.Items.Clear();
-            var usable = _models.OfType<JsonObject>()
+            // The picker shows only the chosen engine's models
+            // (2.1.0): Qwen's staged routes under Qwen, the FLUX.1
+            // Fill quants under FLUX Fill.
+            var rows = NativeModels.ForEngine(_models.OfType<JsonObject>(), _engine);
+            var usable = rows
                 .Where(m => NativeJson.Bool(m, "installed") != false).ToList();
             if (usable.Count == 0)
                 _model.Items.Add(new Choice("", "No wallpaper model installed — open Models"));
-            foreach (var m in _models.OfType<JsonObject>())
+            foreach (var m in rows)
                 _model.Items.Add(new Choice(NativeJson.Str(m, "key") ?? "",
                     NativeModels.ShortLabel(m)
                     + (NativeJson.Bool(m, "installed") == false ? "  ·  not installed" : "")));
-            var wanted = NativeModels.PickKey(_models.OfType<JsonObject>(),
+            var wanted = NativeModels.PickKey(rows,
                 preferred, backendDefault) ?? "";
             SelectKey(_model, wanted);
             if (_model.SelectedIndex < 0 && _model.Items.Count > 0) _model.SelectedIndex = 0;
         }
         finally { _applying = false; }
         ModelNote();
+    }
+
+    /// Switching engine swaps the Model picker to that engine's
+    /// models and selects its default; a model the engine needs
+    /// but that is not installed shows the standard missing-model
+    /// state (the picker's "not installed" row + GuardModelSelection),
+    /// exactly like any other missing model.
+    private void SetEngine(string key)
+    {
+        if (key == _engine) { UpdateToolUi(); return; }
+        _engine = key;
+        FillModels(null);
+        UpdateToolUi();
+        Changed();
     }
 
     private string? _lastUsableModel;
@@ -2779,6 +2839,7 @@ public sealed class NativeMainForm : Form
         CreateModel = _createModelPick,
         Placement = _placement,
         PlacementOffset = _placementOffset,
+        Engine = _engine,
     };
 
     /// What a job, saved prompt or queue snapshot writes down: only
@@ -2841,6 +2902,15 @@ public sealed class NativeMainForm : Form
                 && _input == null && _batch.Count == 0) s.Output = "auto";
             FillOutputs(s.Output);
             SelectKey(_resolution, s.Resolution);
+            // The engine follows the applied settings; a restored
+            // model names its own engine, so a History rerun of a
+            // Fill result lands on FLUX Fill even if the saved
+            // engine field is older than the setting itself.
+            _engine = s.Engine;
+            if (s.Model != null && _models.OfType<JsonObject>()
+                    .FirstOrDefault(m => NativeJson.Str(m, "key") == s.Model) is { } srow)
+                _engine = NativeModels.EngineOf(srow);
+            FillModels(s.Model);
             if (s.Model != null && _models.OfType<JsonObject>().Any(m =>
                     NativeJson.Str(m, "key") == s.Model && NativeJson.Bool(m, "installed") != false))
                 SelectKey(_model, s.Model);

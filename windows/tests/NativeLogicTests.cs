@@ -31,7 +31,8 @@ static class NativeLogicTests
         && a.TrimLogo == b.TrimLogo
         && a.EditModel == b.EditModel && a.LogoModel == b.LogoModel
         && a.CreateModel == b.CreateModel
-        && a.Placement == b.Placement && a.PlacementOffset == b.PlacementOffset;
+        && a.Placement == b.Placement && a.PlacementOffset == b.PlacementOffset
+        && a.Engine == b.Engine;
 
     public static void Run(Action<bool, string> Check)
     {
@@ -44,12 +45,13 @@ static class NativeLogicTests
               && fresh.MaskFeather == 4 && fresh.UpscaleScale == "2" && fresh.UpscaleWidth == null
               && fresh.UpscaleModel == "realesrgan" && fresh.BackgroundMethod == "ai"
               && fresh.TrimLogo
-              && fresh.Placement == "whole" && fresh.PlacementOffset == 0.5,
-              "native settings defaults (blank seed/steps, RealESRGAN, AI cutout, logo margins trimmed, whole-photo placement)");
+              && fresh.Placement == "whole" && fresh.PlacementOffset == 0.5
+              && fresh.Engine == "qwen",
+              "native settings defaults (blank seed/steps, RealESRGAN, AI cutout, logo margins trimmed, whole-photo placement, Qwen engine)");
         Check(Keys(fresh.ToJson()) == "action,output,resolution,model,attempts,seed,steps,"
               + "guidance,transparent,ultrawide_7680,auto_fallback,alsomake,mask_feather,"
-              + "upscale_scale,upscale_width,upscale_model,background_method,trim_logo,edit_model,logo_model,create_model,placement,placement_offset",
-              "settings JSON keys are exactly Python SETTINGS_KEYS, trim_logo and placement included");
+              + "upscale_scale,upscale_width,upscale_model,background_method,trim_logo,edit_model,logo_model,create_model,placement,placement_offset,engine",
+              "settings JSON keys are exactly Python SETTINGS_KEYS, trim_logo, placement and engine included");
 
         var full = new NativeSettings
         {
@@ -60,7 +62,7 @@ static class NativeLogicTests
             UpscaleScale = "custom", UpscaleWidth = 7680, UpscaleModel = "remacri",
             BackgroundMethod = "solid", TrimLogo = false,
             EditModel = "qwen_edit", LogoModel = "klein_edit", CreateModel = "qwen_edit",
-            Placement = "large", PlacementOffset = 0.25,
+            Placement = "large", PlacementOffset = 0.25, Engine = "flux_fill",
         };
         Check(Same(new NativeSettings().With(Wire(full.ToJson())), full),
               "settings round-trip through JSON, every field (64-bit seed included)");
@@ -111,6 +113,35 @@ static class NativeLogicTests
               && NativeJson.Double(placedBody, "placement_offset") == 0.25
               && NativeJson.Str(NativeJson.Obj(placedBody, "settings")!, "placement") == "large",
               "the job body carries placement + offset at the top and in the settings copy");
+
+        // ---- engine (2.1.0): settings, payload, picker filtering ----
+        Check(new NativeSettings().With(Wire(new JsonObject
+                  { ["engine"] = "flux_fill" })).Engine == "flux_fill"
+              && new NativeSettings().With(Wire(new JsonObject
+                  { ["engine"] = "bogus" })).Engine == "qwen",
+              "engine overlay: flux_fill sticks, an unknown engine reads as qwen");
+        var engineBody = Wire(NativePayload.CommonBody(
+            new NativeSettings { Engine = "flux_fill" }, "x"));
+        Check(NativeJson.Str(engineBody, "engine") == "flux_fill"
+              && NativeJson.Str(NativeJson.Obj(engineBody, "settings")!, "engine") == "flux_fill",
+              "the job body carries the engine at the top and in the settings copy");
+        var engineRows = new[]
+        {
+            new JsonObject { ["key"] = "qwen_v2_training_prompt", ["engine"] = "qwen" },
+            new JsonObject { ["key"] = "qwen_outpaint", ["engine"] = "qwen" },
+            new JsonObject { ["key"] = "q6_k", ["engine"] = "flux" },
+            new JsonObject { ["key"] = "q3_k_s", ["engine"] = "flux" },
+            new JsonObject { ["key"] = "legacy_no_engine" },
+        };
+        Check(NativeModels.ForEngine(engineRows, "qwen").Select(
+                  m => NativeJson.Str(m, "key")).SequenceEqual(
+                  new[] { "qwen_v2_training_prompt", "qwen_outpaint" })
+              && NativeModels.ForEngine(engineRows, "flux_fill").Select(
+                  m => NativeJson.Str(m, "key")).SequenceEqual(
+                  new[] { "q6_k", "q3_k_s", "legacy_no_engine" })
+              && NativeModels.EngineOf(engineRows[0]) == "qwen"
+              && NativeModels.EngineOf(engineRows[2]) == "flux_fill",
+              "the model picker shows one engine's rows only; a row with no engine field is FLUX, as the backend has it");
         var iphone = NativePlacement.FrameSize("iphone")!.Value;
         var (placed, visible, fellBack) = NativePlacement.FitLarge((1920, 1080), iphone, 0.5);
         Check(!fellBack && Math.Abs(placed.Height / (double)iphone.H - 0.65) < 0.01

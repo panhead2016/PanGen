@@ -61,9 +61,9 @@ COMFY_URL = os.environ.get("COMFYUI_URL", "http://127.0.0.1:8188").rstrip("/")
 HOST = "127.0.0.1"
 PORT = int(os.environ.get("WALLPAPER_APP_PORT", "8765"))
 # The one backend version.  The native program carries the same release
-# as Windows metadata 2.0.4; BACKEND_BUILD below still distinguishes
+# as Windows metadata 2.1.0; BACKEND_BUILD below still distinguishes
 # stale code within a version, because a version string alone cannot.
-VERSION = "2.0.4"
+VERSION = "2.1.0"
 
 # This file's hash, taken once at import.  The launcher hashes the
 # installed app/wallpaper_app.py on disk and compares, so a backend left
@@ -300,15 +300,15 @@ WALLPAPER_MODEL_DEFS = {
         "file": "flux1-fill-dev-Q6_K.gguf", "installer_toggle": "FLUX.1 Fill Q6_K",
         "engine": "flux", "qwen_variant": None, "size_table": "flux",
         "auto_steps": 28, "prompt_route": "flux", "filename_token": None,
-        "label": "FLUX.1 Fill Q6_K \u2014 strip-by-strip fallback",
-        "note": "9.86 GB. Fallback when Qwen is not installed. Strip-by-strip expansion can band and repeat foreground objects on very large extensions (seen in a real ultrawide test).",
+        "label": "FLUX.1 Fill Q6_K \u2014 single-pass extension",
+        "note": "9.86 GB. The FLUX Fill engine (2.1.0): one inpaint pass over the whole canvas, no staged passes -- the route to try when Qwen's stages seam on a plain or patterned surface. The same GGUF the Paint an area tool uses; nothing extra to download.",
     },
     "q8_0": {
         "file": "flux1-fill-dev-Q8_0.gguf", "installer_toggle": "FLUX.1 Fill Q8_0",
         "engine": "flux", "qwen_variant": None, "size_table": "flux",
         "auto_steps": 28, "prompt_route": "flux", "filename_token": None,
         "label": "FLUX.1 Fill Q8_0 \u2014 highest quality, may crawl",
-        "note": "12.7 GB. Highest quality quant, but on 16GB it can spill/offload and be extremely slow (still on pass 1 of 16 after 300s in a real test).",
+        "note": "12.7 GB. Highest quality quant, but on 16GB it can spill/offload and be extremely slow. Single-pass Fill route (2.1.0), one pass over the whole canvas.",
     },
     "q3_k_s": {
         "file": "flux1-fill-dev-Q3_K_S.gguf", "installer_toggle": "FLUX.1 Fill Q3_K_S",
@@ -751,6 +751,22 @@ def resolve_wallpaper_model(requested=None, profile=None, cfg=None):
             f"run PanGen-Setup-2.0.exe again and turn it on there. "
             f"Installed wallpaper models: {installed}.")
     return option
+
+
+def default_model_key_for_engine(engine, profile=None):
+    """The model an engine choice means when a job names the
+    engine but no model (2.1.0): the first of that engine's models
+    in the profile's order -- Qwen's recommended route, or FLUX
+    Fill's primary quant (Q6_K on 16GB, Q3_K_S below it, mirroring
+    Paint an area).  Without this, an engine picked in the UI with
+    its pack missing would silently fall back to the OTHER
+    engine's default model and run that instead of refusing."""
+    profile = profile or ACTIVE_PROFILE
+    want = "qwen" if engine == "qwen" else "flux"
+    for key in WALLPAPER_MODEL_ORDER[profile]:
+        if WALLPAPER_MODEL_DEFS[key].get("engine", "flux") == want:
+            return key
+    return default_wallpaper_model_key(profile)
 
 
 def resolve_mode_key(preset_key, requested=None, engine="flux", profile=None):
@@ -3973,7 +3989,7 @@ def composite_photo_back(frame, photo, placement, interior_redrawn=False,
     return frame, treatment
 
 
-def finish_result(generated, source, preset_key, mode_key, ultrawide_7680=False, profile=None, model=None):
+def finish_result(generated, source, preset_key, mode_key, ultrawide_7680=False, profile=None, model=None, interior_redrawn=False):
     """Size a generated frame and composite the source photo back exactly.
 
     Returns (image, info).  For the optional 7680x2160 ultrawide file the
@@ -4012,11 +4028,14 @@ def finish_result(generated, source, preset_key, mode_key, ultrawide_7680=False,
     rect_size = final_size if mode["kind"] == "padded-full" else mode["generation"]
     placement = aligned_placement(gen_placement, rect_size, output_size)
     real_photo = source.resize((placement.width, placement.height), Image.LANCZOS)
-    # FLUX generated only the strips outside the rectangle, so there is
-    # no redrawn interior to tone-match from; the boundary correction
-    # and line repair still work on the generated side.
+    # The strip route generated only outside the rectangle, so there
+    # is no redrawn interior to tone-match from; the boundary
+    # correction and line repair still work on the generated side.
+    # The single-pass Fill route (2.1.0) DID redraw the interior --
+    # it passes interior_redrawn=True and gets the full tone/texture
+    # treatment, exactly like a Qwen frame.
     frame, seam = composite_photo_back(
-        frame, real_photo, placement,
+        frame, real_photo, placement, interior_redrawn=interior_redrawn,
         repair_px=_boundary_repair_px(rect_size, output_size))
     info = {
         "preset": preset_key,
@@ -4804,6 +4823,171 @@ def generate_one(source, preset_key, mode_key, prompt, seed, steps, guidance,
             "route_extra": {"guidance": guidance, "seed": seed,
                             "steps": steps}})
     return image, info
+
+def _fill_canvas(image, rect, size):
+    """The photo at ``rect`` on a canvas of ``size``, the gaps
+    filled with a stretched copy of the photo itself: colour
+    context for the inpaint conditioning.  The mask, not this fill,
+    decides what is regenerated, and the exact photo is pasted
+    over the fill at the rect."""
+    canvas = image.resize(size, Image.LANCZOS)
+    canvas.paste(image, (rect.x, rect.y))
+    return canvas
+
+
+def _fill_mask(size, rect, edges, margin):
+    """White = regenerate: everything outside the photo, plus a
+    margin strip inside its generated edges -- the strip the
+    composite blends across, redrawn by the model here instead of
+    only blended over.  Black = keep, over the photo's interior."""
+    mask = Image.new("L", size, 255)
+    keep = [rect.x, rect.y, rect.right, rect.bottom]
+    if "left" in edges:
+        keep[0] += margin
+    if "top" in edges:
+        keep[1] += margin
+    if "right" in edges:
+        keep[2] -= margin
+    if "bottom" in edges:
+        keep[3] -= margin
+    if keep[2] > keep[0] and keep[3] > keep[1]:
+        mask.paste(0, tuple(keep))
+    return mask.filter(ImageFilter.GaussianBlur(3))
+
+
+def generate_fill_one(source, preset_key, mode_key, prompt, seed, steps,
+                      guidance, ultrawide_7680, progress, profile=None,
+                      model=None, cancel_event=None, state_out=None,
+                      placement_spec=None):
+    """FLUX.1 Fill as a Wallpaper engine (2.1.0): ONE inpaint pass
+    over the whole canvas -- the Paint an area graph
+    (build_mask_workflow) with the mask drawn from the placement:
+    everything outside the photo, plus the seam-margin strip inside
+    its edges.  No staged passes, no strips, no segmentation.  The
+    finish is finish_result with interior_redrawn=True, so the
+    original is composited back with the same margin/feather/tone
+    treatment as a Qwen frame, and the stored state has the same
+    shape as the strip route's, so upscales and recomposites of a
+    Fill result work exactly like any other result's.  The prompt
+    is the user's text as-is: no Qwen prompt route touches it."""
+    profile = profile or ACTIVE_PROFILE
+    preset = get_presets(profile)[preset_key]
+    mode = preset["modes"][mode_key]
+    source = flatten_on_white(source)[0]
+    placed_final, visible_final, placement_info = resolve_placement(
+        source.size, preset["final"], preset["anchor"], placement_spec)
+    large = (placement_info["mode"] == PLACEMENT_LARGE
+             and not placement_info["fell_back"])
+    gen_placement = generation_placement(
+        visible_final, preset["final"], mode["generation"],
+        mode["kind"])
+    if large:
+        gen_placed = (placed_final if mode["kind"] == "padded-full"
+                      else scaled_placement(placed_final, preset["final"],
+                                            mode["generation"]))
+        work_source = visible_crop(source, gen_placed, gen_placement)
+        finish_source = visible_crop(source, placed_final, visible_final)
+        placement_state = {"mode": placement_info["mode"],
+                           "offset": placement_info["offset"],
+                           "fell_back": False,
+                           "placed": asdict(gen_placed),
+                           "visible": asdict(gen_placement)}
+    else:
+        work_source = finish_source = source
+        placement_state = None
+    progress("Planned 1 outpaint pass (FLUX.1 Fill, single-pass), "
+             f"{steps} steps.",
+             {"passes_total": 1, "pass_current": 0, "step": 0,
+              "steps": steps, "phase": "planned"})
+    if placement_info["mode"] == PLACEMENT_LARGE:
+        progress(
+            "Large subject cannot cover this frame's width at the "
+            "large size (or the photo is already that big placed "
+            "whole), so the whole photo was placed as usual."
+            if placement_info["fell_back"] else
+            "Large subject: the photo is placed bigger, the frame "
+            "keeps the chosen window of it, and only the remaining "
+            "gap is generated.",
+            {"passes_total": 1, "pass_current": 0, "step": 0,
+             "steps": steps, "phase": "planned"})
+    placed_image = work_source.resize(
+        (gen_placement.width, gen_placement.height), Image.LANCZOS)
+    canvas = _fill_canvas(placed_image, gen_placement, mode["generation"])
+    edges = _generated_edges(mode["generation"], gen_placement)
+    margin = _feather_px(mode["generation"],
+                         _seam_scale(mode["generation"]))
+    mask = _fill_mask(mode["generation"], gen_placement, edges, margin)
+    token = uuid.uuid4().hex[:12]
+    image_name = upload_image(canvas, f"wallpaper_fill_{token}.png")
+    mask_name = upload_image(mask, f"wallpaper_fill_mask_{token}.png")
+    workflow = build_mask_workflow(image_name, mask_name, prompt, seed,
+                                   steps, guidance, profile, model=model)
+    state = {"pass_current": 1, "passes_total": 1, "step": 0,
+             "steps": steps, "phase": "generating", "step_progress": False}
+    label = "FLUX.1 Fill pass 1 of 1 (single-pass, whole canvas). "
+
+    def _on_step(value, maximum, state=state, label=label):
+        state.update(step=value, steps=maximum, step_progress=True)
+        progress(label + f"Step {value} of {maximum}.", dict(state))
+
+    progress(label + "Starting...", dict(state))
+    generated = run_comfy(
+        workflow,
+        lambda m: progress(label + m, dict(state)),
+        on_step=_on_step, cancel_event=cancel_event,
+        on_feed=feed_callback(state))
+    if generated.size != mode["generation"]:
+        generated = generated.resize(mode["generation"], Image.LANCZOS)
+    progress(label + "Pass finished.",
+             dict(state, step=state["steps"], pass_completed=1))
+    pre_finish = generated.copy()
+    image, info = finish_result(generated, finish_source, preset_key,
+                                mode_key, ultrawide_7680, profile,
+                                model=model, interior_redrawn=True)
+    info["placement"] = (placement_state if large else
+                         {"mode": placement_info["mode"],
+                          "offset": placement_info["offset"],
+                          "fell_back": placement_info["fell_back"],
+                          "placed": placement_info["placed"],
+                          "visible": placement_info["visible"]})
+    info.update({
+        "engine": "flux_fill",
+        "outpaint_method": "single-pass FLUX.1 Fill inpainting over "
+                           "the whole canvas (mask = outside the photo "
+                           "plus the seam-margin strip), original "
+                           "composited back",
+        "outpaint_passes": 1, "passes": 1,
+        "prompt_sent": prompt,
+        "fill_margin_px": margin})
+    if state_out is not None:
+        padded = mode["kind"] == "padded-full"
+        state_out.clear(); state_out.update({
+            "engine": "flux", "frame_image": pre_finish,
+            "known_image": None, "known_rect": None,
+            "coordinate_size": tuple(preset["final"] if padded
+                                     else mode["generation"]),
+            "frame_crop": ([0, 0, preset["final"][0], preset["final"][1]]
+                           if padded else None),
+            "comfyui_returned_size": list(pre_finish.size),
+            "frame_interior": "original pixels at generation size "
+                              "inside the rectangle; single-pass Fill "
+                              "outside it and in the margin strip",
+            "native_original": gen_placement,
+            "generation_final_original": Placement(
+                **info["source_placement"]),
+            "placement": placement_state,
+            "qwen_stages": None,
+            "flux": {"mode_kind": mode["kind"],
+                     "generation_size": list(mode["generation"]),
+                     "crop": ([0, 0, preset["final"][0],
+                               preset["final"][1]] if padded else None),
+                     "passes": 1, "single_pass": True,
+                     "margin_px": margin},
+            "seam_known": None, "seam_original": info.get("seam_treatment"),
+            "route_extra": {"guidance": guidance, "seed": seed,
+                            "steps": steps}})
+    return image, info
+
 
 def build_qwen_workflow(image_name, prompt, seed, steps=25, variant="current"):
     """Core-node Qwen 2.1 outpaint graph.  The Autogrow reference slot is
@@ -6651,7 +6835,7 @@ SETTINGS_KEYS = ("action", "output", "resolution", "model", "attempts",
                  "mask_feather", "upscale_scale", "upscale_width",
                  "upscale_model", "background_method", "trim_logo",
                  "edit_model", "logo_model", "create_model",
-                 "placement", "placement_offset")
+                 "placement", "placement_offset", "engine")
 
 
 def _clean_settings(settings):
@@ -7000,7 +7184,7 @@ def _valid_placement_record(data, bounds=None):
     must satisfy the strict in-frame rule.  A record that is present
     but malformed invalidates the manifest: an upscale that guessed
     at the framing would crop the photo differently from the file
-    Dalton approved, which is worse than no upscale data at all.
+    that was approved, which is worse than no upscale data at all.
     """
     if not isinstance(data, dict):
         return None
@@ -10254,7 +10438,17 @@ def _job_worker(job_id, payload):
         preset_key = payload.get("preset", "iphone")
         if preset_key not in PRESETS:
             raise ValueError("Unknown preset or resolution mode")
-        model = resolve_wallpaper_model(payload.get("model") or None)
+        # An explicit engine with no model named means that
+        # engine's default model (2.1.0) -- never the other
+        # engine's default, which would run the wrong engine and
+        # label it as the chosen one.  resolve_wallpaper_model
+        # then refuses cleanly if that pack is not installed.
+        requested_model = payload.get("model") or None
+        if requested_model is None and payload.get("engine") in (
+                "qwen", "flux_fill"):
+            requested_model = default_model_key_for_engine(
+                payload["engine"])
+        model = resolve_wallpaper_model(requested_model)
         if not installed_modes()["wallpaper"] and model.get("installed") is not True:
             raise ValueError(
                 f'"{model["installer_toggle"]}" is not installed, so '
@@ -10298,7 +10492,7 @@ def _job_worker(job_id, payload):
                     ultrawide_7680, tracker.update, model=model,
                     cancel_event=cancel_event, state_out=state_out,
                     placement_spec=placement_spec)
-            return generate_one(
+            return generate_fill_one(
                 source, preset_key, mode, prompt, this_seed, steps,
                 guidance, ultrawide_7680, tracker.update, model=model,
                 cancel_event=cancel_event, state_out=state_out,
@@ -10353,6 +10547,9 @@ def _job_worker(job_id, payload):
             result_id = _new_result_id()
             save_output_png(image, path, result_id=result_id)
             info.update({"file": name, "kind": "extend", "output": preset_key,
+                         "engine": info.get("engine") or (
+                             "qwen" if model.get("engine") == "qwen"
+                             else model.get("engine")),
                          "seed": this_seed, "steps": steps,
                          "guidance": guidance, "prompt": prompt,
                          # The kept attempt's exact words: a repetition

@@ -9,7 +9,8 @@ A panhead2016 production from Panhead Industries. All rights reserved, and sever
 - **1.0** was the first numbered release.
 - **1.1, 1.2, 1.3, 1.4, 1.5, 1.5.1, 1.6, 1.6.1, 1.6.2, 1.6.3, 1.6.4, 1.6.5…** are smaller releases and bugfixes. An AMD **1.6-beta.1** pre-release also exists; stable 1.6 was Qwen Edit, 1.6.1 fixed the upscale, 1.6.2 restores the results pane and adds a plain-background repetition check, 1.6.3 fixes that check's missed band shape, 1.6.4 changes the plain-background method itself, 1.6.5 adds Qwen Create, **2.0** is the left-panel/results rework, and the existing AMD **1.7-beta.1** pre-release stays as-is (not renumbered).
 - **2.0** is the current major release; **2.0.1**, **2.0.2**, **2.0.3** and **2.0.4** are its bug-fix releases so far.
-- These notes end at **PanGen 2.0.4**.
+- **2.1.0** adds a second Wallpaper engine (FLUX.1 Fill, single-pass) beside Qwen.
+- These notes end at **PanGen 2.1.0**.
 
 Model weights have always downloaded separately rather than being bundled with the program. Outputs are PNG.
 
@@ -702,5 +703,22 @@ A patch release: one small addition and one fix. The auto-updater offers it to 2
 
 ### Unchanged
 - Whole-photo placement is pixel-for-pixel the behaviour of every earlier release, and it is still the default. Prompts, models, Attempts, batch and Also make work exactly as before; a run that never touches Placement sends the same job it sent in 2.0.3.
+
+© Panhead Industries. All rights reserved, and several lefts too. No pans were harmed. Third-party models and software remain their owners', under their own licences.
+
+## 2.1.0 — FLUX Fill joins Wallpaper as a second engine
+**December 18, 2026**
+
+A minor release: a new generation engine is a major feature. The auto-updater offers it to 2.0.4 installs (2.1.0 is newer than 2.0.4).
+
+### Added
+- **An Engine choice in the Wallpaper composer: Qwen (the default, behaviour unchanged) or FLUX Fill.** Qwen builds a wallpaper in staged passes, and on plain or regularly patterned surfaces those passes can seam — the problem 2.0.4's composite fix softened but cannot remove at the source. FLUX.1 Fill is a purpose-built outpaint model, and it takes the opposite route: **one inpaint pass over the whole canvas**, no staged passes, no segmentation, so there are no pass joins to step. The photo is placed on the target canvas with the current Placement setting (Whole photo or Large subject), everything outside the photo is masked for generation — plus the same seam-margin strip inside the photo's edges that 2.0.4's composite blends across, so the model redraws that strip itself instead of the composite only blending over it — and afterwards the original is composited back with the same margin, feather and tone treatment as a Qwen frame. The photo's interior stays pixel-real, the identical guarantee to the Qwen route.
+- **Nothing new to download.** The engine reuses the FLUX.1 Fill GGUF pack the Paint an area tool already ships (Q6_K on 16GB, Q3_K_S on the smaller profiles, Q8_0 available) — the Model picker simply shows the Fill quants when FLUX Fill is the engine, and Qwen's models when Qwen is. If the Fill pack is not installed, the picker shows the app's standard not-installed state pointing at Models, and Generate refuses cleanly, exactly like any other missing model.
+- **The engine is a setting like any other.** It is saved with presets and History, History Details shows which engine made each result, and a Fill result's stored generation state has the same shape as any other result's, so the exact-7680×2160 upscale ride-along and later recomposites work for Fill results exactly as they do for Qwen ones. Full parity otherwise: every Wallpaper size (iPhone, iPad, Ultrawide, Mac, landscape and square), Attempts, batch, Also make and the trio button.
+- **Prompts stay honest.** Your prompt text goes to Fill with the Fill route's own prompt handling — your words first, as written; the Qwen prompt presets and the Qwen training-prompt formatting only ever apply to Qwen models, and the Model picker never shows one engine's models under the other, so a Qwen preset can never label a Fill run. Saved presets still apply their text only, as since 2.0.1.
+
+### Unchanged
+- The Qwen route is untouched: same staged passes, same prompts, same defaults. The older strip-by-strip FLUX expansion remains in the codebase as the fallback it always was, but the Wallpaper engine choice now runs Fill the single-pass way.
+- Which engine makes the prettier wallpaper on a plain wall is a GPU question: this release is verified in the app's tests and UI, and the A/B on real generations is yours to call.
 
 © Panhead Industries. All rights reserved, and several lefts too. No pans were harmed. Third-party models and software remain their owners', under their own licences.

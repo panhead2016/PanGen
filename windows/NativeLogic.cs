@@ -57,6 +57,11 @@ public sealed class NativeSettings
     /// (placement / placement_offset in SETTINGS_KEYS).
     public string Placement { get; set; } = "whole";
     public double PlacementOffset { get; set; } = 0.5;
+    /// Wallpaper engine (2.1.0): "qwen" (staged whole-scene) or
+    /// "flux_fill" (FLUX.1 Fill, one pass over the whole canvas).
+    /// The Model pick stays the concrete route; the engine is the
+    /// family it belongs to, kept in sync by the composer.
+    public string Engine { get; set; } = "qwen";
 
     public NativeSettings Clone() => new()
     {
@@ -69,6 +74,7 @@ public sealed class NativeSettings
         BackgroundMethod = BackgroundMethod, TrimLogo = TrimLogo,
         EditModel = EditModel, LogoModel = LogoModel, CreateModel = CreateModel,
         Placement = Placement, PlacementOffset = PlacementOffset,
+        Engine = Engine,
     };
 
     // The one settings shape saved prompts, history tweak and the saved
@@ -98,6 +104,7 @@ public sealed class NativeSettings
         ["create_model"] = CreateModel,
         ["placement"] = Placement,
         ["placement_offset"] = PlacementOffset,
+        ["engine"] = Engine,
     };
 
     /// Overlay a settings object from the backend onto a copy of this one.
@@ -144,6 +151,8 @@ public sealed class NativeSettings
             r.Placement = pl is "large" or "whole" ? pl : "whole";
         if (NativeJson.Double(s, "placement_offset") is { } po)
             r.PlacementOffset = Math.Clamp(po, 0.0, 1.0);
+        if (NativeJson.Str(s, "engine") is { } en)
+            r.Engine = en is "flux_fill" or "qwen" ? en : "qwen";
         return r;
     }
 }
@@ -1454,6 +1463,7 @@ public static class NativePayload
             ["auto_fallback"] = sent.AutoFallback,
             ["placement"] = sent.Placement,
             ["placement_offset"] = sent.PlacementOffset,
+            ["engine"] = sent.Engine,
         };
         Merge(body, ToolParams(sent, action));
         var settings = sent.ToJson();
@@ -2561,6 +2571,20 @@ public static class NativeModels
 
     public static bool IsQwen(JsonObject? model) =>
         NativeJson.Str(model, "engine") == "qwen";
+
+    /// The settings engine value ("qwen" / "flux_fill") a model
+    /// row belongs to; rows without an engine field are FLUX, as
+    /// the backend's own default has it.
+    public static string EngineOf(JsonObject? model) =>
+        IsQwen(model) ? "qwen" : "flux_fill";
+
+    /// The model rows one engine's picker shows (2.1.0): Qwen's
+    /// staged routes under Qwen, the FLUX.1 Fill quants under
+    /// FLUX Fill -- never a mix, so a Qwen prompt preset can never
+    /// label a Fill run or the reverse.
+    public static List<JsonObject> ForEngine(
+        IEnumerable<JsonObject> models, string? engine) =>
+        models.Where(m => EngineOf(m) == (engine ?? "qwen")).ToList();
 
     /// Which preset size table this model really generates from.
     /// qwen_v1 is its own table (Standard and Safe are both the

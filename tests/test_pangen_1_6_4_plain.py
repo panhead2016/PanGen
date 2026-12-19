@@ -68,7 +68,7 @@ class _Once:
 
     def __call__(self, source, preset, mode, prompt, seed, steps, ultra,
                  progress, model=None, cancel_event=None, stages=None,
-                 state_out=None, announce_plan=True):
+                 state_out=None, announce_plan=True, placement_spec=None):
         self.calls.append({"prompt": prompt, "seed": seed,
                            "stages": stages})
         plan = w.qwen_outpaint_plan(source.size, preset, mode,

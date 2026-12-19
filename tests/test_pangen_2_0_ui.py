@@ -3,9 +3,9 @@ ROOT = pathlib.Path(__file__).resolve().parents[1]
 class PanGen20(unittest.TestCase):
     def read(self, p): return (ROOT/p).read_text()
     def test_version(self):
-        self.assertIn('Version = "2.0.4"', self.read("windows/Logic.cs"))
-        self.assertIn('VERSION = "2.0.4"', self.read("app/wallpaper_app.py"))
-        self.assertIn('VERSION="2.0.4"', self.read("windows/build.sh"))
+        self.assertIn('Version = "2.1.0"', self.read("windows/Logic.cs"))
+        self.assertIn('VERSION = "2.1.0"', self.read("app/wallpaper_app.py"))
+        self.assertIn('VERSION="2.1.0"', self.read("windows/build.sh"))
     def test_ui_spec(self):
         app = self.read("windows/NativeApp.cs"); ui = self.read("windows/Native20.cs")
         for s in ["Cut out a logo","Drop an image or a whole folder here",
@@ -174,7 +174,8 @@ class PanGen20(unittest.TestCase):
         for s in ["fields.Add((_modelLabel, _model))",
                   "fields.Add((_editModelLabel, _editModel))",
                   "fields.Add((_modelLabel, _modelFixed))",
-                  "foreach (var m in _models.OfType<JsonObject>())",
+                  "foreach (var m in rows)",
+                  "NativeModels.ForEngine(_models.OfType<JsonObject>(), _engine)",
                   "var choices = _editModels.Select(row => new Choice(",
                   "not installed", "not available on",
                   "FLUX.1 Fill \u2014 Qwen cannot do painted masks",
@@ -466,8 +467,28 @@ class PanGen20(unittest.TestCase):
         docs = self.read("CHANGELOG.md")
         self.assertIn("## 2.0.4 — Large subject placement", docs)
 
+    def test_engine_section(self):
+        # 2.1.0: an Engine choice (Qwen default / FLUX Fill) in the
+        # Wallpaper composer; the Model picker shows only that
+        # engine's models; the engine is carried in settings and
+        # the job body like any other setting.
+        app = self.read("windows/NativeApp.cs")
+        logic = self.read("windows/NativeLogic.cs")
+        for name in ['("qwen", "Qwen", "Staged whole-scene")',
+                     '("flux_fill", "FLUX Fill", "One pass, whole canvas")',
+                     "void SetEngine(string key)",
+                     "NativeModels.ForEngine(_models.OfType<JsonObject>(), _engine)",
+                     "Engine = _engine,"]:
+            self.assertIn(name, app)
+        for name in ["class NativeModels", "ForEngine", "EngineOf",
+                     '"engine"',
+                     'public string Engine { get; set; } = "qwen";']:
+            self.assertIn(name, logic)
+        docs = self.read("CHANGELOG.md")
+        self.assertIn("## 2.1.0 — FLUX Fill joins Wallpaper", docs)
+
     def test_docs(self):
-        self.assertIn("# PanGen 2.0", self.read("README.md"))
+        self.assertIn("# PanGen 2.1", self.read("README.md"))
         self.assertIn("## 2.0 —", self.read("CHANGELOG.md"))
         self.assertIn("AMD 1.7-beta.1", self.read("CHANGELOG.md"))
 if __name__ == "__main__": unittest.main()
