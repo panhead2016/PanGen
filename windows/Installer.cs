@@ -53,6 +53,8 @@ public sealed class InstallerForm : Form
         "I understand Qwen 2.1 Outpaint is under the Qwen Research License — non-commercial use only.");
     private readonly CheckBox _klein9bLicence = Theme.Check(
         "I accepted the FLUX Non-Commercial License for FLUX.2 Klein 9B on the official Hugging Face page — non-commercial use only.");
+    private readonly CheckBox _krea2Licence = Theme.Check(
+        "I understand Krea 2 is under the Krea Community License and have read its terms on the official page.");
     private readonly CheckBox _upscaleLicence = Theme.Check(
         "I understand the Remacri upscaler is CC BY-NC-SA 4.0 — personal, non-commercial use only.\r\n" +
         "(The other upscaler, RealESRGAN, is BSD-3-Clause and has no such restriction.)");
@@ -320,7 +322,7 @@ public sealed class InstallerForm : Form
             _packsTouched = true;
             foreach (var c in _packs.Values) { c.Enabled = true; c.Checked = true; }
             RefreshTotal();
-            var licence = new[] { _fluxLicence, _qwenLicence, _klein9bLicence, _upscaleLicence }
+            var licence = new[] { _fluxLicence, _qwenLicence, _klein9bLicence, _krea2Licence, _upscaleLicence }
                 .FirstOrDefault(c => c.Visible && !c.Checked);
             if (licence != null)
             {
@@ -350,6 +352,8 @@ public sealed class InstallerForm : Form
                             "Fast edits, screenshots and logos, and Create. Apache 2.0, no licence gate.");
         PackBox(Pack.Klein9B, "FLUX.2 Klein 9B — Wallpaper engine, 16 GB only   ·   ~18.4 GB\r\n" +
                               "A third way to extend wallpapers: one pass over the whole canvas on ComfyUI's official outpainting template, original photo composited back. FLUX Non-Commercial License (non-commercial).");
+        PackBox(Pack.Krea2, "Krea 2 Wallpaper (community outpaint LoRA) — Wallpaper engine, 16 GB only   ·   ~19.2 GB\r\n" +
+                            "A fourth way to extend wallpapers: Krea 2 Turbo with the community krea2-outpaint LoRA (registered outpainting), original photo composited back. A young community adapter, not an official Krea route. Krea Community License.");
         PackBox(Pack.FillQ6, "FLUX.1 Fill Q6_K — required for masked/brush edits (16 GB; may spill on 12 GB)   ·   9.9 GB + shared ~5.7 GB\r\n" +
                              "Repaint just the masked area; also the FLUX wallpaper fallback. Qwen can't do masked edits.");
         PackBox(Pack.FillQ8, "FLUX.1 Fill Q8_0 — optional   ·   12.7 GB\r\n" +
@@ -379,6 +383,7 @@ public sealed class InstallerForm : Form
         Add(pageRow);
         Add(_qwenLicence);
         Add(_klein9bLicence);
+        Add(_krea2Licence);
         Add(_upscaleLicence);
 
         Add(Theme.Label("Shortcuts", 11f, bold: true));
@@ -425,6 +430,8 @@ public sealed class InstallerForm : Form
         _packs[Pack.Qwen].Enabled = profile == "16gb"; // wallpaper stays 16 GB
         _packs[Pack.Klein9B].Enabled = profile == "16gb"; // 9B engine: 16 GB only, like Qwen wallpaper
         if (profile != "16gb") _packs[Pack.Klein9B].Checked = false;
+        _packs[Pack.Krea2].Enabled = profile == "16gb"; // Krea 2 Turbo int8 alone exceeds a 12 GB card
+        if (profile != "16gb") _packs[Pack.Krea2].Checked = false;
         _packs[Pack.QwenEdit].Enabled = profile == "12gb";
         if (profile != "12gb") _packs[Pack.QwenEdit].Checked = false;
         // Q8 below 16 GB is a spill with a download attached; the
@@ -502,12 +509,14 @@ public sealed class InstallerForm : Form
         var sel = Selected;
         bool fill = sel.Any(Logic.IsFill), qwen = sel.Any(Logic.IsQwen);
         bool klein9b = sel.Contains(Pack.Klein9B);
+        bool krea2 = sel.Contains(Pack.Krea2);
         bool upscale = Logic.RequiresUpscaleLicence(sel);
-        _licenceHead.Visible = fill || qwen || klein9b || upscale;
+        _licenceHead.Visible = fill || qwen || klein9b || krea2 || upscale;
         _fluxLicence.Visible = fill;
         _fluxRow.Visible = fill;
         _qwenLicence.Visible = qwen;
         _klein9bLicence.Visible = klein9b;
+        _krea2Licence.Visible = krea2;
         _upscaleLicence.Visible = upscale;
         _total.Text = sel.Count == 0
             ? "Tick at least one model pack."
@@ -647,6 +656,14 @@ public sealed class InstallerForm : Form
                                   "on its official Hugging Face page, then tick the box — or untick FLUX.2 Klein 9B.",
                 Text, MessageBoxButtons.OK, MessageBoxIcon.Information);
             _options.ScrollControlIntoView(_klein9bLicence);
+            return;
+        }
+        if (sel.Contains(Pack.Krea2) && !_krea2Licence.Checked)
+        {
+            MessageBox.Show(this, "Krea 2 is under the Krea Community License. Read its terms on the official " +
+                                  "page, then tick the box — or untick Krea 2.",
+                Text, MessageBoxButtons.OK, MessageBoxIcon.Information);
+            _options.ScrollControlIntoView(_krea2Licence);
             return;
         }
         if (Logic.RequiresUpscaleLicence(sel) && !_upscaleLicence.Checked)

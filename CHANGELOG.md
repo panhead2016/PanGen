@@ -11,7 +11,8 @@ A panhead2016 production from Panhead Industries. All rights reserved, and sever
 - **2.0** is the current major release; **2.0.1**, **2.0.2**, **2.0.3** and **2.0.4** are its bug-fix releases so far.
 - **2.1.0** adds a second Wallpaper engine (FLUX.1 Fill, single-pass) beside Qwen.
 - **2.2.0** adds a third Wallpaper engine (FLUX.2 Klein 9B, single-pass) beside Qwen and FLUX Fill.
-- These notes end at **PanGen 2.2.0**.
+- **2.3.0** adds a fourth Wallpaper engine (Krea 2, single-pass, community outpaint LoRA) beside the other three.
+- These notes end at **PanGen 2.3.0**.
 
 Model weights have always downloaded separately rather than being bundled with the program. Outputs are PNG.
 
@@ -737,5 +738,21 @@ A minor release: a new generation engine is a major feature. The auto-updater of
 ### Unchanged
 - The Qwen and FLUX Fill routes are untouched: same passes, same prompts, same defaults.
 - Which engine makes the prettiest wallpaper is a GPU question: this release is verified in the app's tests and UI, and the A/B on real generations is yours to call.
+
+© Panhead Industries. All rights reserved, and several lefts too. No pans were harmed. Third-party models and software remain their owners', under their own licences.
+
+## 2.3.0 — Krea 2 joins Wallpaper as a fourth engine
+**December 19, 2026**
+
+A minor release: a new generation engine is a major feature. The auto-updater offers it to 2.2.0 installs (2.3.0 is newer than 2.2.0).
+
+### Added
+- **A fourth Engine choice in the Wallpaper composer: Krea 2**, beside Qwen (the default, behaviour unchanged), FLUX Fill and FLUX.2 Klein 9B. Krea 2 is Krea AI's foundation model and is natively text-to-image only — it has no official outpainting. The extension route is the community **yijunwang2/krea2-outpaint rank-32 LoRA** on **Krea 2 Turbo**, run through the registered-outpaint mechanism (RealRebelAI's ComfyUI nodes): the photo is registered into the target canvas at the placement box PanGen already chose (Whole photo or Large subject), the model generates everything else in **one 8-step pass** (CFG 1, euler), and afterwards the original is composited back with the same margin, feather and tone treatment as the other engines. The photo's interior stays pixel-real, the identical guarantee to the other routes, and a Krea 2 result's stored generation state has the same shape as a Fill result's, so the exact-7680×2160 upscale ride-along and later recomposites work exactly as they do elsewhere. Full parity otherwise: every Wallpaper size, Attempts, batch, Also make and the trio button.
+- **A new model pack: "Krea 2 Wallpaper (community outpaint LoRA)"** — tick it in Setup or in the app's Models panel. It is Krea 2 Turbo in the int8 convrot build (about 13.5 GB), its Qwen3-VL text encoder (about 5.2 GB), the Qwen Image VAE (about 254 MB — this pack's own file; it is not byte-identical to the Qwen pack's VAE, so nothing is shared or skipped), and the outpaint LoRA (about 229 MB), all from Comfy-Org's repackaging and the LoRA author's repo. Downloading the pack also installs the Rebels outpaint node (MIT; the pipeline code vendored inside it is Apache-2.0 and keeps its licence files). **The pack is 16 GB cards only**: the int8 Turbo file alone is 13.49 GB, more than a whole 12 GB card holds. Krea 2 is under the **Krea Community License** — the pack carries a licence box that is never ticked for you.
+- **Prompts stay honest, as since 2.1.0.** This route reads the prompt as a description of the whole finished picture; your text is sent exactly as written (the model's note under the Model picker says so), and the Model picker shows only the Krea 2 model while the engine is picked. History Details names the engine ("Krea 2 Turbo — single-pass extension (community outpaint LoRA)"), and a job that names the engine without a model resolves to Krea 2's own default — it can never quietly run a different engine.
+
+### Unchanged, and one honest caveat
+- The Qwen, FLUX Fill and Klein 9B routes are untouched: same passes, same prompts, same defaults.
+- The caveat: this engine rests on a **young, single-author community adapter**, not an official Krea route. Its graph follows the reference implementation exactly and is verified in the app's tests, but its quality proof is a real generation on your GPU — the A/B against Qwen, Fill and Klein 9B is yours to call.
 
 © Panhead Industries. All rights reserved, and several lefts too. No pans were harmed. Third-party models and software remain their owners', under their own licences.

@@ -155,6 +155,18 @@ static class NativeLogicTests
                      .Select(m => NativeJson.Str(m, "key")).SequenceEqual(
                          new[] { "q6_k", "q3_k_s", "legacy_no_engine" }),
               "the Klein 9B row belongs to the Klein 9B engine only -- never under FLUX Fill");
+
+        // ---- engine (2.3.0): Krea 2 joins the same rails ----
+        Check(new NativeSettings().With(Wire(new JsonObject
+                  { ["engine"] = "krea2" })).Engine == "krea2",
+              "engine overlay: krea2 sticks like the other engines");
+        var kreaRow = new JsonObject { ["key"] = "krea2_turbo", ["engine"] = "krea2" };
+        Check(NativeModels.EngineOf(kreaRow) == "krea2"
+              && NativeModels.ForEngine(engineRows.Concat(new[] { kleinRow, kreaRow }), "krea2")
+                     .Select(m => NativeJson.Str(m, "key")).SequenceEqual(new[] { "krea2_turbo" })
+              && NativeModels.ForEngine(engineRows.Concat(new[] { kleinRow, kreaRow }), "klein9b")
+                     .Select(m => NativeJson.Str(m, "key")).SequenceEqual(new[] { "klein_9b" }),
+              "the Krea 2 row belongs to the Krea 2 engine only -- never under another engine");
         var iphone = NativePlacement.FrameSize("iphone")!.Value;
         var (placed, visible, fellBack) = NativePlacement.FitLarge((1920, 1080), iphone, 0.5);
         Check(!fellBack && Math.Abs(placed.Height / (double)iphone.H - 0.65) < 0.01

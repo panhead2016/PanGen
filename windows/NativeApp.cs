@@ -820,6 +820,7 @@ public sealed class NativeMainForm : Form
             ("qwen", "Qwen", "Staged whole-scene"),
             ("flux_fill", "FLUX Fill", "One pass, whole canvas"),
             ("klein9b", "FLUX.2 Klein 9B", "One pass, whole canvas"),
+            ("krea2", "Krea 2", "One pass, whole canvas"),
         })
         {
             var button = new PanChoiceButton(key, text, detail);
@@ -2140,7 +2141,7 @@ public sealed class NativeMainForm : Form
         Field("Steps (blank = auto)", _steps, 1, 3);
         Field("FLUX Fill guidance", _guidance, 2, 3);
         _advancedNote = Caption(
-            "Auto steps: Qwen wallpaper 25 a stage, FLUX Fill 28, FLUX.2 Klein 9B 4 (distilled).\r\n\r\n"
+            "Auto steps: Qwen wallpaper 25 a stage, FLUX Fill 28, FLUX.2 Klein 9B 4 and Krea 2 8 (both distilled).\r\n\r\n"
             + "Edit steps are fixed and a wallpaper override is ignored there: Qwen Edit 25, Qwen Cut out a logo 40, Klein 4 (distilled).\r\n\r\n"
             + "Guidance 30 is the official FLUX Fill value and does not apply to Qwen or Klein.\r\n\r\n"
             + "Edits have no strength, denoise, negative prompt, or CFG control: the official graphs do not support them meaningfully.");

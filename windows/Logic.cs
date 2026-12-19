@@ -10,7 +10,7 @@ namespace LocalGenerator;
 
 public enum RunMode { Launcher, Installer, Uninstaller }
 
-public enum Pack { Qwen, QwenEdit, FillQ6, FillQ8, FillQ3, Klein, Klein9B, Upscale, BackgroundRemoval }
+public enum Pack { Qwen, QwenEdit, FillQ6, FillQ8, FillQ3, Klein, Klein9B, Krea2, Upscale, BackgroundRemoval }
 
 public static class Logic
 {
@@ -23,7 +23,7 @@ public static class Logic
     /// the versioned deliverable names in build.sh are pinned to it
     /// by the tests.  This never replaces the backend build-hash
     /// handshake, which is what proves the code on disk is running.
-    public const string Version = "2.2.0";
+    public const string Version = "2.3.0";
     public const string DisplayName = AppName + " " + Version;
     public const string SetupFileName = "PanGen-Setup-" + Version + ".exe";
     /// The name before 2026-12-14, for migration only: detecting an
@@ -133,7 +133,7 @@ public static class Logic
 
     public static bool IsFill(Pack p) => p is Pack.FillQ6 or Pack.FillQ8 or Pack.FillQ3;
     // Add-ons alone are not a wallpaper install.
-    public static bool IsWallpaper(Pack p) => p == Pack.Qwen || p == Pack.Klein9B || IsFill(p);
+    public static bool IsWallpaper(Pack p) => p == Pack.Qwen || p == Pack.Klein9B || p == Pack.Krea2 || IsFill(p);
     public static bool IsQwen(Pack p) => p is Pack.Qwen or Pack.QwenEdit;
 
     // The upscale pack bundles 4x_foolhardy_Remacri (CC BY-NC-SA 4.0,
@@ -163,6 +163,10 @@ public static class Logic
         // Exact: 9,433,061,528 (fp8 model) + 8,664,848,742 (Qwen3 8B
         // encoder) + 336,211,292 (FLUX.2 VAE, shared with Klein 4B).
         Pack.Klein9B => 18_434_121_562L,
+        // Exact: 13,492,686,496 (Turbo int8) + 5,242,467,968
+        // (Qwen3-VL encoder) + 253,806,246 (VAE) + 228,587,736
+        // (outpaint LoRA).
+        Pack.Krea2 => 19_217_548_446L,
         // Exact: RealESRGAN_x4plus.pth 67,040,989 + 4x_foolhardy_Remacri.pth 67,025,055.
         Pack.Upscale => 134_066_044L,
         // ~224 MB BiRefNet model, rounded up for the CPU onnxruntime wheel.

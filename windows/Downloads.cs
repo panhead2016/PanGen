@@ -31,6 +31,7 @@ public static class Catalog
         "https://github.com/city96/ComfyUI-GGUF/archive/refs/heads/main.zip";
     public const string FluxLicenceUrl = "https://huggingface.co/black-forest-labs/FLUX.1-Fill-dev";
     public const string Klein9BLicenceUrl = "https://huggingface.co/black-forest-labs/FLUX.2-klein-9B";
+    public const string Krea2LicenceUrl = "https://huggingface.co/krea/Krea-2-Turbo";
 
     // The generative packs' URLs and destinations are exactly those in
     // install.ps1, so a folder set up by either installer is recognised by
@@ -91,6 +92,22 @@ public static class Catalog
                 M("text_encoders", "qwen_3_8b_fp8mixed.safetensors"), 8_200_000_000L);
             Add("https://huggingface.co/Comfy-Org/Flux-2-Klein-9B/resolve/main/split_files/vae/flux2-vae.safetensors",
                 M("vae", "flux2-vae.safetensors"), 300_000_000L);
+        }
+        if (set.Contains(Pack.Krea2))
+        {
+            // The Wallpaper engine pack (2.3.0): Krea 2 Turbo int8
+            // + Qwen3-VL encoder + the pack's own Qwen Image VAE
+            // (not byte-identical to the Qwen pack's VAE) + the
+            // community outpaint LoRA, all from Comfy-Org's
+            // repackaging and the LoRA author's repo.
+            Add("https://huggingface.co/Comfy-Org/Krea-2/resolve/main/diffusion_models/krea2_turbo_int8_convrot.safetensors",
+                M("diffusion_models", "krea2_turbo_int8_convrot.safetensors"), 13_000_000_000L);
+            Add("https://huggingface.co/Comfy-Org/Krea-2/resolve/main/text_encoders/qwen3vl_4b_fp8_scaled.safetensors",
+                M("text_encoders", "qwen3vl_4b_fp8_scaled.safetensors"), 5_000_000_000L);
+            Add("https://huggingface.co/Comfy-Org/Krea-2/resolve/main/vae/qwen_image_vae.safetensors",
+                M("vae", "qwen_image_vae.safetensors"), 240_000_000L);
+            Add("https://huggingface.co/yijunwang2/krea2-outpaint/resolve/main/krea2_outpaint_rank32.safetensors",
+                M("loras", "krea2_outpaint_rank32.safetensors"), 200_000_000L);
         }
         if (set.Any(Logic.IsQwen))
         {

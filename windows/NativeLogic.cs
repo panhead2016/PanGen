@@ -152,7 +152,7 @@ public sealed class NativeSettings
         if (NativeJson.Double(s, "placement_offset") is { } po)
             r.PlacementOffset = Math.Clamp(po, 0.0, 1.0);
         if (NativeJson.Str(s, "engine") is { } en)
-            r.Engine = en is "flux_fill" or "qwen" or "klein9b" ? en : "qwen";
+            r.Engine = en is "flux_fill" or "qwen" or "klein9b" or "krea2" ? en : "qwen";
         return r;
     }
 }
@@ -2572,14 +2572,15 @@ public static class NativeModels
     public static bool IsQwen(JsonObject? model) =>
         NativeJson.Str(model, "engine") == "qwen";
 
-    /// The settings engine value ("qwen" / "flux_fill" / "klein9b")
-    /// a model row belongs to; rows without an engine field are
-    /// FLUX, as the backend's own default has it.
+    /// The settings engine value ("qwen" / "flux_fill" / "klein9b"
+    /// / "krea2") a model row belongs to; rows without an engine
+    /// field are FLUX, as the backend's own default has it.
     public static string EngineOf(JsonObject? model) =>
         NativeJson.Str(model, "engine") switch
         {
             "qwen" => "qwen",
             "klein9b" => "klein9b",
+            "krea2" => "krea2",
             _ => "flux_fill",
         };
 

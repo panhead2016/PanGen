@@ -1372,7 +1372,7 @@ class ModelManagerTests(unittest.TestCase):
     def test_real_catalog_matches_installer_and_is_extensible(self):
         self.assertEqual(set(w.MODEL_PACKS),
                          {"qwen_outpaint", "qwen_edit", "flux_fill_q6_k", "flux_fill_q8_0",
-                          "flux_fill_q3_k_s", "flux2_klein_4b", "flux2_klein_9b", "ai_upscale",
+                          "flux_fill_q3_k_s", "flux2_klein_4b", "flux2_klein_9b", "krea2", "ai_upscale",
                           "ai_background_removal"})
         for pack in w.MODEL_PACKS.values():
             for field in ("label", "description", "licence", "requires_node",
@@ -1566,7 +1566,7 @@ class EndpointTests(unittest.TestCase):
         self.assertEqual(call("/presets")[1]["presets"], [])
         models = call("/models")[1]
         self.assertFalse(models["available"])  # no install.json here
-        self.assertEqual(len(models["packs"]), 9)
+        self.assertEqual(len(models["packs"]), 10)
         self.assertEqual(call("/models/remove", "POST",
                               {"pack": "qwen_outpaint"})[0], 400)
         self.assertEqual(call("/set-wallpaper", "POST",

@@ -1,6 +1,6 @@
-# PanGen 2.2.0
+# PanGen 2.3.0
 
-Version 2.2.0.
+Version 2.3.0.
 
 One local workspace to **edit, create, extend, paint an area, AI-upscale,
 remove a background, and batch-generate** images on your own PC through
@@ -15,8 +15,10 @@ It is **not literally Gemini**. These are smaller local models:
 painted-mask editor, **RealESRGAN / Remacri** for AI upscale, and
 **BiRefNet-general-lite** for AI background removal. Their limits are
 labelled in the app instead of hidden. Wallpaper generation itself has
-three engines to pick from — Qwen, FLUX.1 Fill (single-pass) and
-**FLUX.2 Klein 9B** (single-pass, 16 GB, its own model pack below).
+four engines to pick from — Qwen, FLUX.1 Fill (single-pass),
+**FLUX.2 Klein 9B** (single-pass, 16 GB, its own model pack below) and
+**Krea 2** (single-pass, 16 GB, a community outpaint LoRA on Krea 2
+Turbo, its own model pack below).
 
 ## How to use
 
@@ -110,7 +112,8 @@ and are not the stable download.
 
 **Licences, briefly:** some model packs are non-commercial only — Qwen
 (Qwen Research License), FLUX.1 Fill, FLUX.2 Klein 9B (FLUX
-Non-Commercial License) and the Remacri upscale model.
+Non-Commercial License), Krea 2 (Krea Community License) and the
+Remacri upscale model.
 Setup shows the terms before those download; see
 [Licences](#licences) below. No licence is granted for PanGen's own
 code.
@@ -754,7 +757,11 @@ FLUX.2 Klein 9B Wallpaper (about 18.4 GB, 16 GB only — the fp8 model
 from its official gated repo, so accept the FLUX Non-Commercial
 License on that page first; the Qwen3 8B encoder and the FLUX.2 VAE
 come from Comfy-Org's repackaging, and the VAE is the same file the
-Klein 4B pack installs),
+Klein 4B pack installs), Krea 2 Wallpaper (community outpaint LoRA)
+(about 19.2 GB, 16 GB only — Krea 2 Turbo int8, its Qwen3-VL
+encoder, its own Qwen Image VAE file, and the krea2-outpaint LoRA;
+downloading it also installs the RealRebelAI outpaint node it runs
+on),
 **AI Upscale** (RealESRGAN + Remacri, about 134 MB, ComfyUI
 `models/upscale_models/`), and **AI Background Removal**
 (BiRefNet-general-lite, about 224 MB, ComfyUI
@@ -846,6 +853,12 @@ profile and startup/current config fingerprints.
   https://huggingface.co/black-forest-labs/FLUX.2-klein-9B
   (the Qwen3 8B encoder and FLUX.2 VAE files are Comfy-Org
   repackagings of the same release.)
+- Krea 2: **Krea Community License.** Setup asks you to accept the
+  terms before the pack downloads:
+  https://huggingface.co/krea/Krea-2-Turbo
+  (the outpaint LoRA and its pipeline code are Apache-2.0,
+  https://huggingface.co/yijunwang2/krea2-outpaint ; the ComfyUI
+  nodes are MIT, https://github.com/RealRebelAI/ComfyUI-Rebels-Krea2-Outpaint .)
 - RealESRGAN x4plus: BSD-3-Clause. 4x foolhardy Remacri:
   **CC BY-NC-SA 4.0 — non-commercial use only**, which is why the one AI
   Upscale pack has a licence box and RealESRGAN is the default.

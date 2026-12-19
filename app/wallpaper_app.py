@@ -61,9 +61,9 @@ COMFY_URL = os.environ.get("COMFYUI_URL", "http://127.0.0.1:8188").rstrip("/")
 HOST = "127.0.0.1"
 PORT = int(os.environ.get("WALLPAPER_APP_PORT", "8765"))
 # The one backend version.  The native program carries the same release
-# as Windows metadata 2.2.0; BACKEND_BUILD below still distinguishes
+# as Windows metadata 2.3.0; BACKEND_BUILD below still distinguishes
 # stale code within a version, because a version string alone cannot.
-VERSION = "2.2.0"
+VERSION = "2.3.0"
 
 # This file's hash, taken once at import.  The launcher hashes the
 # installed app/wallpaper_app.py on disk and compares, so a backend left
@@ -333,6 +333,26 @@ WALLPAPER_MODEL_DEFS = {
         "label": "FLUX.2 Klein 9B — single-pass extension",
         "note": "About 18.4 GB with its Qwen3 8B encoder and the shared FLUX.2 VAE. The Klein 9B engine (2.2.0): ComfyUI's official outpainting template -- one distilled pass over the whole canvas with the photo as reference, original composited back. 16GB profile only. FLUX Non-Commercial License: non-commercial use only.",
     },
+    # Krea 2 Turbo (2.3.0): a fourth route, and the first one not
+    # built by the model's own maker for this job.  Krea 2 is
+    # natively text-to-image only; extension uses the community
+    # yijunwang2/krea2-outpaint rank-32 LoRA (Apache-2.0) through
+    # the registered-outpaint mechanism (RealRebelAI's MIT ComfyUI
+    # nodes): the source is registered into the target canvas at
+    # the placement box, the model generates the rest in one
+    # 8-step pass (CFG 1, euler), and finish_result composites the
+    # original back exactly like the Fill route.  16GB only: the
+    # int8 Turbo build alone is 13.49 GB, more than a whole 12GB
+    # card.  Its own pack, under the Krea Community License.  The
+    # prompt is a description of the whole finished picture, sent
+    # as written.
+    "krea2_turbo": {
+        "file": "krea2_turbo_int8_convrot.safetensors", "installer_toggle": "Krea 2 Wallpaper (community outpaint LoRA)",
+        "engine": "krea2", "qwen_variant": None, "size_table": "flux",
+        "auto_steps": 8, "prompt_route": "krea2", "filename_token": "krea2",
+        "label": "Krea 2 Turbo \u2014 single-pass extension (community outpaint LoRA)",
+        "note": "About 19.2 GB with its Qwen3-VL encoder, the Qwen Image VAE and the outpaint LoRA. The Krea 2 engine (2.3.0): Krea 2 Turbo extended by the community krea2-outpaint LoRA through registered outpainting -- one 8-step pass, original composited back. A young community adapter, not an official Krea route. 16GB profile only. Krea Community License: see the licence terms. This route reads the prompt as a description of the whole finished picture.",
+    },
     # Three explicit Qwen routes.  Qwen v2 (called Training prompt
     # until 1.5.1, display name only; labelled Qwen v2 · Recommended
     # from 2.0.1, still display only) became the 16 GB
@@ -368,7 +388,7 @@ WALLPAPER_MODEL_DEFS = {
 }
 WALLPAPER_MODEL_ORDER = {"16gb": ("qwen_v2_training_prompt", "qwen_outpaint",
                                   "qwen_v1_zoom_out", "q6_k", "q8_0", "q3_k_s",
-                                  "klein_9b"),
+                                  "klein_9b", "krea2_turbo"),
                          "12gb": ("q3_k_s", "q6_k"),
                          "8gb": ("q3_k_s", "q6_k", "q8_0")}
 DEFAULT_WALLPAPER_MODEL = {"16gb": "qwen_v2_training_prompt", "12gb": "q3_k_s", "8gb": "q3_k_s"}
@@ -681,6 +701,8 @@ def _wallpaper_required_specs(key):
         return [by_name[name] for name in names]
     if info.get("engine") == "klein9b":
         return list(MODEL_PACKS["flux2_klein_9b"]["files"])
+    if info.get("engine") == "krea2":
+        return list(MODEL_PACKS["krea2"]["files"])
     return list(MODEL_PACKS["flux_fill_" + key]["files"])
 
 
@@ -784,7 +806,7 @@ def default_model_key_for_engine(engine, profile=None):
     engine's default model and run that instead of refusing."""
     profile = profile or ACTIVE_PROFILE
     want = {"qwen": "qwen", "flux_fill": "flux",
-            "klein9b": "klein9b"}.get(engine, "flux")
+            "klein9b": "klein9b", "krea2": "krea2"}.get(engine, "flux")
     for key in WALLPAPER_MODEL_ORDER[profile]:
         if WALLPAPER_MODEL_DEFS[key].get("engine", "flux") == want:
             return key
@@ -827,6 +849,7 @@ KLEIN_FILES={"unet":"flux-2-klein-4b-fp8.safetensors","clip":"qwen_3_4b.safetens
 # Qwen3 8B encoder repackaging, and the FLUX.2 VAE the 4B pack
 # already installs under the same name.
 KLEIN9B_FILES={"unet":"flux-2-klein-9b-fp8.safetensors","clip":"qwen_3_8b_fp8mixed.safetensors","vae":"flux2-vae.safetensors"}
+KREA2_FILES={"unet":"krea2_turbo_int8_convrot.safetensors","clip":"qwen3vl_4b_fp8_scaled.safetensors","vae":"qwen_image_vae.safetensors","lora":"krea2_outpaint_rank32.safetensors"}
 LOGO_STYLES={
  "retro_pinball":"original retro 1970s and 1980s pinball backglass lettering, bold painted display type, period arcade artwork",
  "chrome":"polished chrome arcade lettering with clean bevels and strong highlights",
@@ -1993,6 +2016,32 @@ def require_qwen_edit_nodes():
             "Update ComfyUI, or pick Klein (fast) for this edit. "
             "Nothing was generated, and PanGen did not quietly use "
             "another model.")
+    return True
+
+
+def require_rebels_krea_nodes():
+    """Plain refusal when ComfyUI has not loaded the Krea 2
+    outpaint nodes -- the pack download installs them, but a
+    running ComfyUI only picks up a new custom node at startup.
+    Asking ComfyUI itself before uploading anything turns that
+    into one named fix (restart PanGen) instead of a raw node
+    error mid-job; no other engine is quietly substituted."""
+    try:
+        info = _request_json(
+            COMFY_URL + "/object_info/RebelsKrea2OutpaintCanvas",
+            timeout=10)
+    except ComfyError as exc:
+        if "HTTP 404" not in str(exc):
+            raise
+        info = {}
+    if not isinstance(info, dict) or "RebelsKrea2OutpaintCanvas" not in info:
+        raise ValueError(
+            "ComfyUI has not loaded the Krea 2 outpaint nodes "
+            "(ComfyUI-Rebels-Krea2-Outpaint). They install with the "
+            "Krea 2 pack in Models; if the pack is downloaded, close "
+            "and reopen PanGen so ComfyUI loads the node, then run "
+            "this again. Nothing was generated, and PanGen did not "
+            "quietly use another model.")
     return True
 
 # Transparency, handled in one place.  The RGB under a fully transparent
@@ -5202,6 +5251,254 @@ def generate_klein9b_one(source, preset_key, mode_key, prompt, seed, steps,
                                preset["final"][1]] if padded else None),
                      "passes": 1, "single_pass": True,
                      "route": "klein9b", "margin_px": margin},
+            "seam_known": None, "seam_original": info.get("seam_treatment"),
+            "route_extra": {"seed": seed, "steps": steps}})
+    return image, info
+
+
+def _snap16(value):
+    """The Rebels Canvas node's own canvas rounding: nearest
+    multiple of 16, at least 16."""
+    return max(16, int(round(int(value) / 16.0)) * 16)
+
+
+def _krea2_direction(rect, size):
+    """The Rebels direction whose build_bbox placement is the
+    placement PanGen already chose, plus whether the degenerate
+    exact-fit case needs the source shaved.
+
+    The node's boxes always span the full complementary dimension
+    and anchor like PanGen's placements: a photo spanning the
+    frame's width and sitting on its bottom edge extends up, one
+    spanning the height and centred extends both ways, and so on.
+    build_bbox refuses a box that would fill the canvas (nothing
+    left to extend); when the photo already fills the frame
+    exactly there is no gap at all, so the caller passes the
+    source a 16px-shaved height and extends up -- the composite
+    restores the true original over the whole frame anyway, so
+    only the model's reference is a hair shorter.
+    """
+    width, height = int(size[0]), int(size[1])
+    # PanGen's generation placements are computed on the final
+    # frame and mapped onto a generation canvas a few px larger
+    # (1320x2860 final on a 1328x2864 canvas), so "spans" and the
+    # anchors are judged with a small proportional tolerance, not
+    # exact equality.
+    tol_w = max(2, round(width * 0.015))
+    tol_h = max(2, round(height * 0.015))
+    spans_w = rect.width >= width - tol_w
+    spans_h = rect.height >= height - tol_h
+    if spans_w and spans_h:
+        return "extend_up", True
+    if spans_w:
+        if rect.y <= tol_h:
+            return "extend_down", False
+        if rect.bottom >= height - tol_h:
+            return "extend_up", False
+        return "extend_height_both", False
+    if spans_h:
+        if rect.x <= tol_w:
+            return "extend_right", False
+        if rect.right >= width - tol_w:
+            return "extend_left", False
+        return "extend_width_both", False
+    # PanGen's fits always span one axis; this is only a guard.
+    return ("extend_width_both"
+            if width * rect.height >= height * rect.width
+            else "extend_height_both"), False
+
+
+def build_krea2_workflow(source_name, prompt, seed, steps=8,
+                         size=(1024, 1024), direction="extend_up",
+                         prefix="wallpaper_krea2"):
+    """The registered-outpaint graph for Krea 2 Turbo (2.3.0),
+    following RealRebelAI's reference wiring: UNETLoader -> the
+    outpaint LoRA -> the model patch (fed the Canvas node's
+    placement string); the Canvas node registers the placed photo
+    into the target canvas; the Encode node attaches the prompt
+    plus the coarse registered reference; a plain KSampler (8
+    steps, CFG 1, euler, denoise 1) generates the whole canvas
+    latent, whose size is wired from the Canvas node's own
+    snapped canvas outputs so the two can never disagree.  The
+    node's own Composite is deliberately not used: finish_result
+    restores the original with PanGen's margin/feather/tone
+    treatment, the same finish as every other engine."""
+    width, height = _snap16(size[0]), _snap16(size[1])
+    return {
+     "1": {"class_type": "UNETLoader", "inputs": {
+         "unet_name": KREA2_FILES["unet"], "weight_dtype": "default"}},
+     "2": {"class_type": "LoraLoaderModelOnly", "inputs": {
+         "model": ["1", 0], "lora_name": KREA2_FILES["lora"],
+         "strength_model": 1.0}},
+     "3": {"class_type": "CLIPLoader", "inputs": {
+         "clip_name": KREA2_FILES["clip"], "type": "krea2",
+         "device": "default"}},
+     "4": {"class_type": "VAELoader", "inputs": {
+         "vae_name": KREA2_FILES["vae"]}},
+     "5": {"class_type": "LoadImage", "inputs": {"image": source_name}},
+     "6": {"class_type": "RebelsKrea2OutpaintCanvas", "inputs": {
+         "source": ["5", 0], "direction": direction,
+         "target_width": width, "target_height": height,
+         "source_max_edge": 384, "seam_px": 32}},
+     "7": {"class_type": "RebelsKrea2OutpaintModelPatch", "inputs": {
+         "model": ["2", 0], "placement": ["6", 2], "kv_cache": True}},
+     "8": {"class_type": "RebelsKrea2OutpaintEncode", "inputs": {
+         "clip": ["3", 0], "prompt": prompt, "vae": ["4", 0],
+         "condition": ["6", 0], "vlm_reference": False}},
+     "9": {"class_type": "CLIPTextEncode", "inputs": {
+         "text": "", "clip": ["3", 0]}},
+     "10": {"class_type": "EmptyLatentImage", "inputs": {
+         "width": ["6", 3], "height": ["6", 4], "batch_size": 1}},
+     "11": {"class_type": "KSampler", "inputs": {
+         "model": ["7", 0], "seed": int(seed), "steps": int(steps),
+         "cfg": 1.0, "sampler_name": "euler", "scheduler": "normal",
+         "positive": ["8", 0], "negative": ["9", 0],
+         "latent_image": ["10", 0], "denoise": 1.0}},
+     "12": {"class_type": "VAEDecode", "inputs": {
+         "samples": ["11", 0], "vae": ["4", 0]}},
+     "13": {"class_type": "SaveImage", "inputs": {
+         "images": ["12", 0], "filename_prefix": prefix}}}
+
+
+def generate_krea2_one(source, preset_key, mode_key, prompt, seed, steps,
+                       guidance, ultrawide_7680, progress, profile=None,
+                       model=None, cancel_event=None, state_out=None,
+                       placement_spec=None):
+    """Krea 2 Turbo as a Wallpaper engine (2.3.0): ONE pass on the
+    community krea2-outpaint LoRA's registered-outpaint mechanism.
+    The placed photo (at the placement rect's size) goes to the
+    Rebels Canvas node, which registers it into the target canvas;
+    the model generates everything else in a single 8-step pass.
+    The finish is finish_result with interior_redrawn=True, so the
+    stored state has the Fill route's shape and upscales and
+    recomposites work identically.  The prompt is the user's text
+    as-is -- this route reads it as a description of the whole
+    finished picture, and no other engine's prompt route touches
+    it.  ``guidance`` is the shared wallpaper-job argument; the
+    route fixes CFG 1, so it is recorded, not applied.  The
+    engine rests on a young community adapter: the graph follows
+    the reference implementation exactly, and its quality proof
+    is a real GPU run, not these tests.
+    """
+    profile = profile or ACTIVE_PROFILE
+    preset = get_presets(profile)[preset_key]
+    mode = preset["modes"][mode_key]
+    source = flatten_on_white(source)[0]
+    placed_final, visible_final, placement_info = resolve_placement(
+        source.size, preset["final"], preset["anchor"], placement_spec)
+    large = (placement_info["mode"] == PLACEMENT_LARGE
+             and not placement_info["fell_back"])
+    gen_placement = generation_placement(
+        visible_final, preset["final"], mode["generation"],
+        mode["kind"])
+    if large:
+        gen_placed = (placed_final if mode["kind"] == "padded-full"
+                      else scaled_placement(placed_final, preset["final"],
+                                            mode["generation"]))
+        work_source = visible_crop(source, gen_placed, gen_placement)
+        finish_source = visible_crop(source, placed_final, visible_final)
+        placement_state = {"mode": placement_info["mode"],
+                           "offset": placement_info["offset"],
+                           "fell_back": False,
+                           "placed": asdict(gen_placed),
+                           "visible": asdict(gen_placement)}
+    else:
+        work_source = finish_source = source
+        placement_state = None
+    progress("Planned 1 outpaint pass (Krea 2, single-pass), "
+             f"{steps} steps.",
+             {"passes_total": 1, "pass_current": 0, "step": 0,
+              "steps": steps, "phase": "planned"})
+    if placement_info["mode"] == PLACEMENT_LARGE:
+        progress(
+            "Large subject cannot cover this frame's width at the "
+            "large size (or the photo is already that big placed "
+            "whole), so the whole photo was placed as usual."
+            if placement_info["fell_back"] else
+            "Large subject: the photo is placed bigger, the frame "
+            "keeps the chosen window of it, and only the remaining "
+            "gap is generated.",
+            {"passes_total": 1, "pass_current": 0, "step": 0,
+             "steps": steps, "phase": "planned"})
+    require_rebels_krea_nodes()
+    placed_image = work_source.resize(
+        (gen_placement.width, gen_placement.height), Image.LANCZOS)
+    direction, shave = _krea2_direction(gen_placement,
+                                         mode["generation"])
+    if shave:
+        placed_image = placed_image.resize(
+            (placed_image.width, max(16, placed_image.height - 16)),
+            Image.LANCZOS)
+    token = uuid.uuid4().hex[:12]
+    image_name = upload_image(placed_image,
+                              f"wallpaper_krea2_{token}.png")
+    workflow = build_krea2_workflow(image_name, prompt, seed, steps,
+                                    mode["generation"],
+                                    direction=direction)
+    state = {"pass_current": 1, "passes_total": 1, "step": 0,
+             "steps": steps, "phase": "generating", "step_progress": False}
+    label = "Krea 2 pass 1 of 1 (single-pass, whole canvas). "
+
+    def _on_step(value, maximum, state=state, label=label):
+        state.update(step=value, steps=maximum, step_progress=True)
+        progress(label + f"Step {value} of {maximum}.", dict(state))
+
+    progress(label + "Starting...", dict(state))
+    generated = run_comfy(
+        workflow,
+        lambda m: progress(label + m, dict(state)),
+        on_step=_on_step, cancel_event=cancel_event,
+        on_feed=feed_callback(state))
+    if generated.size != mode["generation"]:
+        generated = generated.resize(mode["generation"], Image.LANCZOS)
+    progress(label + "Pass finished.",
+             dict(state, step=state["steps"], pass_completed=1))
+    pre_finish = generated.copy()
+    image, info = finish_result(generated, finish_source, preset_key,
+                                mode_key, ultrawide_7680, profile,
+                                model=model, interior_redrawn=True)
+    info["placement"] = (placement_state if large else
+                         {"mode": placement_info["mode"],
+                          "offset": placement_info["offset"],
+                          "fell_back": placement_info["fell_back"],
+                          "placed": placement_info["placed"],
+                          "visible": placement_info["visible"]})
+    margin = _feather_px(mode["generation"],
+                         _seam_scale(mode["generation"]))
+    info.update({
+        "engine": "krea2",
+        "prompt_route": "krea2",
+        "outpaint_method": "single-pass Krea 2 registered outpaint "
+                           "(community krea2-outpaint LoRA on Krea 2 "
+                           "Turbo: source registered into the canvas "
+                           "at the placement box, whole frame "
+                           "generated), original composited back",
+        "outpaint_passes": 1, "passes": 1,
+        "prompt_sent": prompt})
+    if state_out is not None:
+        padded = mode["kind"] == "padded-full"
+        state_out.clear(); state_out.update({
+            "engine": "flux", "frame_image": pre_finish,
+            "known_image": None, "known_rect": None,
+            "coordinate_size": tuple(preset["final"] if padded
+                                     else mode["generation"]),
+            "frame_crop": ([0, 0, preset["final"][0], preset["final"][1]]
+                           if padded else None),
+            "comfyui_returned_size": list(pre_finish.size),
+            "frame_interior": "original pixels at generation size "
+                              "inside the rectangle; single-pass "
+                              "Krea 2 outside it",
+            "native_original": gen_placement,
+            "generation_final_original": Placement(
+                **info["source_placement"]),
+            "placement": placement_state,
+            "qwen_stages": None,
+            "flux": {"mode_kind": mode["kind"],
+                     "generation_size": list(mode["generation"]),
+                     "crop": ([0, 0, preset["final"][0],
+                               preset["final"][1]] if padded else None),
+                     "passes": 1, "single_pass": True,
+                     "route": "krea2", "margin_px": margin},
             "seam_known": None, "seam_original": info.get("seam_treatment"),
             "route_extra": {"seed": seed, "steps": steps}})
     return image, info
@@ -8616,6 +8913,17 @@ _KLEIN9B_LICENCE = {
     "requires_acceptance": True}
 
 
+_KREA2_LICENCE = {
+    "name": "Krea Community License",
+    "text": ("Krea 2 is a Krea AI model under the Krea Community "
+             "License; the Turbo weights carry those terms. The "
+             "outpaint LoRA and pipeline code are Apache-2.0 and the "
+             "ComfyUI nodes MIT, but the model itself is Krea's -- "
+             "read its licence before use."),
+    "url": "https://huggingface.co/krea/Krea-2-Turbo",
+    "requires_acceptance": True}
+
+
 MODEL_PACKS = {
     "qwen_outpaint": {
         "label": "Qwen 2.1 Outpaint",
@@ -8752,6 +9060,45 @@ MODEL_PACKS = {
              "approx_bytes": 336_211_292, "minimum_bytes": 300_000_000},
         ],
     },
+    "krea2": {
+        "label": KREA2_INSTALLER_TOGGLE,
+        "description": ("Krea 2 as a Wallpaper engine (2.3.0), about 19.2 GB: "
+                        "Krea 2 Turbo (int8 convrot build, Comfy-Org repack), its "
+                        "Qwen3-VL text encoder, the Qwen Image VAE (this pack's own "
+                        "file -- not byte-identical to the Qwen pack's VAE, so it "
+                        "is not shared), and the community krea2-outpaint rank-32 "
+                        "LoRA. Krea 2 is natively text-to-image only; the LoRA's "
+                        "registered-outpaint mechanism (RealRebelAI's ComfyUI "
+                        "nodes, installed with the pack) registers the photo into "
+                        "the canvas and PanGen composites the original back. A "
+                        "young, single-author community adapter. 16GB profile "
+                        "only: the int8 Turbo file alone is 13.49 GB, more than "
+                        "a whole 12GB card. Weights download separately and are "
+                        "never bundled."),
+        "licence": _KREA2_LICENCE,
+        "requires_node": "rebels-krea2-outpaint",
+        "profiles": ["16gb"],
+        "files": [
+            {"name": "krea2_turbo_int8_convrot.safetensors",
+             "folder": "diffusion_models", "alt_folders": ["unet"],
+             "shared": False,
+             "url": "https://huggingface.co/Comfy-Org/Krea-2/resolve/main/diffusion_models/krea2_turbo_int8_convrot.safetensors",
+             "approx_bytes": 13_492_686_496, "minimum_bytes": 13_000_000_000},
+            {"name": "qwen3vl_4b_fp8_scaled.safetensors",
+             "folder": "text_encoders", "alt_folders": ["clip"],
+             "shared": False,
+             "url": "https://huggingface.co/Comfy-Org/Krea-2/resolve/main/text_encoders/qwen3vl_4b_fp8_scaled.safetensors",
+             "approx_bytes": 5_242_467_968, "minimum_bytes": 5_000_000_000},
+            {"name": "qwen_image_vae.safetensors", "folder": "vae",
+             "alt_folders": [], "shared": False,
+             "url": "https://huggingface.co/Comfy-Org/Krea-2/resolve/main/vae/qwen_image_vae.safetensors",
+             "approx_bytes": 253_806_246, "minimum_bytes": 240_000_000},
+            {"name": "krea2_outpaint_rank32.safetensors",
+             "folder": "loras", "alt_folders": [], "shared": False,
+             "url": "https://huggingface.co/yijunwang2/krea2-outpaint/resolve/main/krea2_outpaint_rank32.safetensors",
+             "approx_bytes": 228_587_736, "minimum_bytes": 200_000_000},
+        ],
+    },
     "ai_upscale": {
         "label": UPSCALE_INSTALLER_TOGGLE,
         "description": ("Real AI upscale, about 134 MB total: RealESRGAN "
@@ -8801,6 +9148,7 @@ MODEL_PACKS = {
 }
 
 GGUF_NODE_URL = "https://github.com/city96/ComfyUI-GGUF/archive/refs/heads/main.zip"
+REBELS_KREA_NODE_URL = "https://github.com/RealRebelAI/ComfyUI-Rebels-Krea2-Outpaint/archive/refs/heads/main.zip"
 
 
 class ModelDownloadCancelled(RuntimeError):
@@ -9060,6 +9408,12 @@ def gguf_node_installed(comfy):
                             / "nodes.py").is_file()
 
 
+def rebels_krea_node_installed(comfy):
+    return bool(comfy) and (Path(comfy) / "custom_nodes"
+                            / "ComfyUI-Rebels-Krea2-Outpaint"
+                            / "nodes.py").is_file()
+
+
 def model_packs_status(comfy_dir=None, packs=None, profile=None):
     """The model panel's whole truth, from the files actually on disk."""
     packs = packs if packs is not None else MODEL_PACKS
@@ -9081,6 +9435,8 @@ def model_packs_status(comfy_dir=None, packs=None, profile=None):
             "pip_packages": list(pack.get("pip_packages") or []),
             "node_installed": (gguf_node_installed(comfy)
                                if node == "comfyui-gguf" and available else
+                               rebels_krea_node_installed(comfy)
+                               if node == "rebels-krea2-outpaint" and available else
                                None if node else True),
             "files": files,
             "installed": available and all(f["installed"] for f in files),
@@ -9765,6 +10121,65 @@ def _ensure_gguf_node(comfy, cancel_event=None, download_dir=None):
     return True
 
 
+def _ensure_rebels_krea_node(comfy, cancel_event=None, download_dir=None):
+    """Install the ComfyUI-Rebels-Krea2-Outpaint node if missing.
+
+    The Krea 2 engine's registered-outpaint nodes (RealRebelAI,
+    MIT; the vendored pipeline code inside is Apache-2.0 and its
+    LICENSE/NOTICE files ride along in the extracted folder).
+    Same guards as the GGUF installer: zip members cannot escape
+    the extract folder, a half-installed folder is reported
+    instead of deleted.  Returns True when it newly installed the
+    node (ComfyUI then needs a restart to load it).
+    """
+    comfy = Path(comfy)
+    node_dir = comfy / "custom_nodes" / "ComfyUI-Rebels-Krea2-Outpaint"
+    if (node_dir / "nodes.py").is_file():
+        return False
+    if node_dir.exists():
+        raise RuntimeError(
+            f"{node_dir} exists but has no nodes.py, so the Krea 2 "
+            "outpaint node is half-installed. Delete that one folder "
+            "by hand, then press Download again. Nothing was changed.")
+    folder = Path(download_dir) if download_dir else ROOT_DIR / "downloads"
+    archive = folder / "ComfyUI-Rebels-Krea2-Outpaint-main.zip"
+    download_model_file({"url": REBELS_KREA_NODE_URL,
+                         "minimum_bytes": 10_000},
+                        archive, cancel_event=cancel_event)
+    extract = Path(tempfile.mkdtemp(prefix="rebels-krea-extract-",
+                                     dir=folder))
+    try:
+        with zipfile.ZipFile(archive) as bundle:
+            for member in bundle.namelist():
+                target = (extract / member).resolve()
+                if extract.resolve() not in target.parents and target != extract.resolve():
+                    raise RuntimeError("The Krea 2 outpaint node zip "
+                                       "contains a path outside its "
+                                       "folder; refusing to extract it.")
+            bundle.extractall(extract)
+        source = next((p.parent for p in extract.rglob("nodes.py")), None)
+        if source is None:
+            raise RuntimeError("The Krea 2 outpaint node zip had no "
+                               "nodes.py.")
+        node_dir.parent.mkdir(parents=True, exist_ok=True)
+        shutil.move(str(source), str(node_dir))
+    finally:
+        shutil.rmtree(extract, ignore_errors=True)
+    requirements = node_dir / "requirements.txt"
+    if requirements.is_file():
+        python = install_config().get("python") or sys.executable
+        done = subprocess.run(
+            [str(python), "-s", "-m", "pip", "install", "-r",
+             str(requirements)], capture_output=True, text=True,
+            timeout=900)
+        if done.returncode != 0:
+            tail = (done.stdout + done.stderr).strip()[-600:]
+            raise RuntimeError("The Krea 2 outpaint node was extracted, "
+                               "but installing its requirements failed: "
+                               f"{tail}")
+    return True
+
+
 MODEL_DOWNLOADS = {}
 MODEL_DOWNLOAD_LOCK = threading.Lock()
 MODEL_CANCEL_EVENTS = {}
@@ -9804,6 +10219,10 @@ def _model_download_worker(job_id, key, comfy, packs):
             set_job(message="Installing the ComfyUI-GGUF custom node "
                             "first (zip plus its pip requirements)...")
             node_new = _ensure_gguf_node(comfy, cancel_event)
+        if pack.get("requires_node") == "rebels-krea2-outpaint" and not rebels_krea_node_installed(comfy):
+            set_job(message="Installing the Krea 2 outpaint custom node "
+                            "first (RealRebelAI, MIT)...")
+            node_new = _ensure_rebels_krea_node(comfy, cancel_event)
         if pack.get("pip_packages"):
             set_job(message="Checking this pack's Python packages ("
                             + ", ".join(pack["pip_packages"])
@@ -10674,14 +11093,16 @@ def remove_background_ai(image, session=None, model_path=None):
 
 
 def wallpaper_steps(supplied=None, engine="flux"):
-    """Blank steps means auto: Qwen 25, FLUX Fill 28.  Klein is fixed at 4
-    in its own workers and never reaches this."""
+    """Blank steps means auto: Qwen 25, FLUX Fill 28, Krea 2 8.  Klein
+    9B is fixed at 4 in its own branch below and in its worker."""
     if supplied is None or (isinstance(supplied, str)
                             and not supplied.strip()):
         if engine == "qwen":
             return 25
         if engine == "klein9b":
             return 4
+        if engine == "krea2":
+            return 8
         return 28
     if isinstance(supplied, bool):
         raise ValueError("Steps must be a whole number, or blank for auto.")
@@ -10709,7 +11130,7 @@ def _job_worker(job_id, payload):
         # then refuses cleanly if that pack is not installed.
         requested_model = payload.get("model") or None
         if requested_model is None and payload.get("engine") in (
-                "qwen", "flux_fill", "klein9b"):
+                "qwen", "flux_fill", "klein9b", "krea2"):
             requested_model = default_model_key_for_engine(
                 payload["engine"])
         model = resolve_wallpaper_model(requested_model)
@@ -10762,6 +11183,12 @@ def _job_worker(job_id, payload):
                     guidance, ultrawide_7680, tracker.update, model=model,
                     cancel_event=cancel_event, state_out=state_out,
                     placement_spec=placement_spec)
+            if model.get("engine") == "krea2":
+                return generate_krea2_one(
+                    source, preset_key, mode, prompt, this_seed, steps,
+                    guidance, ultrawide_7680, tracker.update, model=model,
+                    cancel_event=cancel_event, state_out=state_out,
+                    placement_spec=placement_spec)
             return generate_fill_one(
                 source, preset_key, mode, prompt, this_seed, steps,
                 guidance, ultrawide_7680, tracker.update, model=model,
@@ -10808,7 +11235,7 @@ def _job_worker(job_id, payload):
                      WALLPAPER_MODEL_DEFS.get(model.get("key"), {}).get(
                          "filename_token"))
             parts = ([preset_key, token, actual_mode]
-                     if model.get("engine") in ("qwen", "klein9b") and token
+                     if model.get("engine") in ("qwen", "klein9b", "krea2") and token
                      else [preset_key, actual_mode])
             name = make_output_name(parts, this_seed,
                                     payload.get("source_name", ""),
