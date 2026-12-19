@@ -61,9 +61,9 @@ COMFY_URL = os.environ.get("COMFYUI_URL", "http://127.0.0.1:8188").rstrip("/")
 HOST = "127.0.0.1"
 PORT = int(os.environ.get("WALLPAPER_APP_PORT", "8765"))
 # The one backend version.  The native program carries the same release
-# as Windows metadata 2.4.1; BACKEND_BUILD below still distinguishes
+# as Windows metadata 2.5.0; BACKEND_BUILD below still distinguishes
 # stale code within a version, because a version string alone cannot.
-VERSION = "2.4.1"
+VERSION = "2.5.0"
 
 # This file's hash, taken once at import.  The launcher hashes the
 # installed app/wallpaper_app.py on disk and compares, so a backend left
@@ -118,6 +118,16 @@ FULL_FRAME_DEFAULT_PROMPT = (
     "Extend the scene naturally to fill the whole frame, keeping "
     "the same person, the same outfit and the same photographic "
     "style, with matching light and colours.")
+
+# The Ideogram engine's built-in instruction when the prompt is
+# blank (2.5.0): describe the change (fill the grey/stretched pad
+# with the scene continuing) and what must not move, which is how
+# Ideogram's own edit template says to prompt it.
+IDEOGRAM_DEFAULT_PROMPT = (
+    "Extend the scene naturally to fill the whole frame, keeping "
+    "the person, the outfit and everything already in the picture "
+    "exactly as they are, with matching light, colours and "
+    "photographic style.")
 
 def wallpaper_prompt(text=""):
     """FLUX Fill wants a description of the missing picture, not Gemini-style
@@ -378,6 +388,26 @@ WALLPAPER_MODEL_DEFS = {
         "label": "Qwen Full-frame \u2014 whole picture regenerated (Qwen Edit)",
         "note": "No extra download: it runs on the Qwen Edit model. This engine redraws the WHOLE picture, including the person -- the photo is repainted, not preserved, and no original pixels are composited back. One Qwen Edit pass at the Edit route's size for the frame, then sized to the exact target (Remacri upscale when the target is bigger). Pick it when you want the Gemini-style result and accept the repaint.",
     },
+    # Ideogram 4.6 dev (2.5.0): a sixth route, editor-class like
+    # Full-frame but with the original composited back.  The placed
+    # canvas goes in as the reference image, Magic Prompt expands
+    # the instruction, one 12-step pass (no CFG) regenerates the
+    # frame, and finish_result composites the original back -- the
+    # template's Snapback node is deliberately not used, because
+    # its reference would be the padded canvas and it would restore
+    # grey pad pixels; PanGen's composite is the guarantee here.
+    # 16GB only, and the text encoder runs on CPU: the int8 pair
+    # (9.59 GB backbone + 9.35 GB encoder) is positioned by ComfyUI
+    # for 24GB cards, so on 16GB the encoder is offloaded and the
+    # magic-prompt rewrite is slower.  Gated weights under the
+    # Ideogram 4.6 Non-Commercial License.
+    "ideogram_46": {
+        "file": "ideogram_4.6_int8_convrot.safetensors", "installer_toggle": "Ideogram 4.6 Wallpaper",
+        "engine": "ideogram", "qwen_variant": None, "size_table": "flux",
+        "auto_steps": 12, "prompt_route": "ideogram", "filename_token": "ideogram-4-6",
+        "label": "Ideogram 4.6 dev \u2014 precise-edit extension",
+        "note": "About 19.1 GB with its Qwen3-VL encoder (the same file the Qwen pack installs), Magic Prompt LoRA and the shared FLUX.2 VAE. The Ideogram 4.6 engine (2.5.0): Ideogram's precise-editing model regenerates the placed canvas in one 12-step pass from your instruction (Magic Prompt expands it), then PanGen composites your original photo back pixel-real. 16GB profile only, and the text encoder runs on CPU there -- the int8 pair is a 24GB-card set, so expect a slower start than the other engines. Ideogram 4.6 Non-Commercial License: the weights are gated, accept the terms on Hugging Face first.",
+    },
     # Three explicit Qwen routes.  Qwen v2 (called Training prompt
     # until 1.5.1, display name only; labelled Qwen v2 · Recommended
     # from 2.0.1, still display only) became the 16 GB
@@ -413,7 +443,7 @@ WALLPAPER_MODEL_DEFS = {
 }
 WALLPAPER_MODEL_ORDER = {"16gb": ("qwen_v2_training_prompt", "qwen_outpaint",
                                   "qwen_v1_zoom_out", "q6_k", "q8_0", "q3_k_s",
-                                  "klein_9b", "krea2_turbo", "qwen_full_frame"),
+                                  "klein_9b", "krea2_turbo", "qwen_full_frame", "ideogram_46"),
                          "12gb": ("q3_k_s", "q6_k", "qwen_full_frame"),
                          "8gb": ("q3_k_s", "q6_k", "q8_0")}
 DEFAULT_WALLPAPER_MODEL = {"16gb": "qwen_v2_training_prompt", "12gb": "q3_k_s", "8gb": "q3_k_s"}
@@ -536,6 +566,7 @@ OUTPUT_LABELS = {
 KLEIN_INSTALLER_TOGGLE = "FLUX.2 Klein 4B Edit + Create"
 KLEIN9B_INSTALLER_TOGGLE = "FLUX.2 Klein 9B Wallpaper"
 KREA2_INSTALLER_TOGGLE = "Krea 2 Wallpaper (community outpaint LoRA)"
+IDEOGRAM_INSTALLER_TOGGLE = "Ideogram 4.6 Wallpaper"
 
 # Painted-mask edit, AI upscale, AI background removal (verified against
 # primary sources 2026-12-14).  Masked edit is FLUX.1 Fill only: there is
@@ -728,6 +759,8 @@ def _wallpaper_required_specs(key):
         return list(MODEL_PACKS["flux2_klein_9b"]["files"])
     if info.get("engine") == "krea2":
         return list(MODEL_PACKS["krea2"]["files"])
+    if info.get("engine") == "ideogram":
+        return list(MODEL_PACKS["ideogram_46"]["files"])
     if info.get("engine") == "full_frame":
         # The Qwen Edit base trio, by name from the Outpaint pack
         # (the same three specs the Edit pack carries on 12GB).
@@ -846,7 +879,8 @@ def default_model_key_for_engine(engine, profile=None):
     profile = profile or ACTIVE_PROFILE
     want = {"qwen": "qwen", "flux_fill": "flux",
             "klein9b": "klein9b", "krea2": "krea2",
-            "full_frame": "full_frame"}.get(engine, "flux")
+            "full_frame": "full_frame",
+            "ideogram": "ideogram"}.get(engine, "flux")
     for key in WALLPAPER_MODEL_ORDER[profile]:
         if WALLPAPER_MODEL_DEFS[key].get("engine", "flux") == want:
             return key
@@ -890,6 +924,7 @@ KLEIN_FILES={"unet":"flux-2-klein-4b-fp8.safetensors","clip":"qwen_3_4b.safetens
 # already installs under the same name.
 KLEIN9B_FILES={"unet":"flux-2-klein-9b-fp8.safetensors","clip":"qwen_3_8b_fp8mixed.safetensors","vae":"flux2-vae.safetensors"}
 KREA2_FILES={"unet":"krea2_turbo_int8_convrot.safetensors","clip":"qwen3vl_4b_fp8_scaled.safetensors","vae":"qwen_image_vae.safetensors","lora":"krea2_outpaint_rank32.safetensors"}
+IDEOGRAM_FILES={"unet":"ideogram_4.6_int8_convrot.safetensors","clip":"qwen3vl_8b_int8_convrot.safetensors","vae":"flux2-vae.safetensors","lora":"qwen3vl_8b_ideogram_4.6_magic_prompt_lora_bf16.safetensors"}
 LOGO_STYLES={
  "retro_pinball":"original retro 1970s and 1980s pinball backglass lettering, bold painted display type, period arcade artwork",
  "chrome":"polished chrome arcade lettering with clean bevels and strong highlights",
@@ -5591,6 +5626,197 @@ def generate_krea2_one(source, preset_key, mode_key, prompt, seed, steps,
     return image, info
 
 
+
+def build_ideogram_workflow(canvas_name, prompt, seed, steps=12,
+                            size=(1024, 1024), prefix="wallpaper_ideogram"):
+    """ComfyUI's official Ideogram 4.6 image-edit template, API form.
+
+    The placed canvas is the reference image: Magic Prompt (the
+    Qwen3-VL encoder with Ideogram's LoRA, strength 1 on the clip
+    side only) expands the instruction into the structured caption
+    the model was trained on, ReferenceMultiLatent encodes the
+    canvas into the conditioning (VAE wired, or the reference is
+    silently ignored), and one 12-step euler pass with the 4.6
+    scheduler profile (mu 1.25, std 2.25, alpha 0.25) and no CFG
+    regenerates the frame at the canvas size.  The template's
+    Snapback node is deliberately omitted: its reference would be
+    the padded canvas, so it would restore pad pixels; PanGen's
+    composite of the original is the guarantee instead.  The text
+    encoder loads on CPU: the int8 pair (9.59 + 9.35 GB) is a
+    24GB-card set, and on 16GB the encoder must offload or the
+    backbone has nowhere to live.
+    """
+    width, height = int(size[0]), int(size[1])
+    return {
+     "1": {"class_type": "UNETLoader", "inputs": {
+         "unet_name": IDEOGRAM_FILES["unet"], "weight_dtype": "default"}},
+     "2": {"class_type": "CLIPLoader", "inputs": {
+         "clip_name": IDEOGRAM_FILES["clip"], "type": "ideogram4",
+         "device": "cpu"}},
+     "3": {"class_type": "VAELoader", "inputs": {
+         "vae_name": IDEOGRAM_FILES["vae"]}},
+     "4": {"class_type": "LoraLoader", "inputs": {
+         "model": ["1", 0], "clip": ["2", 0],
+         "lora_name": IDEOGRAM_FILES["lora"],
+         "strength_model": 0.0, "strength_clip": 1.0}},
+     "5": {"class_type": "LoadImage", "inputs": {"image": canvas_name}},
+     "6": {"class_type": "Ideogram46MagicPrompt", "inputs": {
+         "clip": ["4", 1], "prompt": prompt, "seed": int(seed),
+         "width": width, "height": height, "max_length": 8192,
+         "temperature": 0.7, "top_k": 20, "top_p": 0.8,
+         "images": ["5", 0]}},
+     "7": {"class_type": "CLIPTextEncode", "inputs": {
+         "text": ["6", 0], "clip": ["2", 0]}},
+     "8": {"class_type": "ReferenceMultiLatent", "inputs": {
+         "positive": ["7", 0], "vae": ["3", 0], "images": ["5", 0]}},
+     "9": {"class_type": "BasicGuider", "inputs": {
+         "model": ["1", 0], "conditioning": ["8", 0]}},
+     "10": {"class_type": "Ideogram4Scheduler", "inputs": {
+         "steps": int(steps), "width": width, "height": height,
+         "mu": 1.25, "std": 2.25, "alpha": 0.25}},
+     "11": {"class_type": "KSamplerSelect", "inputs": {
+         "sampler_name": "euler"}},
+     "12": {"class_type": "RandomNoise", "inputs": {
+         "noise_seed": int(seed)}},
+     "13": {"class_type": "SamplerCustomAdvanced", "inputs": {
+         "noise": ["12", 0], "guider": ["9", 0], "sampler": ["11", 0],
+         "sigmas": ["10", 0], "latent_image": ["8", 2]}},
+     "14": {"class_type": "VAEDecode", "inputs": {
+         "samples": ["13", 0], "vae": ["3", 0]}},
+     "15": {"class_type": "SaveImage", "inputs": {
+         "images": ["14", 0], "filename_prefix": prefix}}}
+
+
+def generate_ideogram_one(source, preset_key, mode_key, prompt, seed,
+                          steps, guidance, ultrawide_7680, progress,
+                          profile=None, model=None, cancel_event=None,
+                          state_out=None, placement_spec=None):
+    """Ideogram 4.6 dev as a Wallpaper engine (2.5.0): ONE
+    precise-edit pass over the placed canvas on ComfyUI's official
+    edit template, then finish_result composites the original back
+    (interior_redrawn=True), so the stored state has the Fill
+    route's shape.  The prompt is the user's instruction as-is
+    (blank gets IDEOGRAM_DEFAULT_PROMPT in the worker); Magic
+    Prompt expands it in the graph.  ``guidance`` is recorded, not
+    applied: the 4.6 profile has no CFG.
+    """
+    profile = profile or ACTIVE_PROFILE
+    preset = get_presets(profile)[preset_key]
+    mode = preset["modes"][mode_key]
+    source = flatten_on_white(source)[0]
+    placed_final, visible_final, placement_info = resolve_placement(
+        source.size, preset["final"], preset["anchor"], placement_spec)
+    large = (placement_info["mode"] == PLACEMENT_LARGE
+             and not placement_info["fell_back"])
+    gen_placement = generation_placement(
+        visible_final, preset["final"], mode["generation"],
+        mode["kind"])
+    if large:
+        gen_placed = (placed_final if mode["kind"] == "padded-full"
+                      else scaled_placement(placed_final, preset["final"],
+                                            mode["generation"]))
+        work_source = visible_crop(source, gen_placed, gen_placement)
+        finish_source = visible_crop(source, placed_final, visible_final)
+        placement_state = {"mode": placement_info["mode"],
+                           "offset": placement_info["offset"],
+                           "fell_back": False,
+                           "placed": asdict(gen_placed),
+                           "visible": asdict(gen_placement)}
+    else:
+        work_source = finish_source = source
+        placement_state = None
+    progress("Planned 1 edit pass (Ideogram 4.6 dev, single-pass), "
+             f"{steps} steps.",
+             {"passes_total": 1, "pass_current": 0, "step": 0,
+              "steps": steps, "phase": "planned"})
+    if placement_info["mode"] == PLACEMENT_LARGE:
+        progress(
+            "Large subject cannot cover this frame's width at the "
+            "large size (or the photo is already that big placed "
+            "whole), so the whole photo was placed as usual."
+            if placement_info["fell_back"] else
+            "Large subject: the photo is placed bigger, the frame "
+            "keeps the chosen window of it, and only the remaining "
+            "gap is generated.",
+            {"passes_total": 1, "pass_current": 0, "step": 0,
+             "steps": steps, "phase": "planned"})
+    placed_image = work_source.resize(
+        (gen_placement.width, gen_placement.height), Image.LANCZOS)
+    canvas = _fill_canvas(placed_image, gen_placement, mode["generation"])
+    token = hashlib.sha1(
+        f"{seed}-{preset_key}-{mode_key}-ideogram".encode()).hexdigest()[:12]
+    image_name = upload_image(canvas, f"wallpaper_ideogram_{token}.png")
+    workflow = build_ideogram_workflow(image_name, prompt, seed, steps,
+                                       mode["generation"])
+    state = {"pass_current": 1, "passes_total": 1, "step": 0,
+             "steps": steps, "phase": "generating", "step_progress": False}
+    label = "Ideogram 4.6 pass 1 of 1 (single-pass, whole canvas). "
+
+    def _on_step(value, maximum, state=state, label=label):
+        state.update(step=value, steps=maximum, step_progress=True)
+        progress(label + f"Step {value} of {maximum}.", dict(state))
+
+    progress(label + "Starting...", dict(state))
+    generated = run_comfy(
+        workflow,
+        lambda m: progress(label + m, dict(state)),
+        on_step=_on_step, cancel_event=cancel_event,
+        on_feed=feed_callback(state))
+    if generated.size != mode["generation"]:
+        generated = generated.resize(mode["generation"], Image.LANCZOS)
+    progress(label + "Pass finished.",
+             dict(state, step=state["steps"], pass_completed=1))
+    pre_finish = generated.copy()
+    image, info = finish_result(generated, finish_source, preset_key,
+                                mode_key, ultrawide_7680, profile,
+                                model=model, interior_redrawn=True)
+    info["placement"] = (placement_state if large else
+                         {"mode": placement_info["mode"],
+                          "offset": placement_info["offset"],
+                          "fell_back": placement_info["fell_back"],
+                          "placed": placement_info["placed"],
+                          "visible": placement_info["visible"]})
+    margin = _feather_px(mode["generation"],
+                         _seam_scale(mode["generation"]))
+    info.update({
+        "engine": "ideogram",
+        "prompt_route": "ideogram",
+        "outpaint_method": "single-pass Ideogram 4.6 dev precise "
+                           "edit (official ComfyUI edit template: "
+                           "placed canvas as reference, Magic Prompt "
+                           "caption, 12 steps no CFG), original "
+                           "composited back by PanGen",
+        "outpaint_passes": 1, "passes": 1,
+        "prompt_sent": prompt})
+    if state_out is not None:
+        padded = mode["kind"] == "padded-full"
+        state_out.clear(); state_out.update({
+            "engine": "flux", "frame_image": pre_finish,
+            "known_image": None, "known_rect": None,
+            "coordinate_size": tuple(preset["final"] if padded
+                                     else mode["generation"]),
+            "frame_crop": ([0, 0, preset["final"][0], preset["final"][1]]
+                           if padded else None),
+            "comfyui_returned_size": list(pre_finish.size),
+            "frame_interior": "original pixels at generation size "
+                              "inside the rectangle; single-pass "
+                              "Ideogram 4.6 outside it",
+            "native_original": gen_placement,
+            "generation_final_original": Placement(
+                **info["source_placement"]),
+            "placement": placement_state,
+            "qwen_stages": None,
+            "flux": {"mode_kind": mode["kind"],
+                     "generation_size": list(mode["generation"]),
+                     "crop": ([0, 0, preset["final"][0],
+                               preset["final"][1]] if padded else None),
+                     "passes": 1, "single_pass": True,
+                     "route": "ideogram", "margin_px": margin},
+            "seam_known": None, "seam_original": info.get("seam_treatment"),
+            "route_extra": {"seed": seed, "steps": steps}})
+    return image, info
+
+
 def generate_fullframe_one(source, preset_key, mode_key, prompt, seed,
                            steps, guidance, ultrawide_7680, progress,
                            profile=None, model=None, cancel_event=None,
@@ -9168,6 +9394,17 @@ _KREA2_LICENCE = {
     "requires_acceptance": True}
 
 
+_IDEOGRAM_LICENCE = {
+    "name": "Ideogram 4.6 Non-Commercial License",
+    "text": ("Ideogram 4.6 dev is an Ideogram model under the "
+             "Ideogram 4.6 Non-Commercial License (commercial use "
+             "only under US$1M annual revenue; hosting it as an API "
+             "is not covered). The Hugging Face repo is gated; "
+             "accept the terms on the official page first."),
+    "url": "https://huggingface.co/ideogram-ai/Ideogram-4.6-dev-Comfy",
+    "requires_acceptance": True}
+
+
 MODEL_PACKS = {
     "qwen_outpaint": {
         "label": "Qwen 2.1 Outpaint",
@@ -9341,6 +9578,42 @@ MODEL_PACKS = {
              "folder": "loras", "alt_folders": [], "shared": False,
              "url": "https://huggingface.co/yijunwang2/krea2-outpaint/resolve/main/krea2_outpaint_rank32.safetensors",
              "approx_bytes": 228_587_736, "minimum_bytes": 200_000_000},
+        ],
+    },
+    "ideogram_46": {
+        "label": IDEOGRAM_INSTALLER_TOGGLE,
+        "description": ("Ideogram 4.6 dev as a Wallpaper engine (2.5.0), about "
+                        "19.1 GB: the int8 diffusion backbone and Magic Prompt "
+                        "LoRA from Ideogram's gated Comfy repo, the Qwen3-VL 8B "
+                        "int8 text encoder (the same file the Qwen pack "
+                        "installs, counted once), and the FLUX.2 VAE (shared "
+                        "with the Klein packs). One 12-step precise-edit pass "
+                        "over the placed canvas, original photo composited "
+                        "back. 16GB profile only; the encoder runs on CPU "
+                        "there because the int8 pair is a 24GB-card set. "
+                        "Weights download separately and are never bundled."),
+        "licence": _IDEOGRAM_LICENCE,
+        "requires_node": None,
+        "profiles": ["16gb"],
+        "files": [
+            {"name": "ideogram_4.6_int8_convrot.safetensors",
+             "folder": "diffusion_models", "alt_folders": ["unet"],
+             "shared": False,
+             "url": "https://huggingface.co/ideogram-ai/Ideogram-4.6-dev-Comfy/resolve/main/diffusion_models/ideogram_4.6_int8_convrot.safetensors",
+             "approx_bytes": 9_588_217_306, "minimum_bytes": 9_100_000_000},
+            {"name": "qwen3vl_8b_int8_convrot.safetensors",
+             "folder": "text_encoders", "alt_folders": ["clip"],
+             "shared": True,
+             "url": "https://huggingface.co/Comfy-Org/Qwen3-VL/resolve/main/text_encoders/qwen3vl_8b_int8_convrot.safetensors",
+             "approx_bytes": 9_350_798_360, "minimum_bytes": 8_800_000_000},
+            {"name": "qwen3vl_8b_ideogram_4.6_magic_prompt_lora_bf16.safetensors",
+             "folder": "loras", "alt_folders": [], "shared": False,
+             "url": "https://huggingface.co/ideogram-ai/Ideogram-4.6-dev-Comfy/resolve/main/loras/qwen3vl_8b_ideogram_4.6_magic_prompt_lora_bf16.safetensors",
+             "approx_bytes": 840_052_936, "minimum_bytes": 800_000_000},
+            {"name": "flux2-vae.safetensors", "folder": "vae",
+             "alt_folders": [], "shared": True,
+             "url": "https://huggingface.co/Comfy-Org/flux2-dev/resolve/main/split_files/vae/flux2-vae.safetensors",
+             "approx_bytes": 336_211_292, "minimum_bytes": 300_000_000},
         ],
     },
     "ai_upscale": {
@@ -11350,6 +11623,8 @@ def wallpaper_steps(supplied=None, engine="flux"):
             return 8
         if engine == "full_frame":
             return 25
+        if engine == "ideogram":
+            return 12
         return 28
     if isinstance(supplied, bool):
         raise ValueError("Steps must be a whole number, or blank for auto.")
@@ -11377,7 +11652,8 @@ def _job_worker(job_id, payload):
         # then refuses cleanly if that pack is not installed.
         requested_model = payload.get("model") or None
         if requested_model is None and payload.get("engine") in (
-                "qwen", "flux_fill", "klein9b", "krea2", "full_frame"):
+                "qwen", "flux_fill", "klein9b", "krea2", "full_frame",
+                "ideogram"):
             requested_model = default_model_key_for_engine(
                 payload["engine"])
         model = resolve_wallpaper_model(requested_model)
@@ -11404,6 +11680,10 @@ def _job_worker(job_id, payload):
             # The route decides the words; OOM Safe below reuses this
             # exact prompt and model, never a different route.
             prompt = qwen_prompt_for_variant(raw_prompt, _qwen_variant(model))
+        if model.get("engine") == "ideogram":
+            # An instruction to the editor, exactly as written; a
+            # blank prompt gets the route's own default.
+            prompt = raw_prompt.strip() or IDEOGRAM_DEFAULT_PROMPT
         if model.get("engine") == "full_frame":
             # The Edit route takes the user's words as the scene
             # instruction, exactly as written; a blank prompt gets
@@ -11438,6 +11718,12 @@ def _job_worker(job_id, payload):
                     placement_spec=placement_spec)
             if model.get("engine") == "krea2":
                 return generate_krea2_one(
+                    source, preset_key, mode, prompt, this_seed, steps,
+                    guidance, ultrawide_7680, tracker.update, model=model,
+                    cancel_event=cancel_event, state_out=state_out,
+                    placement_spec=placement_spec)
+            if model.get("engine") == "ideogram":
+                return generate_ideogram_one(
                     source, preset_key, mode, prompt, this_seed, steps,
                     guidance, ultrawide_7680, tracker.update, model=model,
                     cancel_event=cancel_event, state_out=state_out,

@@ -72,7 +72,7 @@ public static class Upscale161Tests
               && app.Contains("/png\"")
               && !app.Contains("rerun.NeedsImage && _input == null)\n        {\n            try")
               && dialogs.Contains("pre-1.6.1") && dialogs.Contains("Reset queue")
-              && Logic.Version == "2.4.1",
+              && Logic.Version == "2.5.0",
               "1.6.1 identify guard, Rerun parent/original, card, Models, Help, version");
     }
 }

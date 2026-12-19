@@ -1,6 +1,6 @@
-# PanGen 2.4.1
+# PanGen 2.5.0
 
-Version 2.4.1.
+Version 2.5.0.
 
 One local workspace to **edit, create, extend, paint an area, AI-upscale,
 remove a background, and batch-generate** images on your own PC through
@@ -15,13 +15,15 @@ It is **not literally Gemini**. These are smaller local models:
 painted-mask editor, **RealESRGAN / Remacri** for AI upscale, and
 **BiRefNet-general-lite** for AI background removal. Their limits are
 labelled in the app instead of hidden. Wallpaper generation itself has
-five engines to pick from — Qwen, FLUX.1 Fill (single-pass),
+six engines to pick from — Qwen, FLUX.1 Fill (single-pass),
 **FLUX.2 Klein 9B** (single-pass, 16 GB, its own model pack below),
 **Krea 2** (single-pass, 16 GB, a community outpaint LoRA on Krea 2
 Turbo, its own model pack below) and **Full-frame** (Qwen Edit
 regenerates the whole picture in one pass, Gemini-style — the one
 engine that does not composite your original back; it runs on the
-Qwen Edit model you already have, no extra pack).
+Qwen Edit model you already have, no extra pack) and **Ideogram 4.6
+dev** (precise-edit extension, 16 GB, its own gated model pack
+below; the text encoder runs on CPU on 16 GB).
 
 ## How to use
 

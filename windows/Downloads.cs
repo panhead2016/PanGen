@@ -32,6 +32,7 @@ public static class Catalog
     public const string FluxLicenceUrl = "https://huggingface.co/black-forest-labs/FLUX.1-Fill-dev";
     public const string Klein9BLicenceUrl = "https://huggingface.co/black-forest-labs/FLUX.2-klein-9B";
     public const string Krea2LicenceUrl = "https://huggingface.co/krea/Krea-2-Turbo";
+    public const string IdeogramLicenceUrl = "https://huggingface.co/ideogram-ai/Ideogram-4.6-dev-Comfy";
 
     // The generative packs' URLs and destinations are exactly those in
     // install.ps1, so a folder set up by either installer is recognised by
@@ -108,6 +109,21 @@ public static class Catalog
                 M("vae", "qwen_image_vae.safetensors"), 240_000_000L);
             Add("https://huggingface.co/yijunwang2/krea2-outpaint/resolve/main/krea2_outpaint_rank32.safetensors",
                 M("loras", "krea2_outpaint_rank32.safetensors"), 200_000_000L);
+        }
+        if (set.Contains(Pack.Ideogram))
+        {
+            // The Wallpaper engine pack (2.5.0): Ideogram's gated
+            // int8 backbone + Magic Prompt LoRA, Comfy-Org's
+            // Qwen3-VL encoder (same destination the Qwen packs
+            // fill) and the shared FLUX.2 VAE.
+            Add("https://huggingface.co/ideogram-ai/Ideogram-4.6-dev-Comfy/resolve/main/diffusion_models/ideogram_4.6_int8_convrot.safetensors",
+                M("diffusion_models", "ideogram_4.6_int8_convrot.safetensors"), 9_100_000_000L);
+            Add("https://huggingface.co/Comfy-Org/Qwen3-VL/resolve/main/text_encoders/qwen3vl_8b_int8_convrot.safetensors",
+                M("text_encoders", "qwen3vl_8b_int8_convrot.safetensors"), 8_800_000_000L);
+            Add("https://huggingface.co/ideogram-ai/Ideogram-4.6-dev-Comfy/resolve/main/loras/qwen3vl_8b_ideogram_4.6_magic_prompt_lora_bf16.safetensors",
+                M("loras", "qwen3vl_8b_ideogram_4.6_magic_prompt_lora_bf16.safetensors"), 800_000_000L);
+            Add("https://huggingface.co/Comfy-Org/flux2-dev/resolve/main/split_files/vae/flux2-vae.safetensors",
+                M("vae", "flux2-vae.safetensors"), 300_000_000L);
         }
         if (set.Any(Logic.IsQwen))
         {

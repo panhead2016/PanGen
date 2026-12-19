@@ -14,7 +14,8 @@ A panhead2016 production from Panhead Industries. All rights reserved, and sever
 - **2.3.0** adds a fourth Wallpaper engine (Krea 2, single-pass, community outpaint LoRA) beside the other three.
 - **2.4.0** adds a fifth Wallpaper engine (Full-frame, Gemini-style whole-picture regeneration on Qwen Edit) — the one engine that does not composite the original back.
 - **2.4.1** fixes staged-pass join banding on fine grain in the Qwen route.
-- These notes end at **PanGen 2.4.1**.
+- **2.5.0** adds a sixth Wallpaper engine (Ideogram 4.6 dev, precise-edit).
+- These notes end at **PanGen 2.5.0**.
 
 Model weights have always downloaded separately rather than being bundled with the program. Outputs are PNG.
 
@@ -786,5 +787,21 @@ A patch release: a bug fix, no new engine. The auto-updater offers it to 2.4.0 i
 
 ### Honest limits
 - This treats the texture-energy step at the join. It cannot make two stages invent the *same* scene: a pattern the model draws at a different scale, or a faint pattern it amplifies into splotches over a large empty area, is model behaviour no composite can undo — a descriptive whole-scene prompt and another seed remain the tools there, and the other engines are unaffected either way.
+
+© Panhead Industries. All rights reserved, and several lefts too. No pans were harmed. Third-party models and software remain their owners', under their own licences.
+
+## 2.5.0 — Ideogram 4.6 dev joins Wallpaper as a sixth engine
+**December 19, 2026**
+
+A minor release: a new generation engine is a major feature. The auto-updater offers it to 2.4.1 installs.
+
+### Added
+- **A sixth Engine choice in the Wallpaper composer: Ideogram 4.6**, beside Qwen (the default, behaviour unchanged), FLUX Fill, FLUX.2 Klein 9B, Krea 2 and Full-frame. Ideogram 4.6 dev is Ideogram's open-weight precise-editing model (9.3B, released December 9, 2026). The photo is placed on the target canvas with the current Placement setting (Whole photo or Large subject), your prompt goes in as the edit instruction (a blank prompt sends a built-in default: extend the scene, keep the person and everything already in the picture exactly as they are), Ideogram's Magic Prompt expands it into the structured caption the model was trained on, and **one 12-step pass with no CFG** regenerates the frame on ComfyUI's official Ideogram 4.6 edit template (Ideogram 4 Scheduler, mu 1.25, std 2.25, alpha 0.25). Afterwards PanGen composites your original photo back pixel-real, the same guarantee as Qwen, Fill, Klein 9B and Krea 2 — History Details names the engine ("Ideogram 4.6 dev — precise-edit extension") and the stored generation state has the Fill route's shape, so the exact-7680×2160 upscale ride-along works identically. Full parity otherwise: every Wallpaper size, both placements, Attempts, batch, Also make and the trio button, presets.
+- **Why not Ideogram's Snapback node?** The official template restores unchanged pixels from the reference image — but in PanGen the reference is the padded canvas, so Snapback would faithfully restore the padding. PanGen's own composite is the honest guarantee here, and it is stronger for the photo region: exact original pixels, not a change-threshold decision.
+- **A new model pack: "Ideogram 4.6 Wallpaper"** — tick it in Setup or in the app's Models panel. It is the int8 diffusion backbone (about 9.6 GB) and Magic Prompt LoRA (about 0.84 GB) from Ideogram's gated Comfy repo, the Qwen3-VL 8B int8 text encoder (about 9.35 GB — the same file the Qwen pack installs, downloaded once), and the FLUX.2 VAE (shared with the Klein packs). **The pack is 16 GB cards only**, and there is a speed cost stated plainly: ComfyUI positions the int8 pair (backbone + encoder, about 18.9 GB of weights) for 24 GB cards, so on a 16 GB card PanGen loads the text encoder on the CPU — the Magic Prompt rewrite and caption encoding run there and the start of each generation is slower than the other engines, while the 12 sampling steps run on the GPU. Ideogram 4.6 is under the **Ideogram 4.6 Non-Commercial License** — the pack carries a licence box that is never ticked for you, and because the official repo is gated, accept the terms on its Hugging Face page first; if a download is refused there, placing the files in the ComfyUI models folders by hand works too — PanGen judges a pack by the files on disk.
+
+### Unchanged
+- The Qwen, FLUX Fill, Klein 9B, Krea 2 and Full-frame routes are untouched: same passes, same prompts, same defaults.
+- Which engine makes the prettiest wallpaper is a GPU question: this release is verified in the app's tests and UI, and the A/B on real generations is yours to call. One honest note: the headline edit-leaderboard score belongs to Ideogram's hosted 4.6 with extra systems that are not in the open weights — the dev model here will differ from that.
 
 © Panhead Industries. All rights reserved, and several lefts too. No pans were harmed. Third-party models and software remain their owners', under their own licences.

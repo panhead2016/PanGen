@@ -55,6 +55,8 @@ public sealed class InstallerForm : Form
         "I accepted the FLUX Non-Commercial License for FLUX.2 Klein 9B on the official Hugging Face page — non-commercial use only.");
     private readonly CheckBox _krea2Licence = Theme.Check(
         "I understand Krea 2 is under the Krea Community License and have read its terms on the official page.");
+    private readonly CheckBox _ideogramLicence = Theme.Check(
+        "I accepted the Ideogram 4.6 Non-Commercial License on the official Hugging Face page.");
     private readonly CheckBox _upscaleLicence = Theme.Check(
         "I understand the Remacri upscaler is CC BY-NC-SA 4.0 — personal, non-commercial use only.\r\n" +
         "(The other upscaler, RealESRGAN, is BSD-3-Clause and has no such restriction.)");
@@ -322,7 +324,7 @@ public sealed class InstallerForm : Form
             _packsTouched = true;
             foreach (var c in _packs.Values) { c.Enabled = true; c.Checked = true; }
             RefreshTotal();
-            var licence = new[] { _fluxLicence, _qwenLicence, _klein9bLicence, _krea2Licence, _upscaleLicence }
+            var licence = new[] { _fluxLicence, _qwenLicence, _klein9bLicence, _krea2Licence, _ideogramLicence, _upscaleLicence }
                 .FirstOrDefault(c => c.Visible && !c.Checked);
             if (licence != null)
             {
@@ -354,6 +356,8 @@ public sealed class InstallerForm : Form
                               "A third way to extend wallpapers: one pass over the whole canvas on ComfyUI's official outpainting template, original photo composited back. FLUX Non-Commercial License (non-commercial).");
         PackBox(Pack.Krea2, "Krea 2 Wallpaper (community outpaint LoRA) — Wallpaper engine, 16 GB only   ·   ~19.2 GB\r\n" +
                             "A fourth way to extend wallpapers: Krea 2 Turbo with the community krea2-outpaint LoRA (registered outpainting), original photo composited back. A young community adapter, not an official Krea route. Krea Community License.");
+        PackBox(Pack.Ideogram, "Ideogram 4.6 Wallpaper — Wallpaper engine, 16 GB only   ·   ~19.1 GB\r\n" +
+                               "A sixth way to extend wallpapers: Ideogram's precise-editing model, one 12-step pass, original photo composited back. The text encoder runs on CPU on 16 GB, so it starts slower. Ideogram 4.6 Non-Commercial License (gated).");
         PackBox(Pack.FillQ6, "FLUX.1 Fill Q6_K — required for masked/brush edits (16 GB; may spill on 12 GB)   ·   9.9 GB + shared ~5.7 GB\r\n" +
                              "Repaint just the masked area; also the FLUX wallpaper fallback. Qwen can't do masked edits.");
         PackBox(Pack.FillQ8, "FLUX.1 Fill Q8_0 — optional   ·   12.7 GB\r\n" +
@@ -384,6 +388,7 @@ public sealed class InstallerForm : Form
         Add(_qwenLicence);
         Add(_klein9bLicence);
         Add(_krea2Licence);
+        Add(_ideogramLicence);
         Add(_upscaleLicence);
 
         Add(Theme.Label("Shortcuts", 11f, bold: true));
@@ -432,6 +437,8 @@ public sealed class InstallerForm : Form
         if (profile != "16gb") _packs[Pack.Klein9B].Checked = false;
         _packs[Pack.Krea2].Enabled = profile == "16gb"; // Krea 2 Turbo int8 alone exceeds a 12 GB card
         if (profile != "16gb") _packs[Pack.Krea2].Checked = false;
+        _packs[Pack.Ideogram].Enabled = profile == "16gb"; // int8 pair is a 24 GB set; CPU encoder on 16 GB
+        if (profile != "16gb") _packs[Pack.Ideogram].Checked = false;
         _packs[Pack.QwenEdit].Enabled = profile == "12gb";
         if (profile != "12gb") _packs[Pack.QwenEdit].Checked = false;
         // Q8 below 16 GB is a spill with a download attached; the
@@ -510,13 +517,15 @@ public sealed class InstallerForm : Form
         bool fill = sel.Any(Logic.IsFill), qwen = sel.Any(Logic.IsQwen);
         bool klein9b = sel.Contains(Pack.Klein9B);
         bool krea2 = sel.Contains(Pack.Krea2);
+        bool ideogram = sel.Contains(Pack.Ideogram);
         bool upscale = Logic.RequiresUpscaleLicence(sel);
-        _licenceHead.Visible = fill || qwen || klein9b || krea2 || upscale;
+        _licenceHead.Visible = fill || qwen || klein9b || krea2 || ideogram || upscale;
         _fluxLicence.Visible = fill;
         _fluxRow.Visible = fill;
         _qwenLicence.Visible = qwen;
         _klein9bLicence.Visible = klein9b;
         _krea2Licence.Visible = krea2;
+        _ideogramLicence.Visible = ideogram;
         _upscaleLicence.Visible = upscale;
         _total.Text = sel.Count == 0
             ? "Tick at least one model pack."
@@ -664,6 +673,14 @@ public sealed class InstallerForm : Form
                                   "page, then tick the box — or untick Krea 2.",
                 Text, MessageBoxButtons.OK, MessageBoxIcon.Information);
             _options.ScrollControlIntoView(_krea2Licence);
+            return;
+        }
+        if (sel.Contains(Pack.Ideogram) && !_ideogramLicence.Checked)
+        {
+            MessageBox.Show(this, "Ideogram 4.6 is gated under its Non-Commercial License. Accept the terms " +
+                                  "on its official Hugging Face page, then tick the box — or untick Ideogram 4.6.",
+                Text, MessageBoxButtons.OK, MessageBoxIcon.Information);
+            _options.ScrollControlIntoView(_ideogramLicence);
             return;
         }
         if (Logic.RequiresUpscaleLicence(sel) && !_upscaleLicence.Checked)

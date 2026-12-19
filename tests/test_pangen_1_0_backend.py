@@ -62,9 +62,9 @@ class TempDirs:
 
 class RouteContractTests(TempDirs, unittest.TestCase):
     def test_version_order_labels_fields_and_profiles(self):
-        self.assertEqual(w.VERSION, "2.4.1")
+        self.assertEqual(w.VERSION, "2.5.0")
         self.assertEqual(w.WALLPAPER_MODEL_ORDER["16gb"],
-                         QWEN_KEYS + ("q6_k", "q8_0", "q3_k_s", "klein_9b", "krea2_turbo", "qwen_full_frame"))
+                         QWEN_KEYS + ("q6_k", "q8_0", "q3_k_s", "klein_9b", "krea2_turbo", "qwen_full_frame", "ideogram_46"))
         self.assertEqual(w.WALLPAPER_MODEL_ORDER["12gb"], ("q3_k_s", "q6_k", "qwen_full_frame"))
         self.assertEqual(w.WALLPAPER_MODEL_ORDER["8gb"],
                          ("q3_k_s", "q6_k", "q8_0"))
@@ -284,7 +284,7 @@ class ModelStateTests(TempDirs, unittest.TestCase):
             self.assertNotRegex(text,r'"[^"\n]*\$[A-Za-z_][A-Za-z0-9_]*:')
         comfy,cfg=self.cfg(); install_pack(comfy,"qwen_outpaint",only={w.QWEN_FILES["lora"]})
         status=w.model_packs_status(comfy,profile="16gb")
-        self.assertEqual(status["version"],"2.4.1")
+        self.assertEqual(status["version"],"2.5.0")
         self.assertGreater(status["disk_total"],0); self.assertEqual(status["disk_free"],status["disk_free_bytes"])
         self.assertGreater(status["present_bytes"],0)
         self.assertGreater(next(p for p in status["packs"] if p["key"]=="qwen_outpaint")["present_bytes"],0)
@@ -339,7 +339,7 @@ class WorkerTests(TempDirs, unittest.TestCase):
             result=w.JOBS[job]["results"][0]
             self.assertIn(model["filename_token"],result["file"])
             sidecar=json.loads(w._sidecar_file(result["result_id"]).read_text())
-            self.assertEqual((sidecar["version"],sidecar["model_key"],sidecar["passes"]),("2.4.1",key,1))
+            self.assertEqual((sidecar["version"],sidecar["model_key"],sidecar["passes"]),("2.5.0",key,1))
             entry=next(e for e in w.load_history() if e["file"]==result["file"])
             self.assertEqual(entry["settings"]["model"],key); self.assertEqual(entry["settings"]["seed"],0)
             self.assertEqual(entry["prompt"],"  whole picture  ")
@@ -437,7 +437,7 @@ class HistoryImageTests(TempDirs, unittest.TestCase):
             "prompt_route":"training","prompt_sent":"sent","passes":1,"seed":0},
             {"prompt":"mine","settings":{"action":"extend"}},data)
         entries=w.load_history(data,out); self.assertEqual(len(entries),5000)
-        self.assertEqual(entries[0]["version"],"2.4.1"); self.assertEqual(entries[-1]["id"],"4998")
+        self.assertEqual(entries[0]["version"],"2.5.0"); self.assertEqual(entries[-1]["id"],"4998")
         self.assertNotIn("version",entries[-1])
         corrupt=b"{broken"; (data/"history.json").write_bytes(corrupt)
         self.assertEqual(w.load_history(data,out),[])
@@ -516,15 +516,15 @@ class HttpTests(TempDirs, unittest.TestCase):
 
     def test_version_health_origin_host_and_bad_posts(self):
         call,config,root=self.server()
-        self.assertEqual(call("/")[2]["version"],"2.4.1")
+        self.assertEqual(call("/")[2]["version"],"2.5.0")
         health=call("/health")[2]
         self.assertEqual((health["version"],health["profile"],health["config_changed"]),
-                         ("2.4.1",w.ACTIVE_PROFILE,False))
+                         ("2.5.0",w.ACTIVE_PROFILE,False))
         self.assertEqual(health["config_fingerprint"],health["startup_config_fingerprint"])
         config["comfy_dir"]="/changed"
         health=call("/health")[2]; self.assertTrue(health["config_changed"])
         self.assertNotEqual(health["current_config_fingerprint"],health["startup_config_fingerprint"])
-        self.assertEqual(call("/ui-info")[2]["version"],"2.4.1")
+        self.assertEqual(call("/ui-info")[2]["version"],"2.5.0")
         self.assertEqual(call("/",headers={"Origin":"https://evil.example"})[0],403)
         self.assertEqual(call("/",headers={"Origin":"null"})[0],403)
         self.assertEqual(call("/",headers={"Origin":"http://127.0.0.1:8765"})[0],200)
