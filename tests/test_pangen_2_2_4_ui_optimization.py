@@ -29,8 +29,8 @@ def read(rel):
 
 class UiOptimizationTests(unittest.TestCase):
     def test_version(self):
-        self.assertEqual(w.VERSION, "2.2.6")
-        self.assertIn('Version = "2.2.6"', read("windows/Logic.cs"))
+        self.assertEqual(w.VERSION, "2.2.7")
+        self.assertIn('Version = "2.2.7"', read("windows/Logic.cs"))
 
     def test_restore_window_is_pure_logic(self):
         logic = read("windows/NativeLogic.cs")

@@ -1066,18 +1066,18 @@ Check(Logic.ChooseInstallDir("exe", true, "old", true, "new", true) == "exe"
           "rerun controls: prompt and seed filled, Generate sticky and named, picker, batch warning, running and finished messages");
     // PanGen 1.5: one version, everywhere, and no development-build
     // name in user-facing copy.  Metadata and deliverables pinned.
-    Check(Logic.Version == "2.2.6" && Logic.DisplayName == "PanGen 2.2.6"
-          && Logic.SetupFileName == "PanGen-Setup-2.2.6.exe"
-          && csproj.Contains("<AssemblyVersion>2.2.6</AssemblyVersion>")
-          && csproj.Contains("<FileVersion>2.2.6</FileVersion>")
-          && csproj.Contains("<InformationalVersion>2.2.6</InformationalVersion>")
+    Check(Logic.Version == "2.2.7" && Logic.DisplayName == "PanGen 2.2.7"
+          && Logic.SetupFileName == "PanGen-Setup-2.2.7.exe"
+          && csproj.Contains("<AssemblyVersion>2.2.7</AssemblyVersion>")
+          && csproj.Contains("<FileVersion>2.2.7</FileVersion>")
+          && csproj.Contains("<InformationalVersion>2.2.7</InformationalVersion>")
           && src.Contains("Text = Logic.AppName;")
           && src.Contains("Logic.AppName + \" Setup\"")
           && src.Contains("Version \" + Logic.Version")
           && src.Contains("\"Uninstall \" + Logic.DisplayName")
           && src.Contains("DisplayVersion\", Logic.Version")
           && !src.Contains("PanGen v8") && !src.Contains("v8 "),
-          "PanGen 2.2.6 in window, Setup, uninstaller, Apps entry and exe metadata");
+          "PanGen 2.2.7 in window, Setup, uninstaller, Apps entry and exe metadata");
     Check(src.Contains("Panhead Industries. All rights reserved, and several lefts too.")
           && src.Contains("No pans were harmed.")
           && src.Contains("third-party models and software stay their owners'")
@@ -1230,6 +1230,7 @@ InstallDetectionTests.Run(Check);
 AutoDescribe270Tests.Run(Check);
 EmptyPrompt225Tests.Run(Check);
 PaintOverlap226Tests.Run(Check);
+Panel227Tests.Run(Check);
 QwenEditTests.Run(Check);
 Upscale161Tests.Run(Check);
 Restore162Tests.Run(Check);

@@ -386,7 +386,7 @@ static class QwenEditTests
               && installer.Contains("cfg[\"qwen_edit\"]")
               && app.Contains("freshRows")
               && app.Contains("PendingPicker")
-              && Logic.Version == "2.2.6",
+              && Logic.Version == "2.2.7",
               "Help, visible picker, Setup pack and version 1.6");
     }
 }

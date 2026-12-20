@@ -96,6 +96,7 @@ public sealed class NativeMainForm : Form
     private bool _trainingPromptDefaultMigrated;
     private bool _autoDescribe = true;
     private bool _startWithEmptyPrompt;
+    private bool _showExplanations = true;
     private JsonObject? _route;
     private string? _routeError = "Working out the route…";
     private int _routeSeq;
@@ -303,7 +304,7 @@ public sealed class NativeMainForm : Form
     private NativeModelsDialog? _warmModels;
     private string? _warmModelsJob;
     private Form? _warmSettings;
-    private (bool Animations, bool Sound, bool AutoDescribe, bool StartEmpty, string Token)? _warmSettingsState;
+    private (bool Animations, bool Sound, bool AutoDescribe, bool StartEmpty, bool ShowExpl, string Token)? _warmSettingsState;
     // Results deleted or removed from History this session, and a
     // whole-list clear: a restore still loading behind the modal
     // History dialog must never resurrect what was just removed.
@@ -335,6 +336,10 @@ public sealed class NativeMainForm : Form
         // restored prompt behaves exactly as it always has until
         // the choice is made in Settings.
         _startWithEmptyPrompt = _restored?.StartWithEmptyPrompt ?? false;
+        // Show explanations (2.2.7): default on, so the panel's
+        // Technical Detail block and Advanced notes read exactly
+        // as they always have until the choice is made in Settings.
+        _showExplanations = _restored?.ShowExplanations ?? true;
         // No state is a fresh install: the backend default needs no
         // migration.  A 1.0 state has no marker and starts false.
         _trainingPromptDefaultMigrated =
@@ -486,7 +491,7 @@ public sealed class NativeMainForm : Form
         _prompt.Text = NativeTasks.BackgroundPrompt;
         _prompt.TextChanged += (_, _) => Changed();
         _promptHost = new PanPromptHost(_prompt);
-        _useBackgroundPrompt = NativeUi.Button("Use background prompt");
+        _useBackgroundPrompt = NativeUi.Button("Default prompt");
         _useBackgroundPrompt.Click += async (_, _) =>
         {
             _prompt.Text = NativeTasks.BackgroundPrompt;
@@ -816,6 +821,15 @@ public sealed class NativeMainForm : Form
         _promptSaved = NativeUi.Button("Saved");
         _promptSaved.Click += (_, _) => _openPresets?.Invoke();
         _promptEdit = NativeUi.Button("Edit…");
+        // PanButton is AutoSize: under font metrics larger than
+        // the design's, the pair grew downward from their placed
+        // top and sat low against the card's text (panhead2016,
+        // 2026-12-20).  Prompt() places their bounds exactly --
+        // centred in the card -- so autosize has nothing to do
+        // here (2.2.7).  The Painted area prompt card is this
+        // same card, so its Saved/Done pair is covered too.
+        _promptSaved.AutoSize = false;
+        _promptEdit.AutoSize = false;
         _promptEdit.Click += (_, _) =>
         {
             _promptOpen = !_promptOpen;
@@ -1298,6 +1312,7 @@ public sealed class NativeMainForm : Form
             CompletionSound = PanMotion.Sound,
             AutoDescribe = _autoDescribe,
             StartWithEmptyPrompt = _startWithEmptyPrompt,
+            ShowExplanations = _showExplanations,
         });
     }
 
@@ -1608,7 +1623,13 @@ public sealed class NativeMainForm : Form
     {
         string slot = NativeTasks.PromptKey(task, editMode);
         string text = _taskPrompts.TryGetValue(slot, out var remembered) ? remembered : "";
-        _prompt.Text = task == "wallpaper"
+        // Start with an empty prompt (2.2.5) is a promise for the
+        // whole session (2.2.7): for that user the wallpaper
+        // prefill never fires in-session either, so a size or task
+        // switch cannot refill a box he cleared -- or never
+        // filled.  With the choice off, the prefill is exactly
+        // the designed behaviour it always was.
+        _prompt.Text = task == "wallpaper" && !_startWithEmptyPrompt
             ? NativeTasks.PrefillWallpaperPrompt(text) : text;
         _promptOpen = task != "wallpaper";
     }
@@ -1667,7 +1688,7 @@ public sealed class NativeMainForm : Form
     /// "every letter, it would jump to the 'advanced' button" -- the
     /// unconditional relayout behind that is in LayoutComposerCore).
     /// The prompt text itself is in here only as the one bit that has
-    /// geometry: whether "Use background prompt" shows under it.
+    /// geometry: whether "Default prompt" shows under it.
     /// Structural changes (a task, an image, Advanced, a resize) call
     /// LayoutComposer directly and never depend on this gate.
     private string ComposerGeometry()
@@ -2310,8 +2331,15 @@ public sealed class NativeMainForm : Form
         if (task == "wallpaper" || kind == "extend") { checks.Add(_ultra7680); checks.Add(_fallback); }
         foreach (var check in new[] { _transparent, _ultra7680, _fallback })
             check.Visible = checks.Contains(check);
-        bool also = _batch.Count > 0 && (task == "wallpaper" || kind == "extend");
-        _advancedNote.Visible = generative;
+        // Also make (2.2.7): a batch OR the one loaded photo.
+        // The section used to require a queue, which hid the
+        // trio button from the one-photo-at-a-time flow -- the
+        // flow it was wanted for.  The frames themselves are
+        // owed by the same BatchOutputs list either way (see
+        // the single-photo branch of GenerateCoreAsync).
+        bool also = (_batch.Count > 0 || _input != null)
+            && (task == "wallpaper" || kind == "extend");
+        _advancedNote.Visible = generative && _showExplanations;
         // No prompt-routing Auto on Upscale: there is no prompt there
         // to work anything out from, and the backend default is the
         // same whether this button is drawn or not.
@@ -2339,7 +2367,8 @@ public sealed class NativeMainForm : Form
                 }
                 y += D(132);
             }
-            if (generative) y += FitLabel(_advancedNote, width, 0, y) + D(28);
+            if (generative && _showExplanations)
+                y += FitLabel(_advancedNote, width, 0, y) + D(28);
             foreach (var check in checks)
             {
                 check.Width = width; ((ResponsiveCheckBox)check).FitHeight();
@@ -2353,7 +2382,8 @@ public sealed class NativeMainForm : Form
             if (also)
             {
                 y += D(18);
-                _alsoMakeLabel.Text = "ALSO MAKE FOR EACH PHOTO";
+                _alsoMakeLabel.Text = _batch.Count > 0
+                    ? "ALSO MAKE FOR EACH PHOTO" : "ALSO MAKE FOR THIS PHOTO";
                 Fixed(_alsoMakeLabel, 0, y, width, D(34));
                 y += D(50);
                 _trioButton.SetBounds(0, y, width, D(68));
@@ -2395,6 +2425,13 @@ public sealed class NativeMainForm : Form
         bool showModel = (task == "wallpaper" || kind == "extend") && _modelNote.Text != "";
         bool showEditModel = EditModelContext() != null && _editModelNote.Text != "";
         bool showBackend = _routeDetail.Text != "";
+        // Show explanations off (2.2.7): the whole Technical
+        // Detail block goes -- header, captions and every text
+        // under them -- and the panel reflows over where it
+        // stood.  The words themselves are untouched, so turning
+        // the choice back on restores the block exactly.
+        if (!_showExplanations)
+            showRoute = showSize = showModel = showEditModel = showBackend = false;
         _routeNote.Visible = showRoute;
         _sizeDetail.Visible = showSize;
         _modelNote.Visible = showModel;
@@ -3004,7 +3041,13 @@ public sealed class NativeMainForm : Form
             { _action = "edit"; _tool = s.Action; }
             if (prompt != null) _prompt.Text = prompt;
             else RestorePrompt(CurrentTask(), CurrentEditMode());
-            if (CurrentTask() == "wallpaper")
+            // The same session-long promise as RestorePrompt's
+            // (2.2.7): a settings apply never refills an
+            // empty-prompt user's box either.  Words a rerun or a
+            // resumed queue carries land above exactly as
+            // recorded, either way -- only the empty-box prefill
+            // is gated.
+            if (CurrentTask() == "wallpaper" && !_startWithEmptyPrompt)
                 _prompt.Text = NativeTasks.PrefillWallpaperPrompt(_prompt.Text);
             // This slot now holds what was applied, blank logo
             // instructions included.
@@ -5610,13 +5653,6 @@ public sealed class NativeMainForm : Form
         SetRunning(true);
         try
         {
-            var body = NativePayload.JobBody(settings, prompt,
-                action: settings.Action, batch: false, output: settings.Output,
-                imageBase64: snapshot == null ? null : Convert.ToBase64String(snapshot.Bytes),
-                maskBase64: routeKind == "mask_edit" ? ExportMask() : null,
-                sourceName: snapshot?.Name,
-                inputSize: snapshot?.Size,
-                sourceResultId: snapshot?.ResultId);
             var label = routeKind switch
             {
                 "mask_edit" => "Paint an area",
@@ -5629,10 +5665,69 @@ public sealed class NativeMainForm : Form
                 var k => char.ToUpperInvariant(k[0]) + k[1..],
             };
             AddProgressTile(label);
-            var outcome = await RunJobAsync(body, null,
-                result => AddResult(result, before, routeKind));
-            if (outcome.Status is "error" or "transient") Status(outcome.Message);
-            else if (outcome.Status == "cancelled") Status(outcome.Message);
+            // Also make on one photo (2.2.7): an Extend run with
+            // extra frames ticked owes the same frames a batch
+            // photo owes -- the size above first, then the ticked
+            // extras -- sent one job each, exactly as the batch
+            // loop sends them (BatchOutputs is the one list both
+            // paths read).  Any other run -- no ticks, or any
+            // other route -- is the one job this path has always
+            // sent, byte for byte.
+            var frames = routeKind == "extend"
+                ? NativePayload.BatchOutputs(routeKind,
+                    NativeJson.Str(_route, "preset"), settings)
+                : new List<string>();
+            JobOutcome outcome;
+            if (frames.Count > 1)
+            {
+                var results = new List<JsonObject>();
+                var failed = new List<string>();
+                string lastStatus = "done", lastMessage = "";
+                for (int i = 0; i < frames.Count; i++)
+                {
+                    if (i > 0 && _cancelCurrent) { lastStatus = "cancelled"; break; }
+                    if (i > 0)
+                        Status($"Frame {i + 1} of {frames.Count} — "
+                            + NativeCatalog.OutputLabel(frames[i]) + "…");
+                    var frameBody = NativePayload.JobBody(settings, prompt,
+                        action: settings.Action, batch: false,
+                        output: NativePayload.BatchJobOutput(routeKind, frames[i]),
+                        imageBase64: snapshot == null ? null : Convert.ToBase64String(snapshot.Bytes),
+                        maskBase64: null,
+                        sourceName: snapshot?.Name,
+                        inputSize: snapshot?.Size,
+                        sourceResultId: snapshot?.ResultId);
+                    var frameOutcome = await RunJobAsync(frameBody, null,
+                        result => { results.Add(result); AddResult(result, before, routeKind); });
+                    lastStatus = frameOutcome.Status; lastMessage = frameOutcome.Message;
+                    if (frameOutcome.Status == "cancelled") break;
+                    if (frameOutcome.Status is "error" or "transient")
+                        failed.Add($"{NativeCatalog.OutputLabel(frames[i])}: {frameOutcome.Message}");
+                }
+                outcome = new JobOutcome(
+                    failed.Count > 0 && results.Count == 0 && lastStatus != "cancelled"
+                        ? "error" : lastStatus,
+                    lastMessage, results);
+                if (failed.Count > 0 && results.Count > 0)
+                    Status($"{results.Count} frame(s) saved; {failed.Count} failed — "
+                        + string.Join(" · ", failed));
+                else if (outcome.Status is "error" or "transient") Status(outcome.Message);
+                else if (outcome.Status == "cancelled") Status(outcome.Message);
+            }
+            else
+            {
+                var body = NativePayload.JobBody(settings, prompt,
+                    action: settings.Action, batch: false, output: settings.Output,
+                    imageBase64: snapshot == null ? null : Convert.ToBase64String(snapshot.Bytes),
+                    maskBase64: routeKind == "mask_edit" ? ExportMask() : null,
+                    sourceName: snapshot?.Name,
+                    inputSize: snapshot?.Size,
+                    sourceResultId: snapshot?.ResultId);
+                outcome = await RunJobAsync(body, null,
+                    result => AddResult(result, before, routeKind));
+                if (outcome.Status is "error" or "transient") Status(outcome.Message);
+                else if (outcome.Status == "cancelled") Status(outcome.Message);
+            }
             if (rerunJob is { } finished)
                 ShowBanner(NativeRerun.FinishedText(finished.Rerun, finished.Summary,
                     outcome.Status,
@@ -5995,7 +6090,7 @@ public sealed class NativeMainForm : Form
         // token can only change inside this dialog, so a mismatch
         // means a stale build and a fresh one is made instead.
         var state = (PanMotion.Enabled, PanMotion.Sound, _autoDescribe,
-            _startWithEmptyPrompt, HfTokenStore.Load(_root) ?? "");
+            _startWithEmptyPrompt, _showExplanations, HfTokenStore.Load(_root) ?? "");
         Form d;
         if (_warmSettings != null && _warmSettingsState == state)
         {
@@ -6013,7 +6108,9 @@ public sealed class NativeMainForm : Form
         using (d) d.ShowDialog(this);
         // The prompt card names an empty box after the auto-describe
         // choice (2.2.5); if it changed in there, the card behind
-        // the dialog must say the new thing when it closes.
+        // the dialog must say the new thing when it closes.  The
+        // same re-layout applies the Show explanations choice
+        // (2.2.7) to the panel behind the dialog.
         LayoutComposer();
     }
 
@@ -6025,12 +6122,13 @@ public sealed class NativeMainForm : Form
     {
         var d = new Form();
         _warmSettingsState = (PanMotion.Enabled, PanMotion.Sound, _autoDescribe,
-            _startWithEmptyPrompt, HfTokenStore.Load(_root) ?? "");
-        NativeUi.StyleDialog(d, "Settings", 520, 900);
+            _startWithEmptyPrompt, _showExplanations, HfTokenStore.Load(_root) ?? "");
+        NativeUi.StyleDialog(d, "Settings", 520, 960);
         var anim = new PanToggle("Animations") { On = PanMotion.Enabled };
         var sound = new PanToggle("Completion sound") { On = PanMotion.Sound };
         var autoDesc = new PanToggle("Auto-describe empty prompts") { On = _autoDescribe };
         var emptyPrompt = new PanToggle("Start with an empty prompt") { On = _startWithEmptyPrompt };
+        var showExpl = new PanToggle("Show explanations") { On = _showExplanations };
         var adLabel = NativeUi.Text("Auto-describe (on by default): when a Wallpaper prompt box is left empty, PanGen describes the photo itself — on this PC only, with the Qwen3-VL model from the Qwen or Ideogram pack — and uses that whole-picture description as the prompt, so an empty box still extends the scene properly. The description is saved as the job's prompt, labelled auto-described, ready to read, edit and rerun. A prompt you type is never replaced. Turn this off to keep the old empty-prompt behaviour.", 9.5f, muted: true);
         var hfLabel = NativeUi.Text("Hugging Face token — needed for licence-gated model packs (FLUX.2 Klein 9B, Ideogram 4.6): Hugging Face refuses those downloads until you accept the terms on the pack's official page and PanGen can sign in. Paste a read token (huggingface.co → Settings → Access Tokens). It is stored only in this PanGen folder and sent only to huggingface.co.", 9.5f, muted: true);
         var hfToken = NativeUi.Box();
@@ -6038,14 +6136,14 @@ public sealed class NativeMainForm : Form
         hfToken.PlaceholderText = "hf_…";
         var checkUpdates = NativeUi.Button("Check for updates");
         var updateStatus = NativeUi.Text("", 9.5f, muted: true);
-        var note = NativeUi.Text("Animations: the Complete! banner fades out; hover and press change colour only, nothing moves. Sound: a little sizzle when an image finishes (on by default). Start with an empty prompt: the prompt box opens empty each launch instead of restoring the words you left in it. Output folder is in the toolbar; models and storage are under Models.", 9.5f, muted: true);
+        var note = NativeUi.Text("Animations: the Complete! banner fades out; hover and press change colour only, nothing moves. Sound: a little sizzle when an image finishes (on by default). Start with an empty prompt: the prompt box opens empty each launch instead of restoring the words you left in it. Show explanations: the panel's Technical Detail block and the Advanced notes; turn it off and the panel is controls only. Output folder is in the toolbar; models and storage are under Models.", 9.5f, muted: true);
         var close = NativeUi.Button("Done", primary: true);
         close.Click += (_, _) =>
         {
             HfTokenStore.Save(_root, hfToken.Text);
             d.Close();
         };
-        d.Controls.AddRange(new Control[] { anim, sound, autoDesc, emptyPrompt, adLabel, hfLabel, hfToken, checkUpdates, updateStatus, note, close });
+        d.Controls.AddRange(new Control[] { anim, sound, autoDesc, emptyPrompt, showExpl, adLabel, hfLabel, hfToken, checkUpdates, updateStatus, note, close });
         void Layout()
         {
             // Measured at the real DPI: fixed 96-DPI boxes clipped
@@ -6059,6 +6157,8 @@ public sealed class NativeMainForm : Form
             autoDesc.SetBounds(m, y, Math.Min(w, Ui.Px(d, 420)), Ui.Px(d, 52));
             y += Ui.Px(d, 64);
             emptyPrompt.SetBounds(m, y, Math.Min(w, Ui.Px(d, 420)), Ui.Px(d, 52));
+            y += Ui.Px(d, 64);
+            showExpl.SetBounds(m, y, Math.Min(w, Ui.Px(d, 420)), Ui.Px(d, 52));
             y += Ui.Px(d, 64);
             y += FitLabel(adLabel, w, m, y) + Ui.Px(d, 10);
             y += FitLabel(hfLabel, w, m, y) + Ui.Px(d, 6);
@@ -6086,6 +6186,11 @@ public sealed class NativeMainForm : Form
         emptyPrompt.OnChanged += (_, _) =>
         {
             _startWithEmptyPrompt = emptyPrompt.On;
+            ScheduleUiState();
+        };
+        showExpl.OnChanged += (_, _) =>
+        {
+            _showExplanations = showExpl.On;
             ScheduleUiState();
         };
         // The same check the launch makes and About asks for, on the

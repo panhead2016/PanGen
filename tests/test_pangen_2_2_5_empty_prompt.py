@@ -29,8 +29,8 @@ def read(rel):
 
 class EmptyPrompt225Tests(unittest.TestCase):
     def test_version(self):
-        self.assertEqual(w.VERSION, "2.2.6")
-        self.assertIn('Version = "2.2.6"', read("windows/Logic.cs"))
+        self.assertEqual(w.VERSION, "2.2.7")
+        self.assertIn('Version = "2.2.7"', read("windows/Logic.cs"))
 
     def test_toggle_lives_in_ui_state(self):
         logic = read("windows/NativeLogic.cs")
@@ -46,7 +46,7 @@ class EmptyPrompt225Tests(unittest.TestCase):
         # The warm-Settings state records it too, in both places
         # that build the tuple (ShowSettings and the builder).
         self.assertEqual(
-            app.count("_startWithEmptyPrompt, HfTokenStore.Load(_root)"), 2)
+            app.count("_startWithEmptyPrompt, _showExplanations, HfTokenStore.Load(_root)"), 2)
 
     def test_launch_restore_honours_toggle(self):
         app = read("windows/NativeApp.cs")

@@ -3158,6 +3158,12 @@ public sealed class NativeUiState
     /// backend reads it, so ui-state is its only home (unlike
     /// AutoDescribe, which the backend reads from its own file).
     public bool? StartWithEmptyPrompt { get; set; }
+    /// Show explanations (2.2.7): null in an older file means
+    /// the default, on -- the panel's Technical Detail block and
+    /// Advanced notes read exactly as they always have until the
+    /// choice is made in Settings.  The window's choice only;
+    /// ui-state is its only home, like StartWithEmptyPrompt.
+    public bool? ShowExplanations { get; set; }
     // A pre-removal file may carry a "BestQuality" bool.  It is
     // deliberately not a property here, so loading ignores it and
     // the next save drops it: that toggle only ever set the very

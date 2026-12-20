@@ -20,7 +20,8 @@ A panhead2016 production from Panhead Industries. All rights reserved, and sever
 - **2.2.4** is a pure UI optimization pass: nothing visual or behavioural changes. A History restore builds only the results the window can show (the rest are built as scrolling nears them, their grid slots reserved from the first frame), picture wells resample once per size instead of once per repaint, tile hover checks coalesce, the progress stripe ticks at 4 Hz at the same travel speed, the results scrollbar repaints only its own strip, and the History, Models and Settings dialogs are built on their buttons' first hover so the click only shows them.
 - **2.2.5** fixes the renumber crossover for real: version comparisons (the Setup folder verdict and the updater) are renumber-aware, so an install from the old numbering (2.7.2 and friends) is updated, not refused as a downgrade; a refused Install button now looks disabled and the refusal is repeated beside the buttons. It also adds a Settings toggle, "Start with an empty prompt" (off by default): on, the prompt box opens empty each launch instead of restoring the words left in it. And it stops calling an empty prompt box "No prompt yet": on Wallpaper with auto-describe on, the card now says the captioner will write the prompt, and anything else is plainly "Empty".
 - **2.2.6** fixes the model tiles painting over the panel in Edit: the Wallpaper engine tiles (and the image row's buttons) now hide on every task that does not place them, instead of staying visible at their Wallpaper position across the Options fields and the Generate button.
-- These notes end at **PanGen 2.2.6**.
+- **2.2.7** brings the Also make trio to one photo, adds a Show explanations choice, renames a button honestly, keeps an empty prompt empty, and centres the prompt card's buttons: the "iPhone + iPad + Ultrawide" trio and its checkboxes now show for a single loaded photo too, not just a batch, and the extra frames ride that photo's Generate; Settings gains "Show explanations" (on by default), which hides the Technical Detail block and the Advanced notes when off — controls only, nothing else moves; the button that loads the built-in default prompt says "Default prompt" now, not "Use background prompt"; "Start with an empty prompt" now holds for the whole session instead of only at launch, so size and task switches no longer refill the box; and the prompt card's Saved/Edit… buttons keep their centred place instead of drifting low.
+- These notes end at **PanGen 2.2.7**.
 
 Model weights have always downloaded separately rather than being bundled with the program. Outputs are PNG.
 
@@ -929,6 +930,25 @@ A patch release. Its headline is a fix: the December renumber's crossover instal
 
 ### Changed
 - **An empty prompt box is named for what happens next.** The card used to call an empty box "No prompt yet", which is not true when auto-describe is on: the box is empty, but the job is not prompt-less — the captioner writes the prompt at generation. On Wallpaper with auto-describe on, the card now reads "Empty — auto-describe will write the prompt"; anywhere auto-describe cannot apply (off, or a task it never runs for) it reads plainly "Empty". The "Edit… to write one" line under it is unchanged, and changing the auto-describe toggle in Settings re-lays the card out when the dialog closes, so the name follows the choice. The Settings dialog is a little taller to fit the new toggle.
+
+© Panhead Industries. All rights reserved, and several lefts too. No pans were harmed. Third-party models and software remain their owners', under their own licences.
+
+## 2.2.7 — One photo gets the trio, and the panel loses its lectures
+
+**December 20, 2026**
+
+A patch release: five small left-panel changes, all asked for the same morning.
+
+### Added
+- **Also make works on one photo.** The "Also make for each photo" section — the **iPhone + iPad + Ultrawide** button and the extra-frame checkboxes under it — only appeared when a batch queue was loaded, so the trio was invisible in the one-photo-at-a-time flow it was wanted for. It now appears whenever the Wallpaper task has a photo to work on: a queue, or the one loaded photo (headed "ALSO MAKE FOR THIS PHOTO"). The trio button works as it always has — iPhone becomes the size, iPad and Ultrawide are ticked — and a single Extend run with extra frames ticked now sends those frames as their own jobs, one per frame, off the same frame list the batch path uses, so one photo comes back in all three sizes from one Generate. Batch behaviour is unchanged, and a run with nothing ticked sends exactly the one job it always sent.
+- **"Show explanations" in Settings** (on by default, so nothing changes until it is turned off). Off, the panel's whole **Technical Detail** block — Route, Size and steps, Model, Backend — and the note paragraphs under **Advanced** (the auto-steps list, the fixed Edit steps, the guidance note) are simply not placed, and the panel reflows over where they stood. Every control stays: the Steps and FLUX Fill guidance fields, both Advanced checkboxes with their full label text, the Auto button, and every line that reports live state. The words are not deleted either — turning the choice back on restores the block exactly as it was.
+
+### Changed
+- **The "Use background prompt" button is now "Default prompt".** All it has ever done is put the built-in default prompt into the box; it is labelled for what it does now, the same honesty 2.2.5 brought to the empty box's name. The prompt it loads is unchanged.
+
+### Fixed
+- **An empty prompt stays empty for the whole session.** 2.2.5's "Start with an empty prompt" only held at launch: switching size or task later ran the paths that prefill an empty Wallpaper box with the default prompt, and the words were back. For anyone with the choice on, the prefill no longer fires in-session at all — the box stays as empty as it opened until words are typed, pasted, or restored on purpose. With the choice off, the prefill behaves exactly as it always has.
+- **The prompt card's buttons sit centred again.** The Saved and Edit… buttons (Saved and Done on the Painted area prompt card — the same card) could drift low against the card's text under larger font metrics, growing downward from where they were placed. They now keep their placed bounds — centred in the card — on any system.
 
 © Panhead Industries. All rights reserved, and several lefts too. No pans were harmed. Third-party models and software remain their owners', under their own licences.
 
