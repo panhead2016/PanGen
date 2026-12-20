@@ -361,6 +361,11 @@ public sealed class PanScrollPanel : BufferedPanel
     private bool _dragging;
     private int _dragOffset;
 
+    /// The custom-bar offset actually changed (2.2.4): the one
+    /// signal a lazy content builder needs, raised once per real
+    /// move, never per layout pass.
+    public event EventHandler? Scrolled;
+
     public void UseCustomBar()
     {
         _custom = true;
@@ -386,9 +391,28 @@ public sealed class PanScrollPanel : BufferedPanel
                 LayoutLogic.ClampScroll(y, ContentHeight, ClientSize.Height));
             return;
         }
-        _y = LayoutLogic.ClampScroll(y, ContentHeight, ClientSize.Height);
+        int next = LayoutLogic.ClampScroll(y, ContentHeight, ClientSize.Height);
+        bool moved = next != _y;
+        _y = next;
         if (Controls.Count > 0 && Controls[0].Top != -_y) Controls[0].Top = -_y;
-        Invalidate();
+        // Moving the content child repaints what it uncovers by
+        // itself; the panel's own paint is only the thumb in the
+        // right margin, so only that strip is invalidated here
+        // (2.2.4) -- a whole-panel invalidate per wheel notch was
+        // repaint work no pixel ever showed.
+        if (moved)
+        {
+            InvalidateBar();
+            Scrolled?.Invoke(this, EventArgs.Empty);
+        }
+    }
+
+    /// The custom bar's strip: the only part of this panel the
+    /// panel itself paints (its content child covers the rest).
+    private void InvalidateBar()
+    {
+        int strip = Ui.Px(this, 14);
+        Invalidate(new Rectangle(Math.Max(0, Width - strip), 0, strip, Height));
     }
 
     /// Make the scrollbar match the content just laid out, keeping
@@ -398,6 +422,10 @@ public sealed class PanScrollPanel : BufferedPanel
     {
         if (!_custom && IsHandleCreated && !IsDisposed) PerformLayout();
         ScrollTo(y);
+        // A content-height change resizes the thumb even when the
+        // offset stands still; ScrollTo alone would leave the old
+        // thumb painted.
+        if (_custom) InvalidateBar();
     }
 
     internal bool Wheel(int delta)

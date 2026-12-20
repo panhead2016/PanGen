@@ -282,7 +282,7 @@ public static class Restore162Tests
         string panels = File.ReadAllText(Path.Combine(root, "windows", "NativePanels.cs"));
         Check(restore.Contains("_removedResults.Contains")
               && restore.Contains("_historyCleared")
-              && restore.Contains("dropped.Parts.Card.Dispose()")
+              && restore.Contains("b.Parts.Card.Dispose()")
               && restore.Contains("History restore skipped a card")
               && app.Contains("doomed.Count == 0 && string.IsNullOrWhiteSpace(historyId)")
               && app.Contains("is { Length: > 0 } transparent")

@@ -351,6 +351,21 @@ public sealed class NativeImagePreview : Control
 {
     private Bitmap? _image;
     private bool _transparent;
+    // The current image resampled once per paint size (2.2.4).
+    // Rebuilding that resample on every repaint -- hover flips,
+    // scroll steps, window moves -- was the results grid's
+    // biggest steady cost, worst on session cards whose preview
+    // still holds the full-size output.  The cache is a bitmap
+    // the well's own size with the image resampled into it at
+    // the very rectangle the paint uses, so the resample's
+    // sampling lands on the same pixels the direct draw's did;
+    // repaints then blit it 1:1 under the same clip, and what is
+    // on screen does not change.  Transparent images keep the
+    // direct draw: their checkerboard composite must not round
+    // through an intermediate bitmap.
+    private Bitmap? _scaled;
+    private Rectangle _scaledRect;
+    private Size _scaledWell;
     public bool IsNew;
     public bool Favorite;
 
@@ -368,11 +383,44 @@ public sealed class NativeImagePreview : Control
     /// and cached for every paint.
     public void SetImage(Bitmap? image, bool? transparent = null)
     {
-        if (!ReferenceEquals(_image, image)) _image?.Dispose();
+        if (!ReferenceEquals(_image, image))
+        {
+            _image?.Dispose();
+            _scaled?.Dispose();
+            _scaled = null;
+            _scaledRect = Rectangle.Empty;
+            _scaledWell = Size.Empty;
+        }
         _image = image;
         _transparent = image != null
             && (transparent ?? NativeImages.HasTransparency(image));
         Invalidate();
+    }
+
+    /// The cached resample: the current image drawn once into a
+    /// well-sized bitmap at the paint's own rectangle, rebuilt
+    /// only when the image, the rectangle or the well changes.
+    /// Null when the image already paints at its own size (the
+    /// direct draw is then the same 1:1 copy).
+    private Bitmap? ScaledFor(Rectangle rect, Size well)
+    {
+        if (_image == null || rect.Width < 1 || rect.Height < 1
+            || well.Width < 1 || well.Height < 1) return null;
+        if (_image.Width == rect.Width && _image.Height == rect.Height) return null;
+        if (_scaled != null && _scaledRect == rect && _scaledWell == well) return _scaled;
+        var fresh = new Bitmap(well.Width, well.Height, PixelFormat.Format32bppArgb);
+        using (var cg = Graphics.FromImage(fresh))
+        {
+            cg.InterpolationMode = InterpolationMode.HighQualityBicubic;
+            cg.PixelOffsetMode = PixelOffsetMode.Half;
+            cg.CompositingQuality = CompositingQuality.HighQuality;
+            cg.DrawImage(_image, rect);
+        }
+        _scaled?.Dispose();
+        _scaled = fresh;
+        _scaledRect = rect;
+        _scaledWell = well;
+        return _scaled;
     }
 
     protected override void OnPaint(PaintEventArgs e)
@@ -399,7 +447,10 @@ public sealed class NativeImagePreview : Control
             g.InterpolationMode = InterpolationMode.HighQualityBicubic;
             g.PixelOffsetMode = PixelOffsetMode.Half;
             g.CompositingQuality = CompositingQuality.HighQuality;
-            g.DrawImage(_image, rect);
+            if (!_transparent && ScaledFor(rect, ClientSize) is { } scaled)
+                g.DrawImage(scaled, new Rectangle(0, 0, ClientSize.Width, ClientSize.Height));
+            else
+                g.DrawImage(_image, rect);
             g.Clip = oldClip;
         }
         if (IsNew)
@@ -421,8 +472,9 @@ public sealed class NativeImagePreview : Control
 
     protected override void Dispose(bool disposing)
     {
-        if (disposing) _image?.Dispose();
+        if (disposing) { _image?.Dispose(); _scaled?.Dispose(); }
         _image = null;
+        _scaled = null;
         base.Dispose(disposing);
     }
 }
@@ -1637,10 +1689,13 @@ public sealed class NativeProgressBar : Control
         SetStyle(ControlStyles.ResizeRedraw | ControlStyles.AllPaintingInWmPaint
             | ControlStyles.OptimizedDoubleBuffer, true);
         TabStop = false;
-        _timer = new System.Windows.Forms.Timer { Interval = 60 };
+        _timer = new System.Windows.Forms.Timer { Interval = 250 };
         _timer.Tick += (_, _) =>
         {
-            _phase = (_phase + Math.Max(2, Ui.Px(this, 6))) % Math.Max(1, Width);
+            // 4 Hz instead of ~17 (2.2.4): the stripe steps four
+            // times further per tick, so it travels at the same
+            // speed -- only the repaint rate changed.
+            _phase = (_phase + Math.Max(2, Ui.Px(this, 25))) % Math.Max(1, Width);
             Invalidate();
         };
     }
@@ -1659,7 +1714,7 @@ public sealed class NativeProgressBar : Control
         _done = done;
         _failed = failed;
         if (_indeterminate && Visible) _timer.Start(); else _timer.Stop();
-        Invalidate();   // this bar only; the 60ms timer does the same
+        Invalidate();   // this bar only; the 250ms timer does the same
     }
 
     /// Stop the stripe where it stands, keeping any real percent.
@@ -1802,9 +1857,39 @@ public sealed class NativeCard : Panel
     {
         c.MouseEnter += (_, _) => RefreshHover();
         c.MouseLeave += (_, _) => RefreshHover();
-        c.MouseMove += (_, _) => RefreshHover();
+        c.MouseMove += (_, _) => QueueHoverRefresh();
         c.ControlAdded += (_, e) => { if (e.Control != null) WireHover(e.Control); };
         foreach (Control child in c.Controls) WireHover(child);
+    }
+
+    private bool _hoverQueued;
+
+    /// Pointer motion over a big tile arrives in bursts (dozens
+    /// of events per sweep), and every one used to re-run the
+    /// window-under-pointer walk.  Motion now coalesces (2.2.4):
+    /// at most one re-check is ever queued, and it reads the
+    /// pointer's position when it runs, so the hover answer --
+    /// and every pixel it paints -- is exactly the one the
+    /// direct call would have produced, just not recomputed per
+    /// event.  Enter and leave still answer immediately.
+    private void QueueHoverRefresh()
+    {
+        if (_hoverQueued || IsDisposed) return;
+        if (!IsHandleCreated) { RefreshHover(); return; }
+        _hoverQueued = true;
+        try
+        {
+            BeginInvoke(new Action(() =>
+            {
+                _hoverQueued = false;
+                if (!IsDisposed) RefreshHover();
+            }));
+        }
+        catch (InvalidOperationException)
+        {
+            _hoverQueued = false;
+            RefreshHover();
+        }
     }
 
     private void RefreshHover()

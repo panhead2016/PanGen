@@ -2821,6 +2821,23 @@ public static class NativeResultCard
         return Math.Clamp(natural, 150, 380);
     }
     public static int CardsToTrim(int count) => Math.Max(0, count - MaxCards);
+
+    /// How many restored cards launch builds up front (2.2.4):
+    /// the rows the results viewport can show, plus one row of
+    /// lookahead, times the columns -- never fewer than 8, never
+    /// more than the pane's cap.  The rest of a restore is not
+    /// skipped, only deferred: the layout reserves their grid
+    /// slots, so the pane's height and scrollbar are the full
+    /// restored length from the first frame, and scrolling
+    /// builds the deferred cards as their slots approach.
+    public static int RestoreWindowCards(int viewportHeight, int rowPitch, int cols)
+    {
+        if (cols < 1) cols = 1;
+        if (rowPitch < 1) rowPitch = 1;
+        int rows = viewportHeight <= 0 ? 2
+            : (int)Math.Ceiling(viewportHeight / (double)rowPitch) + 1;
+        return Math.Clamp(rows * cols, 8, MaxCards);
+    }
 }
 
 /// What launch puts back in the main results pane (1.6.2):

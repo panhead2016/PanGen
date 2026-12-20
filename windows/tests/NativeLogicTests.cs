@@ -1958,6 +1958,13 @@ static class NativeLogicTests
               && NativeResultCard.CardsToTrim(2000) == 1940
               && NativeResultCard.CardsToTrim(60) == 0,
               "aspect-aware cards, latest 60 live");
+        Check(NativeResultCard.RestoreWindowCards(2128, 833, 3) == 12
+              && NativeResultCard.RestoreWindowCards(1666, 833, 3) == 9
+              && NativeResultCard.RestoreWindowCards(0, 833, 4) == 8
+              && NativeResultCard.RestoreWindowCards(500, 833, 1) == 8
+              && NativeResultCard.RestoreWindowCards(100000, 833, 5) == 60
+              && NativeResultCard.RestoreWindowCards(-5, 0, 0) == 8,
+              "restore window: visible rows plus one, floored at 8, capped at the pane's 60");
         Check(NativeCompareZoom.Label(1, 1000, 7680) == "Fit"
               && NativeCompareZoom.Label(NativeCompareZoom.Native(1000, 7680), 1000, 7680) == "100%"
               && NativeCompareZoom.Max(1000, 7680) > 15

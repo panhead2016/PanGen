@@ -290,6 +290,19 @@ public sealed class NativeMainForm : Form
     private string? _composerGeometry;
     private string? _resultsLayoutKey;
     private bool _restoreStarted;   // History is put back once per launch
+    // Restored results past the launch window (2.2.4): their grid
+    // slots are reserved by the layout from the first frame, and
+    // the cards themselves are built as scrolling brings their
+    // slots near.  Newest first, the pane's own order.
+    private readonly List<PendingRestored> _pendingRestored = new();
+    private bool _materializingRestored;
+    // Dialogs built ahead of their first click (2.2.4), warmed on
+    // the header buttons' first hover and handed over on click.
+    private NativeHistoryDialog? _warmHistory;
+    private NativeModelsDialog? _warmModels;
+    private string? _warmModelsJob;
+    private Form? _warmSettings;
+    private (bool Animations, bool Sound, bool AutoDescribe, string Token)? _warmSettingsState;
     // Results deleted or removed from History this session, and a
     // whole-list clear: a restore still loading behind the modal
     // History dialog must never resurrect what was just removed.
@@ -339,6 +352,7 @@ public sealed class NativeMainForm : Form
         _favorites = PanFavorites.Load(_root);
         _leftScroll.UseCustomBar();
         _resultsScroll.UseCustomBar();
+        _resultsScroll.Scrolled += (_, _) => MaybeMaterializeRestored();
         _complete.ViewClicked += () =>
         {
             if (_completeCard is not { IsDisposed: false } card) return;
@@ -364,13 +378,7 @@ public sealed class NativeMainForm : Form
         var history = new PanPlayButton("History", "");
         history.Click += (_, _) =>
         {
-            using var d = new NativeHistoryDialog(_api, TweakFromHistory, UseAsInputAsync, SetWallpaperAsync,
-                (owner, file, id, intermediate) => DeleteResultAsync(owner, file, id, intermediate),
-                MutationBlock,
-                entry => ExplorerWindow.ShowFileAsync(Path.Combine(
-                    NativeOutputFolder.ResultFolder(NativeJson.Str(entry, "output_dir"), "", _root),
-                    NativeJson.Str(entry, "file") ?? "")),
-                HistoryRecordRemoved);
+            using var d = TakeWarm(ref _warmHistory) ?? BuildHistoryDialog();
             d.ShowDialog(this);
             // Only now, with History gone: applying behind a modal
             // dialog (and opening the photo picker under it) is how a
@@ -381,6 +389,7 @@ public sealed class NativeMainForm : Form
                 _ = ApplyRerun(accepted.Rerun, accepted.ClearBatch);
             }
         };
+        history.MouseEnter += (_, _) => PreWarmDialog(() => _warmHistory ??= BuildHistoryDialog());
         var presets = new PanPlayButton("Saved prompts", "");
         _openPresets = () =>
         {
@@ -394,15 +403,37 @@ public sealed class NativeMainForm : Form
         var models = new PanPlayButton("Models", "");
         models.Click += (_, _) =>
         {
-            using var d = new NativeModelsDialog(_api, RefreshModelsAsync, text => ShowBanner(text),
-                job => _downloadJob = job, MutationBlock, _downloadJob);
+            // A warm Models is only as good as the download job it
+            // was built around; if that moved on, build fresh.
+            if (_warmModels != null && _warmModelsJob != _downloadJob)
+            {
+                _warmModels.Dispose();
+                _warmModels = null;
+            }
+            using var d = TakeWarm(ref _warmModels) ?? BuildModelsDialog();
+            _warmModelsJob = null;
             d.ShowDialog(this);
         };
+        models.MouseEnter += (_, _) => PreWarmDialog(() =>
+        {
+            if (_warmModels == null || _warmModelsJob != _downloadJob)
+            {
+                _warmModels?.Dispose();
+                _warmModelsJob = _downloadJob;
+                _warmModels = BuildModelsDialog();
+            }
+            return _warmModels;
+        });
         var limits = new PanPlayButton("Help & limits", "");
         _openLimits = () => NativeLimits.Show(this, _info.ProfileNote, _root, _outputFolder, _updates);
         limits.Click += (_, _) => _openLimits();
         _settingsButton = new PanPlayButton("Settings", "");
         _settingsButton.Click += (_, _) => ShowSettings();
+        _settingsButton.MouseEnter += (_, _) => PreWarmDialog(() =>
+        {
+            _warmSettings ??= BuildSettingsDialog();
+            return _warmSettings;
+        });
         // E1 toolbar, right side: Output folder FIRST and obvious
         // (amber outline, the mockup's folder glyph), then History,
         // Models, Settings, Help & limits -- plain text, no overflow
@@ -1050,7 +1081,11 @@ public sealed class NativeMainForm : Form
             // behind its closed dialog; an idle close answers from
             // the local backend in milliseconds and asks nothing.
             if (_closeApproved || e.CloseReason == CloseReason.WindowsShutDown)
-            { PersistBatch(); SaveUiState(); return; }
+            {
+                PersistBatch(); SaveUiState();
+                _warmHistory?.Dispose(); _warmModels?.Dispose(); _warmSettings?.Dispose();
+                return;
+            }
             e.Cancel = true;
             if (_closeChecking) return;
             _closeChecking = true;
@@ -2368,6 +2403,10 @@ public sealed class NativeMainForm : Form
             _resultsScroll.SyncScrollbars(_resultsScrollY);
             Ui.RepaintHosts(_resultsScroll, _results);
         }
+        // A resize or a fresh restore can leave deferred slots
+        // inside the viewport (2.2.4); fill them.  Guarded against
+        // reentry, and a no-op while nothing is deferred.
+        MaybeMaterializeRestored();
     }
 
     private void LayoutRightCore()
@@ -2449,7 +2488,13 @@ public sealed class NativeMainForm : Form
         _results.BackColor = Theme.Bg;
         _resultsScroll.SetBounds(x, y, _right.ClientSize.Width - x, Math.Max(D(160), _right.ClientSize.Height - y));
         int content = width;
-        string resultsKey = $"{content}|{DesignScale:0.0000}|{_results.Controls.Count}|{_resultsEmpty.Visible}|{string.Join(",", _results.Controls.Cast<Control>().Select(c => c.Visible ? 1 : 0))}";
+        // Deferred restored cards hold real slots below the built
+        // ones (2.2.4); under the favorites filter only the
+        // favorite ones would ever show, so only they hold slots.
+        int pendingSlots = _favoritesOnly.On
+            ? _pendingRestored.Count(p => p.Favorite)
+            : _pendingRestored.Count;
+        string resultsKey = $"{content}|{DesignScale:0.0000}|{_results.Controls.Count}|{_resultsEmpty.Visible}|{string.Join(",", _results.Controls.Cast<Control>().Select(c => c.Visible ? 1 : 0))}|p{pendingSlots}";
         if (resultsKey != _resultsLayoutKey)
         {
             int scrollY = _resultsScroll.ScrollY;
@@ -2485,6 +2530,16 @@ public sealed class NativeMainForm : Form
                     card.SetBounds(0, ry, content, card.Height);
                     ry += card.Height + D(24);
                 }
+            }
+            // The deferred slots step through the same grid
+            // (2.2.4), so the pane's height -- and its scrollbar --
+            // is the full restored length from the first frame,
+            // before those cards exist.
+            for (int p = 0; p < pendingSlots; p++)
+            {
+                if (col == 0) rowY = ry;
+                rowH = Math.Max(rowH, D(797));
+                if (++col >= cols) FlushRow();
             }
             FlushRow();
             ry += D(40);
@@ -4267,6 +4322,12 @@ public sealed class NativeMainForm : Form
     private sealed record ResultCardParts(
         NativeCard Card, NativeImagePreview Picture, Label Meta, string File);
 
+    /// One restored result whose card is not built yet (2.2.4):
+    /// everything the one card builder needs, kept from the
+    /// restore selection so the deferred build is the same build.
+    private sealed record PendingRestored(JsonObject Card, BeforeSource? Before,
+        string RouteKind, string? MetaLine, bool Favorite);
+
     /// The one result-card builder, session and restored alike
     /// (1.6.2): a card put back from History gets the same picture
     /// well, checkerboard, buttons and per-record output folder as
@@ -4435,12 +4496,20 @@ public sealed class NativeMainForm : Form
         // session's before picture) stands under its own run.
         var keys = NativeHistoryRestore.IdentityKeys(result);
         if (keys.Length > 0)
+        {
             foreach (var same in _results.Controls.OfType<NativeCard>()
                          .Where(c => NativeHistoryRestore.SameResult(c.Identity, keys)).ToList())
             {
                 _results.Controls.Remove(same);
                 same.Dispose();
             }
+            // A deferred twin goes too (2.2.4): the fresh card
+            // stands under its own run, and the restore record
+            // must not build a second one when its slot nears.
+            _pendingRestored.RemoveAll(p =>
+                NativeHistoryRestore.SameResult(
+                    NativeHistoryRestore.IdentityKeys(p.Card), keys));
+        }
         var parts = BuildResultCard(result, before, routeKind);
         parts.Card.IsNew = true;
         _selectedCard = parts.Card;
@@ -4463,6 +4532,16 @@ public sealed class NativeMainForm : Form
     /// not become 2,000 live picture controls.
     private void TrimResultCards()
     {
+        // Deferred records are the pane's oldest (2.2.4): they are
+        // trimmed first, before any built card is touched.
+        int excess = NativeResultCard.CardsToTrim(
+            _results.Controls.OfType<NativeCard>().Count() + _pendingRestored.Count);
+        if (excess > 0 && _pendingRestored.Count > 0)
+        {
+            int drop = Math.Min(excess, _pendingRestored.Count);
+            _pendingRestored.RemoveRange(_pendingRestored.Count - drop, drop);
+            excess -= drop;
+        }
         // Newest first, so the oldest cards are at the end.
         foreach (var old in _results.Controls.OfType<NativeCard>()
                      .TakeLast(NativeResultCard.CardsToTrim(
@@ -4479,6 +4558,9 @@ public sealed class NativeMainForm : Form
     /// titling this session's own work.
     private void PruneRestoredHeading()
     {
+        // Deferred records are restored results too (2.2.4): the
+        // heading stands while any of them is still to come.
+        if (_pendingRestored.Count > 0) return;
         if (_results.Controls.OfType<NativeCard>().Any(c => c.Restored)) return;
         foreach (var heading in _results.Controls.Cast<Control>()
                      .Where(c => (string?)c.Tag == "restored-title").ToList())
@@ -4565,13 +4647,52 @@ public sealed class NativeMainForm : Form
         }
         if (plan.Cards.Count == 0) return;
 
+        // The selection's survivors, decided on records alone
+        // (2.2.4): the session-twin and removed checks used to run
+        // against built cards; a record's identity keys are the
+        // same values its built card carries, so the decision is
+        // the same decision, made before anything is constructed.
+        var existing = _results.Controls.OfType<NativeCard>().ToList();
+        var picked = _historyCleared ? new List<JsonObject>()
+            : plan.Cards.Where(card =>
+            {
+                var keys = NativeHistoryRestore.IdentityKeys(card);
+                return !existing.Any(e => NativeHistoryRestore.SameResult(e.Identity, keys))
+                    && !keys.Any(_removedResults.Contains);
+            }).ToList();
+        int room = NativeResultCard.MaxCards - existing.Count;
+        if (room > 0 && picked.Count > room) picked = picked.Take(room).ToList();   // newest kept
+        else if (room <= 0) picked.Clear();
+        if (picked.Count == 0) return;
+
+        // Only the launch window is built now (2.2.4): the rows
+        // the viewport shows plus one of lookahead.  The rest wait
+        // as records; the layout reserves their grid slots, so the
+        // pane stands at its full restored height from the first
+        // frame and scrolling builds them as their slots approach.
+        int cols = Math.Clamp((int)Math.Round(Math.Max(1, _resultsScroll.ClientSize.Width
+            - D(56) - Math.Max(D(56), SystemInformation.VerticalScrollBarWidth + D(12)))
+            / (double)D(940)), 1, 5);
+        int window = NativeResultCard.RestoreWindowCards(
+            _resultsScroll.ClientSize.Height, D(797) + D(36), cols);
+        var first = picked.Take(window).ToList();
+        _pendingRestored.AddRange(picked.Skip(window).Select(card => new PendingRestored(
+            card,
+            NativeHistoryRestore.StoredOriginalId(card) is { } storedId
+                ? new BeforeSource { StoredResultId = storedId } : null,
+            NativeJson.Str(card, "kind") ?? "result",
+            NativeHistoryRestore.MetaLine(card),
+            _favorites.Contains(NativeJson.Str(card, "file") ?? "")
+                || _favorites.Contains(NativeJson.Str(card, "result_id") ?? "")
+                || _favorites.Contains(NativeJson.Str(card, "history_id") ?? ""))));
+
         // Built a few at a time with the window breathing between
-        // chunks, and none of them on screen yet: 60 cards is
+        // chunks, and none of them on screen yet: the cards are
         // hundreds of controls, and launch must stay usable while
         // they are made, then see them land in one layout pass.
         var built = new List<(JsonObject Card, ResultCardParts Parts)>();
         int seen = 0;
-        foreach (var card in plan.Cards)
+        foreach (var card in first)
         {
             try
             {
@@ -4589,22 +4710,23 @@ public sealed class NativeMainForm : Form
             if (++seen % 10 == 0) await Task.Yield();
             if (IsDisposed) return;
         }
-        // Whatever this session made while History was loading or
-        // the cards were building outranks the restore: its cards
-        // stay, a restored twin of one is dropped, and the block is
-        // cut to the room the pane's own cap leaves, newest kept.
-        var existing = _results.Controls.OfType<NativeCard>().ToList();
-        var keep = _historyCleared ? new List<(JsonObject Card, ResultCardParts Parts)>()
-            : built.Where(b => !existing.Any(e => NativeHistoryRestore.SameResult(
-                  e.Identity, b.Parts.Card.Identity))
-              && !b.Parts.Card.Identity.Any(_removedResults.Contains)).ToList();
-        int room = NativeResultCard.MaxCards - existing.Count;
-        if (room > 0 && keep.Count > room) keep = keep.Take(room).ToList();   // newest kept
-        else if (room <= 0) keep.Clear();
-        foreach (var dropped in built.Except(keep)) dropped.Parts.Card.Dispose();
-        built = keep;
-        if (built.Count == 0) return;
-        plan = plan with { Cards = built.Select(b => b.Card).ToList() };
+        // A removal that landed while the window was building
+        // still wins -- the restore never resurrects it.
+        if (_historyCleared)
+        {
+            foreach (var b in built) b.Parts.Card.Dispose();
+            _pendingRestored.Clear();
+            return;
+        }
+        foreach (var b in built.Where(b =>
+                     b.Parts.Card.Identity.Any(_removedResults.Contains)).ToList())
+        {
+            b.Parts.Card.Dispose();
+            built.Remove(b);
+        }
+        _pendingRestored.RemoveAll(p =>
+            NativeHistoryRestore.IdentityKeys(p.Card).Any(_removedResults.Contains));
+        if (built.Count == 0 && _pendingRestored.Count == 0) return;
         var parts = built.Select(b => b.Parts).ToList();
 
         bool hadSession = _results.Controls.Cast<Control>()
@@ -4614,7 +4736,8 @@ public sealed class NativeMainForm : Form
         // E1: no "Earlier results" heading in the grid -- the header
         // already says latest 60 restored.  A skipped-missing count is
         // the one fact worth surfacing, in that same subline.
-        if (plan.MissingSkipped > 0) _resultsSub.Text = plan.Note;
+        if (plan.MissingSkipped > 0)
+            _resultsSub.Text = (plan with { Cards = picked }).Note;
         var block = new List<Control>();
         block.AddRange(parts.Select(p => (Control)p.Card));
         _results.SuspendLayout();
@@ -4646,6 +4769,7 @@ public sealed class NativeMainForm : Form
             try { await LoadCardThumbAsync(part, fullFallback: false); }
             finally { gate.Release(); }
         }));
+        MaybeMaterializeRestored();
     }
 
     /// Remove record only / Clear history list, on the pane's side:
@@ -4663,12 +4787,112 @@ public sealed class NativeMainForm : Form
             _results.Controls.Remove(card);
             card.Dispose();
         }
+        // Deferred records for gone entries go too (2.2.4), so
+        // their slots leave the pane now, not at the next scroll.
+        if (id == null) _pendingRestored.Clear();
+        else _pendingRestored.RemoveAll(p =>
+            NativeHistoryRestore.IdentityKeys(p.Card).Any(_removedResults.Contains));
         PruneRestoredHeading();
-        if (!_results.Controls.Cast<Control>()
+        if (_pendingRestored.Count == 0 && !_results.Controls.Cast<Control>()
                 .Any(c => !ReferenceEquals(c, _resultsEmpty) && c.Visible))
             _resultsEmpty.Visible = true;
         _resultsLayoutKey = null;
         LayoutRight();
+    }
+
+    /// Build deferred restored cards whose reserved slots have
+    /// come within one row of the viewport (2.2.4), a chunk at a
+    /// time, until the built pane reaches the scroll position.
+    /// Called when a restore lands, when the results pane
+    /// scrolls, and after every right-side layout; the guard
+    /// keeps the layout a chunk triggers from starting the next
+    /// chunk inside itself -- the loop here does that instead.
+    private void MaybeMaterializeRestored()
+    {
+        if (_materializingRestored || IsDisposed) return;
+        _materializingRestored = true;
+        try
+        {
+            while (_pendingRestored.Count > 0 && !IsDisposed)
+            {
+                // The last visible built restored card, in content
+                // coordinates: the pane is materialised far enough
+                // once its bottom edge is a full row past the
+                // viewport's bottom edge.
+                int reach = -1;
+                bool anyBuiltRestored = false;
+                foreach (var card in _results.Controls.OfType<NativeCard>())
+                {
+                    if (!card.Restored) continue;
+                    anyBuiltRestored = true;
+                    if (card.Visible) reach = Math.Max(reach, card.Bottom);
+                }
+                if (reach < 0)
+                {
+                    // Nothing restored on screen to measure from:
+                    // build one chunk when nothing restored is built
+                    // yet, or when the favorites filter is hiding
+                    // every built one (its favorites may be waiting
+                    // in the deferred records).  Otherwise a layout
+                    // is still coming and will ask again.
+                    if (anyBuiltRestored && !_favoritesOnly.On) return;
+                }
+                else if (reach > _resultsScroll.ScrollY
+                         + _resultsScroll.ClientSize.Height + D(797) + D(36))
+                    return;
+                if (!MaterializeRestoredChunk()) return;
+            }
+        }
+        finally { _materializingRestored = false; }
+    }
+
+    /// Build the next chunk of deferred restored cards at the
+    /// pane's tail -- the same builder, the same order, the same
+    /// thumbnail route as the launch window.  False when a build
+    /// failed outright, so the caller stops instead of spinning.
+    private bool MaterializeRestoredChunk()
+    {
+        // Removals win over deferred builds (2.2.4): a record
+        // deleted or cleared while its card was still a record
+        // never gets built.
+        if (_historyCleared) { _pendingRestored.Clear(); return false; }
+        _pendingRestored.RemoveAll(p =>
+            NativeHistoryRestore.IdentityKeys(p.Card).Any(_removedResults.Contains));
+        if (_pendingRestored.Count == 0) return false;
+        var parts = new List<ResultCardParts>();
+        foreach (var pending in _pendingRestored.Take(8).ToList())
+        {
+            _pendingRestored.Remove(pending);
+            try
+            {
+                var built = BuildResultCard(pending.Card, pending.Before,
+                    pending.RouteKind, pending.MetaLine, restored: true);
+                built.Card.Visible = !_favoritesOnly.On || built.Card.Favorite;
+                _results.Controls.Add(built.Card);
+                parts.Add(built);
+            }
+            catch (Exception e)
+            {
+                // One damaged record costs its own card, never the pane.
+                _log.Write("History restore skipped a card: " + e.Message);
+            }
+        }
+        if (parts.Count == 0) return _pendingRestored.Count == 0;
+        _resultsLayoutKey = null;
+        LayoutRight();
+        _ = LoadRestoredThumbsAsync(parts);
+        return true;
+    }
+
+    private async Task LoadRestoredThumbsAsync(List<ResultCardParts> parts)
+    {
+        using var gate = new SemaphoreSlim(3);
+        await Task.WhenAll(parts.Select(async part =>
+        {
+            await gate.WaitAsync();
+            try { await LoadCardThumbAsync(part, fullFallback: false); }
+            finally { gate.Release(); }
+        }));
     }
 
     /// Delete one finished result everywhere it lives, in one
@@ -4719,8 +4943,11 @@ public sealed class NativeMainForm : Form
             _results.Controls.Remove(card);
             card.Dispose();
         }
+        // A deferred record for this same result goes too (2.2.4).
+        _pendingRestored.RemoveAll(p =>
+            NativeHistoryRestore.IdentityKeys(p.Card).Any(_removedResults.Contains));
         PruneRestoredHeading();
-        if (!_results.Controls.OfType<NativeCard>().Any()
+        if (!_results.Controls.OfType<NativeCard>().Any() && _pendingRestored.Count == 0
             && !_results.Controls.Cast<Control>().Any(c => (string?)c.Tag == "failure"))
         {
             // Nothing left: the quiet empty side comes back.
@@ -4810,8 +5037,16 @@ public sealed class NativeMainForm : Form
             _results.Controls.Remove(card);
             card.Dispose();
         }
+        // Deferred records whose files were deleted go too
+        // (2.2.4), under the same folder match as the built cards.
+        _pendingRestored.RemoveAll(p => deletedSet.Contains(
+                NativeJson.Str(p.Card, "file") ?? "")
+            && NativeExplorerFolder.SameFolder(
+                NativeOutputFolder.ResultFolder(
+                    NativeJson.Str(p.Card, "output_dir"), _outputFolder, _root),
+                folder));
         PruneRestoredHeading();
-        if (!_results.Controls.OfType<NativeCard>().Any()
+        if (!_results.Controls.OfType<NativeCard>().Any() && _pendingRestored.Count == 0
             && !_results.Controls.Cast<Control>().Any(c => (string?)c.Tag == "failure"))
         {
             // Nothing left: the quiet empty side comes back.
@@ -5662,9 +5897,87 @@ public sealed class NativeMainForm : Form
     }
 
     // ---- PanGen 2.0 shell ---------------------------------------------------
+    /// Build a header dialog ahead of its first click (2.2.4),
+    /// on the button's first hover, and force its handles so the
+    /// click only has to show it.  History and Models load their
+    /// data on Shown, so being built early changes nothing they
+    /// display; Settings is checked against the state it was
+    /// built with when it is taken.  A warm-up runs on the UI
+    /// thread's idle turn and must never throw into the window.
+    private void PreWarmDialog(Func<Control?> build)
+    {
+        if (IsDisposed) return;
+        try
+        {
+            BeginInvoke(new Action(() =>
+            {
+                try
+                {
+                    if (IsDisposed) return;
+                    if (build() is { } dialog && !dialog.IsDisposed)
+                    {
+                        _ = dialog.Handle;
+                        if (dialog is Form form) form.CreateControl();
+                    }
+                }
+                catch { /* warming is an optimisation, never a failure */ }
+            }));
+        }
+        catch (InvalidOperationException) { }
+    }
+
+    private static T? TakeWarm<T>(ref T? slot) where T : class, IDisposable
+    {
+        var warm = slot;
+        slot = null;
+        return warm;
+    }
+
+    private NativeHistoryDialog BuildHistoryDialog() => new(_api, TweakFromHistory, UseAsInputAsync, SetWallpaperAsync,
+        (owner, file, id, intermediate) => DeleteResultAsync(owner, file, id, intermediate),
+        MutationBlock,
+        entry => ExplorerWindow.ShowFileAsync(Path.Combine(
+            NativeOutputFolder.ResultFolder(NativeJson.Str(entry, "output_dir"), "", _root),
+            NativeJson.Str(entry, "file") ?? "")),
+        HistoryRecordRemoved);
+
+    private NativeModelsDialog BuildModelsDialog() => new(_api, RefreshModelsAsync, text => ShowBanner(text),
+        job => _downloadJob = job, MutationBlock, _downloadJob);
+
     private void ShowSettings()
     {
-        using var d = new Form();
+        // A warm Settings is taken only when nothing it shows has
+        // moved on since it was built (2.2.4); the toggles and the
+        // token can only change inside this dialog, so a mismatch
+        // means a stale build and a fresh one is made instead.
+        var state = (PanMotion.Enabled, PanMotion.Sound, _autoDescribe,
+            HfTokenStore.Load(_root) ?? "");
+        Form d;
+        if (_warmSettings != null && _warmSettingsState == state)
+        {
+            d = _warmSettings;
+            _warmSettings = null;
+            _warmSettingsState = null;
+        }
+        else
+        {
+            _warmSettings?.Dispose();
+            _warmSettings = null;
+            _warmSettingsState = null;
+            d = BuildSettingsDialog();
+        }
+        using (d) d.ShowDialog(this);
+    }
+
+    /// The Settings dialog, built exactly as it has always been;
+    /// building it ahead of the click (2.2.4) changes nothing it
+    /// shows -- the state it opened with is recorded, so a stale
+    /// warm copy is never handed over.
+    private Form BuildSettingsDialog()
+    {
+        var d = new Form();
+        _warmSettingsState = (PanMotion.Enabled, PanMotion.Sound, _autoDescribe,
+            HfTokenStore.Load(_root) ?? "");
         NativeUi.StyleDialog(d, "Settings", 520, 830);
         var anim = new PanToggle("Animations") { On = PanMotion.Enabled };
         var sound = new PanToggle("Completion sound") { On = PanMotion.Sound };
@@ -5746,7 +6059,7 @@ public sealed class NativeMainForm : Form
                 ? NativeUi.Bad : NativeUi.Good;
             Layout();
         };
-        d.ShowDialog(this);
+        return d;
     }
 
     private void ApplyResultFilter()
