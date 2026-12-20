@@ -733,7 +733,7 @@ A minor release: a new generation engine is a major feature. The auto-updater of
 ## 2.1.0 — FLUX.2 Klein 9B joins Wallpaper as a third engine (originally released as 2.2.0)
 **December 19, 2026**
 
-A minor release: a new generation engine is a major feature. The auto-updater offers it to 2.1.0 installs (2.1.0 is newer than 2.1.0).
+A minor release: a new generation engine is a major feature. It ships as one of the six engine releases grouped under 2.1.0.
 
 ### Added
 - **A third Engine choice in the Wallpaper composer: FLUX.2 Klein 9B**, beside Qwen (the default, behaviour unchanged) and FLUX Fill. The route follows ComfyUI's official "Image Outpainting: FLUX.2 Klein 9B" template: **one pass over the whole canvas** — the photo is placed on the target canvas with the current Placement setting (Whole photo or Large subject), the padded canvas is encoded and handed to the sampler as the reference, and the model extends the scene in a single distilled pass (4 steps). Afterwards the original is composited back with the same margin, feather and tone treatment as the other engines, including the seam-margin strip inside the photo's edges that the model redraws itself — so the photo's interior stays pixel-real, the identical guarantee to the Qwen and Fill routes. A Klein 9B result's stored generation state has the same shape as a Fill result's, so the exact-7680×2160 upscale ride-along and later recomposites work exactly as they do for the other engines. Full parity otherwise: every Wallpaper size, Attempts, batch, Also make and the trio button.
@@ -749,7 +749,7 @@ A minor release: a new generation engine is a major feature. The auto-updater of
 ## 2.1.0 — Krea 2 joins Wallpaper as a fourth engine (originally released as 2.3.0)
 **December 19, 2026**
 
-A minor release: a new generation engine is a major feature. The auto-updater offers it to 2.1.0 installs (2.1.0 is newer than 2.1.0).
+A minor release: a new generation engine is a major feature. It ships as one of the six engine releases grouped under 2.1.0.
 
 ### Added
 - **A fourth Engine choice in the Wallpaper composer: Krea 2**, beside Qwen (the default, behaviour unchanged), FLUX Fill and FLUX.2 Klein 9B. Krea 2 is Krea AI's foundation model and is natively text-to-image only — it has no official outpainting. The extension route is the community **yijunwang2/krea2-outpaint rank-32 LoRA** on **Krea 2 Turbo**, run through the registered-outpaint mechanism (RealRebelAI's ComfyUI nodes): the photo is registered into the target canvas at the placement box PanGen already chose (Whole photo or Large subject), the model generates everything else in **one 8-step pass** (CFG 1, euler), and afterwards the original is composited back with the same margin, feather and tone treatment as the other engines. The photo's interior stays pixel-real, the identical guarantee to the other routes, and a Krea 2 result's stored generation state has the same shape as a Fill result's, so the exact-7680×2160 upscale ride-along and later recomposites work exactly as they do elsewhere. Full parity otherwise: every Wallpaper size, Attempts, batch, Also make and the trio button.
@@ -765,7 +765,7 @@ A minor release: a new generation engine is a major feature. The auto-updater of
 ## 2.1.0 — Full-frame joins Wallpaper as a fifth engine (originally released as 2.4.0)
 **December 19, 2026**
 
-A minor release: a new generation engine is a major feature. The auto-updater offers it to 2.1.0 installs (2.1.0 is newer than 2.1.0).
+A minor release: a new generation engine is a major feature. It ships as one of the six engine releases grouped under 2.1.0.
 
 ### Added
 - **A fifth Engine choice in the Wallpaper composer: Full-frame**, beside Qwen (the default, behaviour unchanged), FLUX Fill, FLUX.2 Klein 9B and Krea 2. Every other engine masks the scene and composites your original photo back pixel-real; this one does what Gemini does. The photo is placed on the target canvas with the current Placement setting (Whole photo or Large subject) and **Qwen-Image-Edit 2.1 regenerates the entire frame in one pass** from your prompt as a scene instruction — a blank prompt sends a built-in default (extend the scene naturally to fill the frame, keep the person, outfit and photographic style). Generation runs at the Edit route's own size for the frame's shape on your profile, then the result is delivered at the exact target size through the existing Remacri upscale path when the target is bigger (the 7680×2160 ultrawide file is sized on from the finished frame, as with every engine — never claimed as native 7680 generation).
@@ -795,7 +795,7 @@ A patch release: a bug fix, no new engine. The auto-updater offers it to 2.1.0 i
 ## 2.1.0 — MOSS AnyPaint joins Wallpaper as a seventh engine (originally released as 2.6.0)
 **December 19, 2026**
 
-A minor release: a new generation engine is a major feature. The auto-updater offers it to 2.1.0 installs.
+A minor release: a new generation engine is a major feature. It ships as one of the six engine releases grouped under 2.1.0.
 
 ### Added
 - **MOSS AnyPaint**, a seventh Wallpaper engine beside Qwen, FLUX Fill, FLUX.2 Klein 9B, Krea 2, Full-frame and Ideogram 4.6. MOSS-Image-Base (OpenMOSS, 5B, Apache 2.0) with the community **MOSS AnyPaint** rank-32 outpaint adapter (Apache 2.0) and MIT ComfyUI nodes: known pixels are held during sampling via timestep-matched latent constraints, with a 32 px redraw band inside the photo's edges, in one 8-step pass (euler, simple, CFG 1.0, AnyPaint + 8-step DMD2 LoRAs at 1.0). The prompt describes the complete desired output; blank sends a built-in whole-scene default. PanGen still composites your original photo back pixel-real — the final decode can shift pixels, so the guarantee comes from the composite, exactly as labelled.
@@ -810,7 +810,7 @@ A minor release: a new generation engine is a major feature. The auto-updater of
 ## 2.1.0 — Ideogram 4.6 dev joins Wallpaper as a sixth engine (originally released as 2.5.0)
 **December 19, 2026**
 
-A minor release: a new generation engine is a major feature. The auto-updater offers it to 2.1.1 installs.
+A minor release: a new generation engine is a major feature. It ships as one of the six engine releases grouped under 2.1.0.
 
 ### Added
 - **A sixth Engine choice in the Wallpaper composer: Ideogram 4.6**, beside Qwen (the default, behaviour unchanged), FLUX Fill, FLUX.2 Klein 9B, Krea 2 and Full-frame. Ideogram 4.6 dev is Ideogram's open-weight precise-editing model (9.3B, released December 9, 2026). The photo is placed on the target canvas with the current Placement setting (Whole photo or Large subject), your prompt goes in as the edit instruction (a blank prompt sends a built-in default: extend the scene, keep the person and everything already in the picture exactly as they are), Ideogram's Magic Prompt expands it into the structured caption the model was trained on, and **one 12-step pass with no CFG** regenerates the frame on ComfyUI's official Ideogram 4.6 edit template (Ideogram 4 Scheduler, mu 1.25, std 2.25, alpha 0.25). Afterwards PanGen composites your original photo back pixel-real, the same guarantee as Qwen, Fill, Klein 9B and Krea 2 — History Details names the engine ("Ideogram 4.6 dev — precise-edit extension") and the stored generation state has the Fill route's shape, so the exact-7680×2160 upscale ride-along works identically. Full parity otherwise: every Wallpaper size, both placements, Attempts, batch, Also make and the trio button, presets.
