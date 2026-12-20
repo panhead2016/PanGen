@@ -1,4 +1,4 @@
-"""PanGen 2.2.0: FLUX.2 Klein 9B as a Wallpaper engine.
+"""PanGen 2.1.0: FLUX.2 Klein 9B as a Wallpaper engine.
 
 The Klein 9B route is ONE distilled pass over the whole canvas on
 ComfyUI's official outpainting template: the placed canvas is

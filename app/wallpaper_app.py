@@ -61,9 +61,9 @@ COMFY_URL = os.environ.get("COMFYUI_URL", "http://127.0.0.1:8188").rstrip("/")
 HOST = "127.0.0.1"
 PORT = int(os.environ.get("WALLPAPER_APP_PORT", "8765"))
 # The one backend version.  The native program carries the same release
-# as Windows metadata 2.7.2; BACKEND_BUILD below still distinguishes
+# as Windows metadata 2.2.3; BACKEND_BUILD below still distinguishes
 # stale code within a version, because a version string alone cannot.
-VERSION = "2.7.2"
+VERSION = "2.2.3"
 
 # This file's hash, taken once at import.  The launcher hashes the
 # installed app/wallpaper_app.py on disk and compares, so a backend left
@@ -112,7 +112,7 @@ DEFAULT_PROMPT = (
 )
 
 # The Full-frame engine's built-in scene instruction when the
-# prompt is blank (2.4.0): the Edit model gets one plain sentence
+# prompt is blank (2.1.0): the Edit model gets one plain sentence
 # saying what Gemini-style regeneration should do with the frame.
 FULL_FRAME_DEFAULT_PROMPT = (
     "Extend the scene naturally to fill the whole frame, keeping "
@@ -120,7 +120,7 @@ FULL_FRAME_DEFAULT_PROMPT = (
     "style, with matching light and colours.")
 
 # The Ideogram engine's built-in instruction when the prompt is
-# blank (2.5.0): describe the change (fill the grey/stretched pad
+# blank (2.1.0): describe the change (fill the grey/stretched pad
 # with the scene continuing) and what must not move, which is how
 # Ideogram's own edit template says to prompt it.
 IDEOGRAM_DEFAULT_PROMPT = (
@@ -335,7 +335,7 @@ WALLPAPER_MODEL_DEFS = {
         "label": "FLUX.1 Fill Q3_K_S \u2014 Light / 8-12GB",
         "note": "5.24 GB. The 8GB and 12GB default (Q6_K at 9.86 GB would spill on 12GB). Softer generated detail, much less VRAM.",
     },
-    # FLUX.2 Klein 9B (2.2.0): a third route, on the official
+    # FLUX.2 Klein 9B (2.1.0): a third route, on the official
     # ComfyUI outpainting template -- the placed canvas is the
     # reference, one distilled pass (4 steps, CFG 1) regenerates the
     # whole frame, and finish_result composites the original back
@@ -349,9 +349,9 @@ WALLPAPER_MODEL_DEFS = {
         "engine": "klein9b", "qwen_variant": None, "size_table": "flux",
         "auto_steps": 4, "prompt_route": "klein9b", "filename_token": "klein-9b",
         "label": "FLUX.2 Klein 9B — single-pass extension",
-        "note": "About 18.4 GB with its Qwen3 8B encoder and the shared FLUX.2 VAE. The Klein 9B engine (2.2.0): ComfyUI's official outpainting template -- one distilled pass over the whole canvas with the photo as reference, original composited back. 16GB profile only. FLUX Non-Commercial License: non-commercial use only.",
+        "note": "About 18.4 GB with its Qwen3 8B encoder and the shared FLUX.2 VAE. The Klein 9B engine (2.1.0): ComfyUI's official outpainting template -- one distilled pass over the whole canvas with the photo as reference, original composited back. 16GB profile only. FLUX Non-Commercial License: non-commercial use only.",
     },
-    # Krea 2 Turbo (2.3.0): a fourth route, and the first one not
+    # Krea 2 Turbo (2.1.0): a fourth route, and the first one not
     # built by the model's own maker for this job.  Krea 2 is
     # natively text-to-image only; extension uses the community
     # yijunwang2/krea2-outpaint rank-32 LoRA (Apache-2.0) through
@@ -369,9 +369,9 @@ WALLPAPER_MODEL_DEFS = {
         "engine": "krea2", "qwen_variant": None, "size_table": "flux",
         "auto_steps": 8, "prompt_route": "krea2", "filename_token": "krea2",
         "label": "Krea 2 Turbo \u2014 single-pass extension (community outpaint LoRA)",
-        "note": "About 19.2 GB with its Qwen3-VL encoder, the Qwen Image VAE and the outpaint LoRA. The Krea 2 engine (2.3.0): Krea 2 Turbo extended by the community krea2-outpaint LoRA through registered outpainting -- one 8-step pass, original composited back. A young community adapter, not an official Krea route. 16GB profile only. Krea Community License: see the licence terms. This route reads the prompt as a description of the whole finished picture.",
+        "note": "About 19.2 GB with its Qwen3-VL encoder, the Qwen Image VAE and the outpaint LoRA. The Krea 2 engine (2.1.0): Krea 2 Turbo extended by the community krea2-outpaint LoRA through registered outpainting -- one 8-step pass, original composited back. A young community adapter, not an official Krea route. 16GB profile only. Krea Community License: see the licence terms. This route reads the prompt as a description of the whole finished picture.",
     },
-    # Full-frame (2.4.0): the Gemini-style route, and the one
+    # Full-frame (2.1.0): the Gemini-style route, and the one
     # engine that does NOT composite the original back.  The photo
     # is placed on the target canvas per Placement and Qwen-Image-
     # Edit 2.1 regenerates the ENTIRE frame in one pass from the
@@ -388,7 +388,7 @@ WALLPAPER_MODEL_DEFS = {
         "label": "Qwen Full-frame \u2014 whole picture regenerated (Qwen Edit)",
         "note": "No extra download: it runs on the Qwen Edit model. This engine redraws the WHOLE picture, including the person -- the photo is repainted, not preserved, and no original pixels are composited back. One Qwen Edit pass at the Edit route's size for the frame, then sized to the exact target (Remacri upscale when the target is bigger). Pick it when you want the Gemini-style result and accept the repaint.",
     },
-    # Ideogram 4.6 dev (2.5.0): a sixth route, editor-class like
+    # Ideogram 4.6 dev (2.1.0): a sixth route, editor-class like
     # Full-frame but with the original composited back.  The placed
     # canvas goes in as the reference image, Magic Prompt expands
     # the instruction, one 12-step pass (no CFG) regenerates the
@@ -406,16 +406,16 @@ WALLPAPER_MODEL_DEFS = {
         "engine": "moss", "qwen_variant": None, "size_table": "flux",
         "auto_steps": 8, "prompt_route": "moss", "filename_token": "moss-anypaint",
         "label": "MOSS AnyPaint \u2014 known pixels held, one pass",
-        "note": "About 16.7 GB: MOSS-Image-Base (5B) plus its encoder and VAE, the community AnyPaint outpaint adapter and the 8-step DMD2 LoRA, all Apache 2.0. The MOSS engine (2.6.0): known pixels are held during sampling with a 32 px redraw band at the photo's edges, then PanGen composites your original photo back pixel-real. Unofficial community adapter; it reads your photo through a 384 px semantic reference, so fine detail in the invented area is its weak point. 16GB profile only.",
+        "note": "About 16.7 GB: MOSS-Image-Base (5B) plus its encoder and VAE, the community AnyPaint outpaint adapter and the 8-step DMD2 LoRA, all Apache 2.0. The MOSS engine (2.1.0): known pixels are held during sampling with a 32 px redraw band at the photo's edges, then PanGen composites your original photo back pixel-real. Unofficial community adapter; it reads your photo through a 384 px semantic reference, so fine detail in the invented area is its weak point. 16GB profile only.",
     },
     "ideogram_46": {
         "file": "ideogram_4.6_int8_convrot.safetensors", "installer_toggle": "Ideogram 4.6 Wallpaper",
         "engine": "ideogram", "qwen_variant": None, "size_table": "flux",
         "auto_steps": 12, "prompt_route": "ideogram", "filename_token": "ideogram-4-6",
         "label": "Ideogram 4.6 dev \u2014 precise-edit extension",
-        "note": "About 19.1 GB with its Qwen3-VL encoder (the same file the Qwen pack installs), Magic Prompt LoRA and the shared FLUX.2 VAE. The Ideogram 4.6 engine (2.5.0): Ideogram's precise-editing model regenerates the placed canvas in one 12-step pass from your instruction (Magic Prompt expands it), then PanGen composites your original photo back pixel-real. 16GB profile only, and the text encoder runs on CPU there -- the int8 pair is a 24GB-card set, so expect a slower start than the other engines. Ideogram 4.6 Non-Commercial License: the weights are gated, accept the terms on Hugging Face first.",
+        "note": "About 19.1 GB with its Qwen3-VL encoder (the same file the Qwen pack installs), Magic Prompt LoRA and the shared FLUX.2 VAE. The Ideogram 4.6 engine (2.1.0): Ideogram's precise-editing model regenerates the placed canvas in one 12-step pass from your instruction (Magic Prompt expands it), then PanGen composites your original photo back pixel-real. 16GB profile only, and the text encoder runs on CPU there -- the int8 pair is a 24GB-card set, so expect a slower start than the other engines. Ideogram 4.6 Non-Commercial License: the weights are gated, accept the terms on Hugging Face first.",
     },
-    # Ideogram 4.6 GGUF (2.7.2): the same engine on molbal's GGUF
+    # Ideogram 4.6 GGUF (2.2.2): the same engine on molbal's GGUF
     # builds of the backbone, for the 16GB profile the INT8 pair
     # cannot serve -- there the pair's encoder lives on CPU and the
     # job crawls.  The GGUF backbone loads through the ComfyUI-GGUF
@@ -433,7 +433,7 @@ WALLPAPER_MODEL_DEFS = {
         "auto_steps": 12, "prompt_route": "ideogram", "filename_token": "ideogram-4-6-gguf-q6-k",
         "ideogram_route": "gguf_q6_k",
         "label": "Ideogram 4.6 dev (GGUF Q6_K) \u2014 precise-edit extension, the 16GB route",
-        "note": "About 18.9 GB with the Qwen3-VL encoder, Magic Prompt LoRA and FLUX.2 VAE it shares with the Ideogram INT8 pack (counted once). The GGUF route (2.7.2): molbal's Q6_K build of the same Ideogram 4.6 dev backbone through the ComfyUI-GGUF fork's Dynamic VRAM loader, so on 16GB the backbone and encoder take turns in VRAM instead of the encoder living on CPU -- the route that makes Ideogram run properly on a 16GB card. Same 12-step precise-edit pass, original composited back. Ideogram 4.6 Non-Commercial License: the GGUF file is ungated, but the encoder and LoRA are gated -- accept the terms on Hugging Face first.",
+        "note": "About 18.9 GB with the Qwen3-VL encoder, Magic Prompt LoRA and FLUX.2 VAE it shares with the Ideogram INT8 pack (counted once). The GGUF route (2.2.2): molbal's Q6_K build of the same Ideogram 4.6 dev backbone through the ComfyUI-GGUF fork's Dynamic VRAM loader, so on 16GB the backbone and encoder take turns in VRAM instead of the encoder living on CPU -- the route that makes Ideogram run properly on a 16GB card. Same 12-step precise-edit pass, original composited back. Ideogram 4.6 Non-Commercial License: the GGUF file is ungated, but the encoder and LoRA are gated -- accept the terms on Hugging Face first.",
     },
     "ideogram_46_gguf_q4_k_m": {
         "file": "ideogram_4.6_dev-Q4_K_M.gguf", "installer_toggle": "Ideogram 4.6 GGUF Q4_K_M",
@@ -441,7 +441,7 @@ WALLPAPER_MODEL_DEFS = {
         "auto_steps": 12, "prompt_route": "ideogram", "filename_token": "ideogram-4-6-gguf-q4-k-m",
         "ideogram_route": "gguf_q4_k_m",
         "label": "Ideogram 4.6 dev (GGUF Q4_K_M) \u2014 precise-edit extension, lighter 16GB route",
-        "note": "About 17.4 GB with the shared Qwen3-VL encoder, Magic Prompt LoRA and FLUX.2 VAE. The lighter GGUF route (2.7.2): molbal's Q4_K_M build (6.88 GB backbone) through the same Dynamic VRAM loader as Q6_K. Pick it when the disk or the download matters more than the last of the fine detail -- lettering and small textures are where a smaller quant gives ground first. Ideogram 4.6 Non-Commercial License: the GGUF file is ungated, but the encoder and LoRA are gated -- accept the terms on Hugging Face first.",
+        "note": "About 17.4 GB with the shared Qwen3-VL encoder, Magic Prompt LoRA and FLUX.2 VAE. The lighter GGUF route (2.2.2): molbal's Q4_K_M build (6.88 GB backbone) through the same Dynamic VRAM loader as Q6_K. Pick it when the disk or the download matters more than the last of the fine detail -- lettering and small textures are where a smaller quant gives ground first. Ideogram 4.6 Non-Commercial License: the GGUF file is ungated, but the encoder and LoRA are gated -- accept the terms on Hugging Face first.",
     },
     # Three explicit Qwen routes.  Qwen v2 (called Training prompt
     # until 1.5.1, display name only; labelled Qwen v2 · Recommended
@@ -967,14 +967,14 @@ MODEL_FILES = {
 # legacy Logo/General endpoints).  FLUX.1 Fill above is outpainting only.
 KLEIN_FILES={"unet":"flux-2-klein-4b-fp8.safetensors","clip":"qwen_3_4b.safetensors","vae":"flux2-vae.safetensors"}
 # FLUX.2 Klein 9B distilled (FLUX Non-Commercial License) as a
-# Wallpaper engine (2.2.0): the official ComfyUI "Image Outpainting:
+# Wallpaper engine (2.1.0): the official ComfyUI "Image Outpainting:
 # FLUX.2 Klein 9B" template's files -- BFL's fp8 model, Comfy-Org's
 # Qwen3 8B encoder repackaging, and the FLUX.2 VAE the 4B pack
 # already installs under the same name.
 KLEIN9B_FILES={"unet":"flux-2-klein-9b-fp8.safetensors","clip":"qwen_3_8b_fp8mixed.safetensors","vae":"flux2-vae.safetensors"}
 KREA2_FILES={"unet":"krea2_turbo_int8_convrot.safetensors","clip":"qwen3vl_4b_fp8_scaled.safetensors","vae":"qwen_image_vae.safetensors","lora":"krea2_outpaint_rank32.safetensors"}
 IDEOGRAM_FILES={"unet":"ideogram_4.6_int8_convrot.safetensors","clip":"qwen3vl_8b_int8_convrot.safetensors","vae":"flux2-vae.safetensors","lora":"qwen3vl_8b_ideogram_4.6_magic_prompt_lora_bf16.safetensors"}
-# Ideogram 4.6 GGUF routes (2.7.2): molbal's GGUF builds of the
+# Ideogram 4.6 GGUF routes (2.2.2): molbal's GGUF builds of the
 # backbone, keyed by the chooser def's own route field.  molbal's
 # files declare the 'ideogram46' architecture molbal's loader
 # registers; other repos' GGUFs declare 'ideogram' and are a
@@ -2222,7 +2222,7 @@ def require_moss_nodes():
 
 def require_ideogram_gguf_node():
     """Plain refusal when ComfyUI has not loaded the Dynamic
-    VRAM GGUF loader -- the Ideogram GGUF route (2.7.2) runs on
+    VRAM GGUF loader -- the Ideogram GGUF route (2.2.2) runs on
     molbal's ComfyUI-GGUF fork, and the older city96 build loads
     FLUX Fill GGUFs but has no Ideogram architecture and no
     Dynamic VRAM node, so it cannot run this route at all.
@@ -3757,14 +3757,45 @@ def _boundary_line_offsets(rows, strip):
 
 def _apply_boundary_repair(pixels, coord, rows, strip):
     """Rebuilt where the sides correspond, the model's own pixels
-    (minus the measured line) where they do not, faded between."""
+    (minus the measured line) where they do not, faded between.
+
+    A rebuilt pixel is the tone ramp PLUS the scanline's own
+    grain: the part of (original - ramp + line offset) that is
+    not smooth along the strip.  The measured offset takes the
+    line out of that difference first -- the line is the part
+    that is the same on every corresponding scanline, which is
+    exactly what the offset measures -- and a moving average
+    along the strip takes out the row's own smooth tone
+    deviation, which is the ramp's business.  What remains is
+    the grain, and it is present at every repair weight, so a
+    rebuilt row is no longer a smooth row.  Smooth rows
+    alternating with textured kept rows at full texture
+    amplitude were the dashed zipper on real sand (2.2.3,
+    measured 4.3-5.2x on the real beach file): an alternation
+    in the rows' base values, which grain added over the whole
+    field afterwards (2.2.1) could not hide.  On a smooth
+    redraw the difference is ~zero and the rebuilt row is the
+    ramp as before, with the line in neither."""
     offsets = _boundary_line_offsets(rows, strip)
-    weights = [row[0] for row in rows]
-    for i, ((_, original, ramp), weight) in enumerate(zip(rows, weights)):
+    window = max(5, len(strip) + 1)
+    if window % 2 == 0:
+        window += 1
+    half = window // 2
+    for i, (weight, original, ramp) in enumerate(rows):
+        raw = {d: tuple(original[d][c] - ramp[d][c] + offsets[d][c]
+                        for c in range(3)) for d in strip}
+        texture = {}
+        for j, d in enumerate(strip):
+            lo = strip[max(0, j - half)]
+            hi = strip[min(len(strip) - 1, j + half)]
+            span = [raw[k] for k in strip if lo <= k <= hi]
+            texture[d] = tuple(
+                raw[d][c] - sum(px[c] for px in span) / len(span)
+                for c in range(3))
         for d in strip:
             pixels[coord(i, d)] = tuple(
                 max(0, min(255, round(
-                    weight * ramp[d][c]
+                    weight * (ramp[d][c] + texture[d][c])
                     + (1 - weight) * (original[d][c] + offsets[d][c]))))
                 for c in range(3))
 
@@ -4013,7 +4044,7 @@ def _match_boundary_texture(frame, photo, placement, edges, scale,
                  "depth_px": depth}
         info[edge] = entry
         if symmetric and -deficit > 0.8:
-            # Stage-join excess (2.4.1): the previous stage was
+            # Stage-join excess (2.1.1): the previous stage was
             # generated at the same megapixels on a smaller rectangle
             # and resized down into this frame, so its grain lands
             # finer and weaker than the new stage's native grain
@@ -4102,7 +4133,9 @@ FIELD_GRAIN_TOL = 0.35       # per-channel sigma slack before treating
 FIELD_GRAIN_MAX_ADD = 12.0   # synthesized residual sigma cap
 FIELD_GRAIN_SOFTEN_MAX = 0.85
 FIELD_GRAIN_STRUCTURE_MAX = 1.6  # field coarse/fine balance: above,
-                                 # the field is scene structure
+                                 # the field MIGHT be scene structure
+FIELD_GRAIN_STRUCTURE_COARSE_REL = 0.40  # ...but only if its coarse
+                                 # energy rivals the photo's own
 
 
 def _hist_sigma(hist):
@@ -4238,12 +4271,37 @@ def _match_field_grain(frame, photo, placement, edges, scale,
     # Noise, empty or not, keeps a coarse/fine balance near the
     # measured noise range (~1.1-1.35); a blurred scene's balance
     # runs far higher.  Only empty or noise-like fields are treated.
+    #
+    # 2.2.3: the balance alone is not enough evidence.  Blur eats
+    # the fine scale first, so a merely SOFT field -- an upscaled
+    # or defocused generation, MOSS's beach field the measured
+    # case (fine 1.48, coarse 2.97, balance 2.0) -- reads exactly
+    # like structure by ratio while carrying a fraction of the
+    # photo's energy.  What separates it from a drawn pattern is
+    # the coarse scale: a pattern is strong where the scene is
+    # strong, so the skip now also requires the field's coarse
+    # energy to rival the photo's own (MOSS's field: 0.21x the
+    # photo's coarse sigma; a faithful redraw of striped bedding:
+    # 0.67x, and it stays skipped).  A fine-scale share clause
+    # was tried and measured out: a structured redraw keeps half
+    # the photo's fine energy too (0.50 share on the bedding
+    # fixture), so fine share cannot tell the two apart and only
+    # the coarse share is used.  A soft field fails the coarse
+    # test and is treated: under-textured is what grain matching
+    # is for.
     field_fine = sum(s[0] for s in field_sig) / 3.0
     field_coarse = sum(s[1] for s in field_sig) / 3.0
-    noise_like = ((field_fine <= 0.05 and field_coarse < 0.5)
-                  or (field_fine > 0.05
-                      and field_coarse / field_fine
-                      <= FIELD_GRAIN_STRUCTURE_MAX))
+    photo_coarse = sum(s[1] for s in photo_sig) / 3.0
+    if field_fine <= 0.05:
+        # No fine scale at all: an empty field is grain waiting
+        # to happen, but real coarse energy with no fine scale
+        # is a drawn pattern (the striped-bedding shape).
+        noise_like = field_coarse < 0.5
+    else:
+        noise_like = (
+            field_coarse / field_fine <= FIELD_GRAIN_STRUCTURE_MAX
+            or field_coarse < (FIELD_GRAIN_STRUCTURE_COARSE_REL
+                               * photo_coarse))
     if not noise_like:
         info["skipped"] = ("generated field carries scene structure, "
                            "not grain; left alone")
@@ -4261,7 +4319,7 @@ def _match_field_grain(frame, photo, placement, edges, scale,
     # whose band match softens): that match softens its band with
     # a share calibrated on the band itself, and a second, cruder
     # whole-field soften over the same pixels measurably undid it
-    # (the 2.4.1 join step went back up).  Beyond the band the
+    # (the 2.1.1 join step went back up).  Beyond the band the
     # field soften is the only treatment, so it owns everything
     # from there out.  On ordinary composites the band match never
     # softens, so the field soften uses the plain mask throughout.
@@ -5625,7 +5683,7 @@ def generate_klein9b_one(source, preset_key, mode_key, prompt, seed, steps,
                          guidance, ultrawide_7680, progress, profile=None,
                          model=None, cancel_event=None, state_out=None,
                          placement_spec=None):
-    """FLUX.2 Klein 9B as a Wallpaper engine (2.2.0): ONE distilled
+    """FLUX.2 Klein 9B as a Wallpaper engine (2.1.0): ONE distilled
     pass over the whole canvas on the official outpainting template
     -- the placed canvas goes in as the reference and Klein
     regenerates the entire frame from it.  No staged passes, no
@@ -5808,7 +5866,7 @@ def _krea2_direction(rect, size):
 def build_krea2_workflow(source_name, prompt, seed, steps=8,
                          size=(1024, 1024), direction="extend_up",
                          prefix="wallpaper_krea2"):
-    """The registered-outpaint graph for Krea 2 Turbo (2.3.0),
+    """The registered-outpaint graph for Krea 2 Turbo (2.1.0),
     following RealRebelAI's reference wiring: UNETLoader -> the
     outpaint LoRA -> the model patch (fed the Canvas node's
     placement string); the Canvas node registers the placed photo
@@ -5861,7 +5919,7 @@ def generate_krea2_one(source, preset_key, mode_key, prompt, seed, steps,
                        guidance, ultrawide_7680, progress, profile=None,
                        model=None, cancel_event=None, state_out=None,
                        placement_spec=None):
-    """Krea 2 Turbo as a Wallpaper engine (2.3.0): ONE pass on the
+    """Krea 2 Turbo as a Wallpaper engine (2.1.0): ONE pass on the
     community krea2-outpaint LoRA's registered-outpaint mechanism.
     The placed photo (at the placement rect's size) goes to the
     Rebels Canvas node, which registers it into the target canvas;
@@ -6003,7 +6061,7 @@ def generate_krea2_one(source, preset_key, mode_key, prompt, seed, steps,
 
 
 # ----------------------------------------------------------------------
-# Auto-describe (2.7.0).  An empty Wallpaper prompt box used to send
+# Auto-describe (2.2.0).  An empty Wallpaper prompt box used to send
 # the engines a blank or background-only prompt, and every bad
 # extension traced back to that: the engines cannot see the photo,
 # so they invent the scene.  With auto-describe on (the default),
@@ -6103,7 +6161,7 @@ def build_caption_workflow(image_name, node_class):
 
     TextGenerateV2 declares its images as a V3 autogrow input, so
     the photo travels as the flat dotted key "images.image1" --
-    the same contract the Ideogram 4.6 graph fix (2.6.1) follows.
+    the same contract the Ideogram 4.6 graph fix (2.1.2) follows.
     The older TextGenerate takes a plain "image" link instead.
     sampling_mode "off" is greedy decoding: the same photo earns
     the same description every time."""
@@ -6259,7 +6317,7 @@ def build_ideogram_workflow(canvas_name, prompt, seed, steps=12,
     24GB-card set, and on 16GB the encoder must offload or the
     backbone has nowhere to live.
 
-    The GGUF variant (2.7.2, ``gguf_unet`` set) changes exactly
+    The GGUF variant (2.2.2, ``gguf_unet`` set) changes exactly
     two nodes: the backbone loads through molbal's
     UnetLoaderGGUFDynamicVRAM instead of UNETLoader, and the
     encoder loads on the default device instead of CPU -- the
@@ -6269,7 +6327,7 @@ def build_ideogram_workflow(canvas_name, prompt, seed, steps=12,
     only the conditioning, so the rest of the graph is
     byte-identical by design.
 
-    Wiring contract that 2.6.0 got wrong (fixed in 2.6.1): both
+    Wiring contract that 2.1.0 got wrong (fixed in 2.1.2): both
     nodes' `images` inputs are ComfyUI V3 Autogrow inputs, which
     the API prompt carries as FLAT DOTTED KEYS -- Magic Prompt's
     slots are named image1..image50 (TemplateNames), Reference
@@ -6338,7 +6396,7 @@ def generate_ideogram_one(source, preset_key, mode_key, prompt, seed,
                           steps, guidance, ultrawide_7680, progress,
                           profile=None, model=None, cancel_event=None,
                           state_out=None, placement_spec=None):
-    """Ideogram 4.6 dev as a Wallpaper engine (2.5.0): ONE
+    """Ideogram 4.6 dev as a Wallpaper engine (2.1.0): ONE
     precise-edit pass over the placed canvas on ComfyUI's official
     edit template, then finish_result composites the original back
     (interior_redrawn=True), so the stored state has the Fill
@@ -6346,7 +6404,7 @@ def generate_ideogram_one(source, preset_key, mode_key, prompt, seed,
     (blank gets IDEOGRAM_DEFAULT_PROMPT in the worker); Magic
     Prompt expands it in the graph.  ``guidance`` is recorded, not
     applied: the 4.6 profile has no CFG.  A model def carrying an
-    ``ideogram_route`` runs the GGUF variant (2.7.2) -- its own
+    ``ideogram_route`` runs the GGUF variant (2.2.2) -- its own
     backbone file, the fork loader, and a plain refusal when
     ComfyUI has not loaded that loader; the INT8 route is never
     substituted for it, nor it for the INT8 route.
@@ -6540,7 +6598,7 @@ def generate_moss_one(source, preset_key, mode_key, prompt, seed,
                       steps, guidance, ultrawide_7680, progress,
                       profile=None, model=None, cancel_event=None,
                       state_out=None, placement_spec=None):
-    """MOSS AnyPaint as a Wallpaper engine (2.6.0): ONE outpaint
+    """MOSS AnyPaint as a Wallpaper engine (2.1.0): ONE outpaint
     pass where Prepare pads the placed photo by the placement
     margins, then finish_result composites the original back
     (interior_redrawn=True).  MOSS-Image-Base is a ~1-2 MP class
@@ -6682,7 +6740,7 @@ def generate_fullframe_one(source, preset_key, mode_key, prompt, seed,
                            steps, guidance, ultrawide_7680, progress,
                            profile=None, model=None, cancel_event=None,
                            state_out=None, placement_spec=None):
-    """Full-frame (2.4.0): the Gemini-style engine.  The photo is
+    """Full-frame (2.1.0): the Gemini-style engine.  The photo is
     placed on the target canvas with the current Placement setting
     and Qwen-Image-Edit 2.1 regenerates the ENTIRE frame in one
     pass from the prompt as scene instruction -- the person is
@@ -10237,7 +10295,7 @@ def _fill_pack(key, file_name, approx, minimum, description):
 
 
 def _ideogram_gguf_pack(key, file_name, approx, minimum, description):
-    """One Ideogram 4.6 GGUF pack (2.7.2): molbal's backbone plus
+    """One Ideogram 4.6 GGUF pack (2.2.2): molbal's backbone plus
     the three files every Ideogram route shares.  The shared
     files are marked shared here (they are the INT8 pack's files
     too), so this pack reads [partial] only from its own backbone
@@ -10422,7 +10480,7 @@ MODEL_PACKS = {
     },
     "flux2_klein_9b": {
         "label": KLEIN9B_INSTALLER_TOGGLE,
-        "description": ("FLUX.2 Klein 9B as a Wallpaper engine (2.2.0), about 18.4 GB: "
+        "description": ("FLUX.2 Klein 9B as a Wallpaper engine (2.1.0), about 18.4 GB: "
                         "the distilled 9B fp8 model, its Qwen3 8B text encoder, and the "
                         "FLUX.2 VAE (the same file the Klein 4B pack installs, counted "
                         "once). One pass over the whole canvas on ComfyUI's official "
@@ -10454,7 +10512,7 @@ MODEL_PACKS = {
     },
     "krea2": {
         "label": KREA2_INSTALLER_TOGGLE,
-        "description": ("Krea 2 as a Wallpaper engine (2.3.0), about 19.2 GB: "
+        "description": ("Krea 2 as a Wallpaper engine (2.1.0), about 19.2 GB: "
                         "Krea 2 Turbo (int8 convrot build, Comfy-Org repack), its "
                         "Qwen3-VL text encoder, the Qwen Image VAE (this pack's own "
                         "file -- not byte-identical to the Qwen pack's VAE, so it "
@@ -10493,7 +10551,7 @@ MODEL_PACKS = {
     },
     "ideogram_46": {
         "label": IDEOGRAM_INSTALLER_TOGGLE,
-        "description": ("Ideogram 4.6 dev as a Wallpaper engine (2.5.0), about "
+        "description": ("Ideogram 4.6 dev as a Wallpaper engine (2.1.0), about "
                         "19.1 GB: the int8 diffusion backbone and Magic Prompt "
                         "LoRA from Ideogram's gated Comfy repo, the Qwen3-VL 8B "
                         "int8 text encoder (the same file the Qwen pack "
@@ -10530,7 +10588,7 @@ MODEL_PACKS = {
     "ideogram_46_gguf_q6_k": _ideogram_gguf_pack(
         "ideogram_46_gguf_q6_k", "ideogram_4.6_dev-Q6_K.gguf",
         8_346_030_400, 8_000_000_000,
-        "Ideogram 4.6 dev as a Wallpaper engine on 16GB (2.7.2), about "
+        "Ideogram 4.6 dev as a Wallpaper engine on 16GB (2.2.2), about "
         "18.9 GB: molbal's Q6_K GGUF build of the backbone (ungated), "
         "plus the Qwen3-VL 8B int8 text encoder, Magic Prompt LoRA and "
         "FLUX.2 VAE it shares with the Ideogram INT8 pack (counted "
@@ -10547,7 +10605,7 @@ MODEL_PACKS = {
     "ideogram_46_gguf_q4_k_m": _ideogram_gguf_pack(
         "ideogram_46_gguf_q4_k_m", "ideogram_4.6_dev-Q4_K_M.gguf",
         6_879_580_480, 6_600_000_000,
-        "Ideogram 4.6 dev as a Wallpaper engine on 16GB (2.7.2), about "
+        "Ideogram 4.6 dev as a Wallpaper engine on 16GB (2.2.2), about "
         "17.4 GB: molbal's Q4_K_M GGUF build of the backbone (ungated, "
         "6.88 GB), plus the same shared Qwen3-VL int8 encoder, Magic "
         "Prompt LoRA and FLUX.2 VAE as the other Ideogram packs. The "
@@ -10558,7 +10616,7 @@ MODEL_PACKS = {
         "are never bundled."),
     "moss_anypaint": {
         "label": MOSS_INSTALLER_TOGGLE,
-        "description": ("MOSS AnyPaint as a Wallpaper engine (2.6.0), about "
+        "description": ("MOSS AnyPaint as a Wallpaper engine (2.1.0), about "
                         "16.7 GB: MOSS-Image-Base int8, its Qwen3.5 9B int8 "
                         "encoder and small FLUX.2 VAE from Comfy-Org's "
                         "repack, the community AnyPaint rank-32 adapter and "
@@ -10644,7 +10702,7 @@ MODEL_PACKS = {
     },
 }
 
-# The ComfyUI-GGUF node is molbal's fork (2.7.2), pinned to the
+# The ComfyUI-GGUF node is molbal's fork (2.2.2), pinned to the
 # v26-12-09 tag: it is a superset of city96's build (same
 # UnetLoaderGGUF for FLUX Fill) that adds the Ideogram 4.6
 # architecture and the Dynamic VRAM loader the Ideogram GGUF
@@ -10980,7 +11038,7 @@ def gguf_node_installed(comfy):
 
 def gguf_node_supports_ideogram(comfy):
     """True when the installed ComfyUI-GGUF pack is molbal's fork
-    build that knows the Ideogram 4.6 architecture (2.7.2): its
+    build that knows the Ideogram 4.6 architecture (2.2.2): its
     loader registers 'ideogram46' and its nodes carry the Dynamic
     VRAM loader.  city96's build has neither, so a present node
     folder alone is not enough for the Ideogram GGUF routes."""
@@ -11058,7 +11116,7 @@ def model_packs_status(comfy_dir=None, packs=None, profile=None):
             # only it owns, a partial download of any of its files, or
             # the whole pack.  A shared file another pack installed
             # does not by itself make this pack "partial" -- before
-            # 2.6.1 it did, so a pack whose own files had never
+            # 2.1.2 it did, so a pack whose own files had never
             # downloaded (the gated Ideogram pack) sat at [partial]
             # forever, even after Remove.
             "any_present": available and (
@@ -11716,7 +11774,7 @@ def _ensure_gguf_node(comfy, cancel_event=None, download_dir=None,
     not run.  Returns True when it installed or replaced the node
     (ComfyUI then needs a restart to load it).
 
-    With require_ideogram (the Ideogram GGUF packs, 2.7.2), an
+    With require_ideogram (the Ideogram GGUF packs, 2.2.2), an
     installed city96 build is not enough: it cannot load Ideogram
     GGUFs at all.  The old folder is moved aside to
     ComfyUI-GGUF-city96-backup beside ComfyUI -- never deleted, and
@@ -12531,7 +12589,7 @@ def render_upscale_layer(image, target, model, progress=None,
     # key string is resolved here so it can never reach
     # _comfy_upscale_once, where model["file"] on a string died
     # with "string indices must be integers, not 'str'" (the
-    # Full-frame delivery upscale, fixed in 2.7.1).
+    # Full-frame delivery upscale, fixed in 2.2.1).
     if isinstance(model, str):
         model = upscale_model_def(model)
     image = flatten_on_white(image)[0]
@@ -12892,7 +12950,7 @@ def _job_worker(job_id, payload):
             raise ValueError("Prompt must be text.")
         cancel_event = CANCEL_EVENTS.get(job_id)
         tracker = ProgressTracker(job_id, attempts)
-        # Auto-describe (2.7.0): an empty prompt box is captioned
+        # Auto-describe (2.2.0): an empty prompt box is captioned
         # locally and the caption becomes the job's prompt BEFORE
         # every engine's own prompt handling below, so each engine
         # consumes it exactly like typed text -- the default Qwen
@@ -13045,7 +13103,7 @@ def _job_worker(job_id, payload):
                          "prompt_sent": info.get("prompt_sent", prompt),
                          "prompt_route": info.get(
                              "prompt_route", model.get("prompt_route")),
-                         # Auto-describe provenance (2.7.0): the
+                         # Auto-describe provenance (2.2.0): the
                          # flag labels the caption everywhere the
                          # prompt is shown; the note is set only
                          # when a caption was attempted or expected

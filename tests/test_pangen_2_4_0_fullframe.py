@@ -1,4 +1,4 @@
-"""PanGen 2.4.0: the Full-frame (Gemini-style) Wallpaper engine.
+"""PanGen 2.1.0: the Full-frame (Gemini-style) Wallpaper engine.
 
 Every other engine masks the scene and composites the original
 photo back pixel-real.  This one deliberately does not: the photo
@@ -174,7 +174,7 @@ class FullFrameRouteTests(unittest.TestCase):
                          list(native))
         # Delivery to the exact target went through the Remacri
         # upscale path (the native frame is smaller than the
-        # iPhone final).  2.7.1: the route hands the renderer the
+        # iPhone final).  2.2.1: the route hands the renderer the
         # resolved model record, not the bare key -- the bare
         # string crashed the real renderer in the upscaling phase
         # ("string indices must be integers, not 'str'").

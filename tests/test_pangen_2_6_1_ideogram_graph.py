@@ -1,4 +1,4 @@
-"""PanGen 2.6.1: the Ideogram 4.6 graph's node-input contract.
+"""PanGen 2.1.2: the Ideogram 4.6 graph's node-input contract.
 
 The real-Windows failure this pins: every Ideogram job died in
 about 3 seconds with "ComfyUI generation failed in
@@ -135,7 +135,7 @@ class IdeogramGraphContractTests(unittest.TestCase):
                     # The crash shape: a bare `images` link.
                     self.assertNotIn(name, inputs,
                                      f"{node_id} {name}: plain link "
-                                     "is the 2.6.0 crash")
+                                     "is the 2.1.0 crash")
                     nested = nest_autogrow(inputs, name)
                     self.assertEqual(nested, {name: want},
                                      f"{node_id} {name}")

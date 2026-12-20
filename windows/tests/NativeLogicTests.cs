@@ -143,7 +143,7 @@ static class NativeLogicTests
               && NativeModels.EngineOf(engineRows[2]) == "flux_fill",
               "the model picker shows one engine's rows only; a row with no engine field is FLUX, as the backend has it");
 
-        // ---- engine (2.2.0): FLUX.2 Klein 9B joins the same rails ----
+        // ---- engine (2.1.0): FLUX.2 Klein 9B joins the same rails ----
         Check(new NativeSettings().With(Wire(new JsonObject
                   { ["engine"] = "klein9b" })).Engine == "klein9b",
               "engine overlay: klein9b sticks like the other engines");
@@ -156,7 +156,7 @@ static class NativeLogicTests
                          new[] { "q6_k", "q3_k_s", "legacy_no_engine" }),
               "the Klein 9B row belongs to the Klein 9B engine only -- never under FLUX Fill");
 
-        // ---- engine (2.3.0): Krea 2 joins the same rails ----
+        // ---- engine (2.1.0): Krea 2 joins the same rails ----
         Check(new NativeSettings().With(Wire(new JsonObject
                   { ["engine"] = "krea2" })).Engine == "krea2",
               "engine overlay: krea2 sticks like the other engines");
@@ -168,7 +168,7 @@ static class NativeLogicTests
                      .Select(m => NativeJson.Str(m, "key")).SequenceEqual(new[] { "klein_9b" }),
               "the Krea 2 row belongs to the Krea 2 engine only -- never under another engine");
 
-        // ---- engine (2.6.0): Full-frame joins the same rails ----
+        // ---- engine (2.1.0): Full-frame joins the same rails ----
         Check(new NativeSettings().With(Wire(new JsonObject
                   { ["engine"] = "full_frame" })).Engine == "full_frame",
               "engine overlay: full_frame sticks like the other engines");

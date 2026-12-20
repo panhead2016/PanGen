@@ -23,7 +23,7 @@ public static class Logic
     /// the versioned deliverable names in build.sh are pinned to it
     /// by the tests.  This never replaces the backend build-hash
     /// handshake, which is what proves the code on disk is running.
-    public const string Version = "2.7.2";
+    public const string Version = "2.2.3";
     public const string DisplayName = AppName + " " + Version;
     public const string SetupFileName = "PanGen-Setup-" + Version + ".exe";
     /// The name before 2026-12-14, for migration only: detecting an
@@ -198,7 +198,7 @@ public static class Logic
         if (set.Contains(Pack.Qwen) && set.Contains(Pack.QwenEdit))
             total -= PackBytes(Pack.QwenEdit);
         // The Qwen3-VL encoder file rides in the Qwen trio, the
-        // Ideogram INT8 pack and both Ideogram GGUF packs (2.7.2);
+        // Ideogram INT8 pack and both Ideogram GGUF packs (2.2.2);
         // the FLUX.2 VAE rides in Klein, Klein 9B and all three
         // Ideogram packs.  Count each shared file once however
         // many of its carriers are ticked.

@@ -6,7 +6,7 @@ import wallpaper_app as w
 class TwelveGb(unittest.TestCase):
     def test_profile_exists_q3_no_qwen(self):
         self.assertEqual(w.PROFILES["12gb"]["unet"], "flux1-fill-dev-Q3_K_S.gguf")
-        # 2.4.0 adds the Full-frame engine's row (Qwen Edit trio) --
+        # 2.1.0 adds the Full-frame engine's row (Qwen Edit trio) --
         # still no staged-Qwen wallpaper model on 12GB.
         self.assertEqual(w.WALLPAPER_MODEL_ORDER["12gb"], ("q3_k_s", "q6_k", "qwen_full_frame"))
         self.assertEqual(w.DEFAULT_WALLPAPER_MODEL["12gb"], "q3_k_s")

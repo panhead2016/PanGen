@@ -1,4 +1,4 @@
-"""PanGen 2.7.2: the Ideogram 4.6 GGUF route for 16GB cards.
+"""PanGen 2.2.2: the Ideogram 4.6 GGUF route for 16GB cards.
 
 molbal's GGUF builds of the backbone (Q6_K default, Q4_K_M
 lighter) load through molbal's ComfyUI-GGUF fork (Dynamic VRAM
@@ -44,7 +44,7 @@ FORK_LOADER = "IMG_ARCH_LIST = ['flux', 'ideogram', 'ideogram46']\n"
 
 class GgufCatalogTests(unittest.TestCase):
     def test_version_and_defs(self):
-        self.assertEqual(w.VERSION, "2.7.2")
+        self.assertEqual(w.VERSION, "2.2.3")
         for key, file_name, route in (
                 ("ideogram_46_gguf_q6_k", Q6, "gguf_q6_k"),
                 ("ideogram_46_gguf_q4_k_m", Q4, "gguf_q4_k_m")):
@@ -98,7 +98,7 @@ class GgufCatalogTests(unittest.TestCase):
             self.assertEqual(sum(f["approx_bytes"]
                                  for f in pack["files"]), total)
             # Every shared file is marked shared in the GGUF packs,
-            # so status and Remove judge them as shared (2.6.1).
+            # so status and Remove judge them as shared (2.1.2).
             for spec in pack["files"][1:]:
                 self.assertTrue(spec["shared"], spec["name"])
             # The encoder is the INT8 safetensors file, never a

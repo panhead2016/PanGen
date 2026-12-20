@@ -1,7 +1,7 @@
-"""PanGen 2.7.1: whole-field grain matching + dotted stage joins
+"""PanGen 2.2.1: whole-field grain matching + dotted stage joins
 + the Full-frame delivery-upscale crash.
 
-The 2.7.0 beach runs (2026-12-19): the content was right on
+The 2.2.0 beach runs (2026-12-19): the content was right on
 every engine, but the generated field's fine grain was smoother
 than the photo's, so the composited original's rectangle still
 read through (MOSS seed 1807931067 "VERY close" — grain step the
@@ -249,7 +249,7 @@ class DottedJoinTests(unittest.TestCase):
                 [prof[xc - 220:xc - 160], prof[xc + 160:xc + 220]]))
             flat = [x for x in range(xc - 20, xc + 21)
                     if prof[x] < control * 0.55]
-            # 2.7.0 smeared a 10-11 px flat strip here; the
+            # 2.2.0 smeared a 10-11 px flat strip here; the
             # texture-preserving repair leaves at most the
             # feather's own ~2 px.
             self.assertLessEqual(len(flat), 3,
@@ -257,7 +257,7 @@ class DottedJoinTests(unittest.TestCase):
 
 
 class FullFrameUpscaleCrashTests(unittest.TestCase):
-    """The 2.7.0 Full-frame run (2026-12-19): generation
+    """The 2.2.0 Full-frame run (2026-12-19): generation
     finished all 25 steps, then the job died in the upscaling
     phase with "string indices must be integers, not 'str'".
     Cause: generate_fullframe_one handed render_upscale_layer
@@ -267,7 +267,7 @@ class FullFrameUpscaleCrashTests(unittest.TestCase):
     run happened to be an empty prompt with Auto-describe on, but
     any Full-frame job whose native generation is smaller than
     the final frame (so delivery needs the AI upscale pass) hit
-    it.  The 2.4.0 tests mocked render_upscale_layer outright,
+    it.  The 2.1.0 tests mocked render_upscale_layer outright,
     which is why it shipped.  These tests run the REAL layer
     renderer; only the ComfyUI boundary is mocked."""
 

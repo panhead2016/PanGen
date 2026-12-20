@@ -1,4 +1,4 @@
-// PanGen 2.7.0 checks: Auto-describe's window half.
+// PanGen 2.2.0 checks: Auto-describe's window half.
 //
 // The backend owns the captioning; the window owns the choice.
 // These pin: the Settings toggle's app-data file the backend
@@ -47,45 +47,45 @@ public static class AutoDescribe270Tests
     {
         // ---- the toggle's app-data file -------------------------
         Check(AutoDescribeStore.Load(root),
-              "2.7.0: absent auto-describe.json reads as ON (the default)");
+              "2.2.0: absent auto-describe.json reads as ON (the default)");
         AutoDescribeStore.Save(root, false);
         Check(File.ReadAllText(AutoDescribeStore.PathFor(root))
                   .Contains("\"auto_describe\": false")
               && !AutoDescribeStore.Load(root),
-              "2.7.0: Save(false) writes the file the backend reads, and Load honours it");
+              "2.2.0: Save(false) writes the file the backend reads, and Load honours it");
         AutoDescribeStore.Save(root, true);
-        Check(AutoDescribeStore.Load(root), "2.7.0: Save(true) reads back on");
+        Check(AutoDescribeStore.Load(root), "2.2.0: Save(true) reads back on");
         File.WriteAllText(AutoDescribeStore.PathFor(root), "not json {");
         Check(AutoDescribeStore.Load(root),
-              "2.7.0: a damaged toggle file reads as ON, never a silent off");
+              "2.2.0: a damaged toggle file reads as ON, never a silent off");
         File.WriteAllText(AutoDescribeStore.PathFor(root),
             "{\"auto_describe\": \"no\"}");
         Check(AutoDescribeStore.Load(root),
-              "2.7.0: a non-boolean toggle value reads as ON");
+              "2.2.0: a non-boolean toggle value reads as ON");
 
         // ---- ui-state round trip --------------------------------
         var state = new NativeUiState { AutoDescribe = false };
         var back = NativeUiStateStore.Deserialize(
             NativeUiStateStore.Serialize(state));
         Check(back?.AutoDescribe == false,
-              "2.7.0: ui-state keeps an explicit auto-describe off");
+              "2.2.0: ui-state keeps an explicit auto-describe off");
         var legacy = NativeUiStateStore.Deserialize("{\"Version\": 1}");
         Check(legacy?.AutoDescribe == null,
-              "2.7.0: an older ui-state has no auto-describe field (null -> default on)");
+              "2.2.0: an older ui-state has no auto-describe field (null -> default on)");
 
         // ---- result card meta ------------------------------------
         string metaAuto = NativeText.ResultMeta(Entry(true, null));
         Check(metaAuto.Contains("prompt auto-described"),
-              "2.7.0: an auto-described result's meta says so");
+              "2.2.0: an auto-described result's meta says so");
         const string noteText = "Auto-describe did not run: it uses the "
             + "Qwen3-VL model from the Qwen or Ideogram pack, which is "
             + "not installed on this PC, so this job ran with an empty prompt.";
         string metaNote = NativeText.ResultMeta(Entry(false, noteText));
         Check(metaNote.EndsWith(noteText),
-              "2.7.0: a caption that could not run leaves its plain note at the end of the meta");
+              "2.2.0: a caption that could not run leaves its plain note at the end of the meta");
         string metaPlain = NativeText.ResultMeta(Entry(false, null));
         Check(!metaPlain.Contains("auto-descri"),
-              "2.7.0: an ordinary typed-prompt result carries no auto-describe text");
+              "2.2.0: an ordinary typed-prompt result carries no auto-describe text");
 
         // ---- History rerun label ---------------------------------
         var wire = (JsonObject)JsonNode.Parse(Entry(true, null).ToJsonString())!;
@@ -93,12 +93,12 @@ public static class AutoDescribe270Tests
         Check(rerun.PromptAutoDescribed
               && NativeRerun.PromptLine(rerun)
                     .StartsWith("Prompt (auto-described): "),
-              "2.7.0: History names an auto-described prompt as one, caption in the box");
+              "2.2.0: History names an auto-described prompt as one, caption in the box");
         var wireTyped = (JsonObject)JsonNode.Parse(Entry(false, null).ToJsonString())!;
         var rerunTyped = NativeRerun.Normalize(wireTyped).Rerun!;
         Check(!rerunTyped.PromptAutoDescribed
               && NativeRerun.PromptLine(rerunTyped).StartsWith("Prompt: "),
-              "2.7.0: a typed prompt keeps the plain Prompt label");
+              "2.2.0: a typed prompt keeps the plain Prompt label");
 
         // ---- shipped-source agreement -----------------------------
         string repo = AppContext.BaseDirectory;
@@ -112,14 +112,14 @@ public static class AutoDescribe270Tests
         string downloads = File.ReadAllText(Path.Combine(win, "Downloads.cs"));
         Check(app.Contains("AUTO_DESCRIBE_FILENAME = \"auto-describe.json\"")
               && downloads.Contains("\"auto-describe.json\""),
-              "2.7.0: backend and window agree on the toggle file name");
+              "2.2.0: backend and window agree on the toggle file name");
         Check(nativeApp.Contains("Auto-describe empty prompts")
               && nativeApp.Contains("AutoDescribeStore.Save"),
-              "2.7.0: Settings carries the toggle and writes the backend's file");
+              "2.2.0: Settings carries the toggle and writes the backend's file");
         Check(app.Contains("def auto_describe(")
               && app.Contains("TextGenerateV2")
               && app.Contains("SaveText"),
-              "2.7.0: the backend captions through ComfyUI's core text nodes");
-        Check(Logic.Version == "2.7.2", "2.7.0: version is 2.7.0");
+              "2.2.0: the backend captions through ComfyUI's core text nodes");
+        Check(Logic.Version == "2.2.3", "2.2.0: version is 2.2.0");
     }
 }

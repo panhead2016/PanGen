@@ -1,4 +1,4 @@
-"""PanGen 2.3.0: Krea 2 as a Wallpaper engine.
+"""PanGen 2.1.0: Krea 2 as a Wallpaper engine.
 
 Krea 2 is natively text-to-image only; the engine extends photos
 through the community yijunwang2/krea2-outpaint rank-32 LoRA on

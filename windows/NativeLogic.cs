@@ -3120,7 +3120,7 @@ public sealed class NativeUiState
     public bool TrainingPromptDefaultMigrated { get; set; }
     public bool? Animations { get; set; }
     public bool? CompletionSound { get; set; }
-    /// Auto-describe (2.7.0): null in an older file means the
+    /// Auto-describe (2.2.0): null in an older file means the
     /// default, on.  The backend reads its own app-data copy
     /// (AutoDescribeStore); this field is the window's memory of
     /// the choice between launches.

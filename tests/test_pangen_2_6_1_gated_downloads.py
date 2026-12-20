@@ -1,4 +1,4 @@
-"""PanGen 2.6.1: licence-gated pack downloads and the stuck [partial].
+"""PanGen 2.1.2: licence-gated pack downloads and the stuck [partial].
 
 The real-Windows failure this fixes: the Ideogram 4.6 pack sat at [partial]
 forever -- its two files live in Hugging Face's gated
@@ -265,7 +265,7 @@ class RemoveUnsticksPartialTests(unittest.TestCase):
         self._install_shared_and_other()
         gated = self._status("gated")
         self.assertFalse(gated["installed"])
-        self.assertFalse(gated["any_present"])  # was True before 2.6.1
+        self.assertFalse(gated["any_present"])  # was True before 2.1.2
         self.assertTrue(self._status("other")["installed"])
 
     def test_remove_with_only_shared_files_present(self):

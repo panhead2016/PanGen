@@ -1,4 +1,4 @@
-"""PanGen 2.4.1: staged-pass join banding on fine grain.
+"""PanGen 2.1.1: staged-pass join banding on fine grain.
 
 The previous Qwen stage is generated at the same megapixels on a
 smaller rectangle and resized down into the final frame, so its
@@ -60,7 +60,7 @@ class JoinTextureTests(unittest.TestCase):
                          known.crop((300, 200, 900, 800)).tobytes())
 
     def test_version(self):
-        self.assertEqual(w.VERSION, "2.7.2")
+        self.assertEqual(w.VERSION, "2.2.3")
 
 
 if __name__ == "__main__":

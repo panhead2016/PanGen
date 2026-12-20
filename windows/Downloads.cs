@@ -82,7 +82,7 @@ public static class Catalog
         }
         if (set.Contains(Pack.Klein9B))
         {
-            // The Wallpaper engine pack (2.2.0): BFL's gated fp8
+            // The Wallpaper engine pack (2.1.0): BFL's gated fp8
             // model (the licence box in Setup covers the terms),
             // Comfy-Org's encoder repackaging, and the same FLUX.2
             // VAE destination the Klein 4B pack fills -- Add keeps
@@ -96,7 +96,7 @@ public static class Catalog
         }
         if (set.Contains(Pack.Krea2))
         {
-            // The Wallpaper engine pack (2.3.0): Krea 2 Turbo int8
+            // The Wallpaper engine pack (2.1.0): Krea 2 Turbo int8
             // + Qwen3-VL encoder + the pack's own Qwen Image VAE
             // (not byte-identical to the Qwen pack's VAE) + the
             // community outpaint LoRA, all from Comfy-Org's
@@ -112,7 +112,7 @@ public static class Catalog
         }
         if (set.Contains(Pack.Ideogram))
         {
-            // The Wallpaper engine pack (2.5.0): Ideogram's gated
+            // The Wallpaper engine pack (2.1.0): Ideogram's gated
             // int8 backbone + Magic Prompt LoRA, Comfy-Org's
             // Qwen3-VL encoder (same destination the Qwen packs
             // fill) and the shared FLUX.2 VAE.
@@ -127,7 +127,7 @@ public static class Catalog
         }
         if (set.Contains(Pack.IdeogramGgufQ6) || set.Contains(Pack.IdeogramGgufQ4))
         {
-            // The Ideogram GGUF packs (2.7.2) share the INT8 pack's
+            // The Ideogram GGUF packs (2.2.2) share the INT8 pack's
             // encoder, Magic Prompt LoRA and VAE destinations, so
             // Add keeps one copy of each however the packs combine.
             // Only the backbone differs: molbal's ungated GGUF in
@@ -148,7 +148,7 @@ public static class Catalog
                 M("unet", "ideogram_4.6_dev-Q4_K_M.gguf"), 6_600_000_000L);
         if (set.Contains(Pack.Moss))
         {
-            // The Wallpaper engine pack (2.6.0): MOSS-Image-Base
+            // The Wallpaper engine pack (2.1.0): MOSS-Image-Base
             // int8 + encoder + small VAE (Comfy-Org repack), the
             // AnyPaint adapter and the 8-step DMD2 LoRA.  Apache
             // 2.0 throughout, no gate.
@@ -228,7 +228,7 @@ public static class Catalog
 /// state file is lost, what is on disk is still a valid prefix to resume
 /// from. A part file's length is the truth for its segment: the state
 /// never claims bytes that were not written and fsynced first.
-/// The Settings auto-describe toggle's app-data copy (2.7.0).
+/// The Settings auto-describe toggle's app-data copy (2.2.0).
 /// The window owns the choice (it also lives in ui-state); the
 /// Python backend owns the captioning, so it reads this file at
 /// job time: {"auto_describe": false}.  Absent means the default,
@@ -941,7 +941,7 @@ public sealed class Downloader
 /// The Hugging Face read token, used only for the licence-gated
 /// model packs (FLUX.2 Klein 9B, Ideogram 4.6): Hugging Face refuses
 /// anonymous downloads from gated repos, so the in-app licence tick
-/// alone could never fetch them before 2.6.1.  Stored only in
+/// alone could never fetch them before 2.1.2.  Stored only in
 /// app-data beside update-settings.json -- never in git, logs,
 /// presets or History -- and sent only as the Authorization header
 /// on huggingface.co requests (see Downloader.Authorize).  The Python

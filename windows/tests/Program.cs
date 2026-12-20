@@ -195,7 +195,7 @@ await RunCase("fresh", true, 0, expectGet: true);
     Check(threw && new FileInfo(dest).Length == data.Length + 10, "oversized local file refused, untouched");
 }
 
-// Hugging Face token (2.6.1): sent only to huggingface.co, only when
+// Hugging Face token (2.1.2): sent only to huggingface.co, only when
 // one is saved; a gated 401/403 stops with plain-language steps
 // instead of a retry loop or a bare "server said HTTP 401".
 {
@@ -540,7 +540,7 @@ async Task SegRun(FakeServer server, string dest, int connections = 4) =>
           "Retry-After respected and capped at 120s, plain backoff otherwise");
     Check(server.GetRanges.Any(r => r.From == 540_000), "early-ended segment resumes from its part length");
 }
-// Gated 403 on segments (2.6.1): every segment is refused once, the
+// Gated 403 on segments (2.1.2): every segment is refused once, the
 // download stops with the plain-language gated message, and the
 // token rides on the segment requests when one is saved
 {
@@ -1066,18 +1066,18 @@ Check(Logic.ChooseInstallDir("exe", true, "old", true, "new", true) == "exe"
           "rerun controls: prompt and seed filled, Generate sticky and named, picker, batch warning, running and finished messages");
     // PanGen 1.5: one version, everywhere, and no development-build
     // name in user-facing copy.  Metadata and deliverables pinned.
-    Check(Logic.Version == "2.7.2" && Logic.DisplayName == "PanGen 2.7.2"
-          && Logic.SetupFileName == "PanGen-Setup-2.7.2.exe"
-          && csproj.Contains("<AssemblyVersion>2.7.2</AssemblyVersion>")
-          && csproj.Contains("<FileVersion>2.7.2</FileVersion>")
-          && csproj.Contains("<InformationalVersion>2.7.2</InformationalVersion>")
+    Check(Logic.Version == "2.2.3" && Logic.DisplayName == "PanGen 2.2.3"
+          && Logic.SetupFileName == "PanGen-Setup-2.2.3.exe"
+          && csproj.Contains("<AssemblyVersion>2.2.3</AssemblyVersion>")
+          && csproj.Contains("<FileVersion>2.2.3</FileVersion>")
+          && csproj.Contains("<InformationalVersion>2.2.3</InformationalVersion>")
           && src.Contains("Text = Logic.AppName;")
           && src.Contains("Logic.AppName + \" Setup\"")
           && src.Contains("Version \" + Logic.Version")
           && src.Contains("\"Uninstall \" + Logic.DisplayName")
           && src.Contains("DisplayVersion\", Logic.Version")
           && !src.Contains("PanGen v8") && !src.Contains("v8 "),
-          "PanGen 2.7.2 in window, Setup, uninstaller, Apps entry and exe metadata");
+          "PanGen 2.2.3 in window, Setup, uninstaller, Apps entry and exe metadata");
     Check(src.Contains("Panhead Industries. All rights reserved, and several lefts too.")
           && src.Contains("No pans were harmed.")
           && src.Contains("third-party models and software stay their owners'")
@@ -1137,7 +1137,7 @@ Check(Logic.ChooseInstallDir("exe", true, "old", true, "new", true) == "exe"
           && !src.Contains("Dal" + "ton " + "Gro" + "ves"),
           "1.5 updater: background check, native popup, busy judge, Setup handoff, no token or backdoor");
     // The updater itself still carries no credential anywhere; since
-    // 2.6.1 the one legitimate Authorization in the app is the Hugging
+    // 2.1.2 the one legitimate Authorization in the app is the Hugging
     // Face token, and it lives only in the model downloader.
     {
         string updaterSrc = File.ReadAllText(Path.Combine(win!, "UpdateLogic.cs"))

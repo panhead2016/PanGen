@@ -9,18 +9,15 @@ A panhead2016 production from Panhead Industries. All rights reserved, and sever
 - **1.0** was the first numbered release.
 - **1.1, 1.2, 1.3, 1.4, 1.5, 1.5.1, 1.6, 1.6.1, 1.6.2, 1.6.3, 1.6.4, 1.6.5…** are smaller releases and bugfixes. An AMD **1.6-beta.1** pre-release also exists; stable 1.6 was Qwen Edit, 1.6.1 fixed the upscale, 1.6.2 restores the results pane and adds a plain-background repetition check, 1.6.3 fixes that check's missed band shape, 1.6.4 changes the plain-background method itself, 1.6.5 adds Qwen Create, **2.0** is the left-panel/results rework, and the existing AMD **1.7-beta.1** pre-release stays as-is (not renumbered).
 - **2.0** is the current major release; **2.0.1**, **2.0.2**, **2.0.3** and **2.0.4** are its bug-fix releases so far.
-- **2.1.0** adds a second Wallpaper engine (FLUX.1 Fill, single-pass) beside Qwen.
-- **2.2.0** adds a third Wallpaper engine (FLUX.2 Klein 9B, single-pass) beside Qwen and FLUX Fill.
-- **2.3.0** adds a fourth Wallpaper engine (Krea 2, single-pass, community outpaint LoRA) beside the other three.
-- **2.4.0** adds a fifth Wallpaper engine (Full-frame, Gemini-style whole-picture regeneration on Qwen Edit) — the one engine that does not composite the original back.
-- **2.4.1** fixes staged-pass join banding on fine grain in the Qwen route.
-- **2.5.0** adds a sixth Wallpaper engine (Ideogram 4.6 dev, precise-edit).
-- **2.6.0** adds a seventh Wallpaper engine (MOSS AnyPaint, community outpaint adapter).
-- **2.6.1** fixes licence-gated pack downloads (a Hugging Face token setting), a pack that could sit at [partial] forever, and the Ideogram 4.6 engine's graph wiring.
-- **2.7.0** adds Auto-describe: an empty Wallpaper prompt box now gets a locally written whole-picture description of the photo as its prompt, on every engine.
-- **2.7.1** fixes the generated field's grain not matching the photo's grain (the composited original's rectangle reading through on uniform textures like sand), the dotted vertical lines at the Qwen route's stage joins, and a Full-frame crash in the upscaling phase.
-- **2.7.2** adds a GGUF route for the Ideogram 4.6 engine (molbal's Q6_K build by default, Q4_K_M lighter) so it runs on the GPU on 16 GB cards instead of swapping through the CPU.
-- These notes end at **PanGen 2.7.2**.
+- **The 2.x line was renumbered on December 19, 2026.** The first days shipped a new minor version per engine (2.1.0 through 2.7.2 in two days), which made the line look far older than it is. The numbers below are the calm scheme that replaced them; each affected entry keeps its original number noted, and no release or download was removed in the renumbering — same builds, new labels. From here on: a patch version is the default, a minor version is a batch of features, and a major version is a new generation.
+- **2.1.0** is the engine wave: six Wallpaper engines join Qwen across one minor version — FLUX.1 Fill, FLUX.2 Klein 9B, Krea 2, Full-frame (Gemini-style whole-picture regeneration on Qwen Edit; the one engine that does not composite the original back), Ideogram 4.6 dev and MOSS AnyPaint. Each keeps its own entry below, with its originally released number noted (2.1.0, 2.2.0, 2.3.0, 2.4.0, 2.5.0 and 2.6.0 respectively).
+- **2.1.1** fixes staged-pass join banding on fine grain in the Qwen route (originally released as 2.4.1).
+- **2.1.2** fixes licence-gated pack downloads (a Hugging Face token setting), a pack that could sit at [partial] forever, and the Ideogram 4.6 engine's graph wiring (originally released as 2.6.1).
+- **2.2.0** adds Auto-describe: an empty Wallpaper prompt box now gets a locally written whole-picture description of the photo as its prompt, on every engine (originally released as 2.7.0).
+- **2.2.1** fixes the generated field's grain not matching the photo's grain (the composited original's rectangle reading through on uniform textures like sand), the dotted vertical lines at the Qwen route's stage joins, and a Full-frame crash in the upscaling phase (originally released as 2.7.1).
+- **2.2.2** adds a GGUF route for the Ideogram 4.6 engine (molbal's Q6_K build by default, Q4_K_M lighter) so it runs on the GPU on 16 GB cards instead of swapping through the CPU (originally released as 2.7.2).
+- **2.2.3** fixes the two ways 2.2.1's grain work still failed on the real beach photo: the seam repair's rebuilt scanlines now carry the scanline's own texture instead of flat tone ramps (the dotted stage joins), and the field grain gate no longer mistakes a soft generated field for scene structure (the MOSS grain step). It is also the crossover release for the renumbering above — see its entry.
+- These notes end at **PanGen 2.2.3**.
 
 Model weights have always downloaded separately rather than being bundled with the program. Outputs are PNG.
 
@@ -733,10 +730,10 @@ A minor release: a new generation engine is a major feature. The auto-updater of
 
 © Panhead Industries. All rights reserved, and several lefts too. No pans were harmed. Third-party models and software remain their owners', under their own licences.
 
-## 2.2.0 — FLUX.2 Klein 9B joins Wallpaper as a third engine
+## 2.1.0 — FLUX.2 Klein 9B joins Wallpaper as a third engine (originally released as 2.2.0)
 **December 19, 2026**
 
-A minor release: a new generation engine is a major feature. The auto-updater offers it to 2.1.0 installs (2.2.0 is newer than 2.1.0).
+A minor release: a new generation engine is a major feature. The auto-updater offers it to 2.1.0 installs (2.1.0 is newer than 2.1.0).
 
 ### Added
 - **A third Engine choice in the Wallpaper composer: FLUX.2 Klein 9B**, beside Qwen (the default, behaviour unchanged) and FLUX Fill. The route follows ComfyUI's official "Image Outpainting: FLUX.2 Klein 9B" template: **one pass over the whole canvas** — the photo is placed on the target canvas with the current Placement setting (Whole photo or Large subject), the padded canvas is encoded and handed to the sampler as the reference, and the model extends the scene in a single distilled pass (4 steps). Afterwards the original is composited back with the same margin, feather and tone treatment as the other engines, including the seam-margin strip inside the photo's edges that the model redraws itself — so the photo's interior stays pixel-real, the identical guarantee to the Qwen and Fill routes. A Klein 9B result's stored generation state has the same shape as a Fill result's, so the exact-7680×2160 upscale ride-along and later recomposites work exactly as they do for the other engines. Full parity otherwise: every Wallpaper size, Attempts, batch, Also make and the trio button.
@@ -749,10 +746,10 @@ A minor release: a new generation engine is a major feature. The auto-updater of
 
 © Panhead Industries. All rights reserved, and several lefts too. No pans were harmed. Third-party models and software remain their owners', under their own licences.
 
-## 2.3.0 — Krea 2 joins Wallpaper as a fourth engine
+## 2.1.0 — Krea 2 joins Wallpaper as a fourth engine (originally released as 2.3.0)
 **December 19, 2026**
 
-A minor release: a new generation engine is a major feature. The auto-updater offers it to 2.2.0 installs (2.3.0 is newer than 2.2.0).
+A minor release: a new generation engine is a major feature. The auto-updater offers it to 2.1.0 installs (2.1.0 is newer than 2.1.0).
 
 ### Added
 - **A fourth Engine choice in the Wallpaper composer: Krea 2**, beside Qwen (the default, behaviour unchanged), FLUX Fill and FLUX.2 Klein 9B. Krea 2 is Krea AI's foundation model and is natively text-to-image only — it has no official outpainting. The extension route is the community **yijunwang2/krea2-outpaint rank-32 LoRA** on **Krea 2 Turbo**, run through the registered-outpaint mechanism (RealRebelAI's ComfyUI nodes): the photo is registered into the target canvas at the placement box PanGen already chose (Whole photo or Large subject), the model generates everything else in **one 8-step pass** (CFG 1, euler), and afterwards the original is composited back with the same margin, feather and tone treatment as the other engines. The photo's interior stays pixel-real, the identical guarantee to the other routes, and a Krea 2 result's stored generation state has the same shape as a Fill result's, so the exact-7680×2160 upscale ride-along and later recomposites work exactly as they do elsewhere. Full parity otherwise: every Wallpaper size, Attempts, batch, Also make and the trio button.
@@ -765,10 +762,10 @@ A minor release: a new generation engine is a major feature. The auto-updater of
 
 © Panhead Industries. All rights reserved, and several lefts too. No pans were harmed. Third-party models and software remain their owners', under their own licences.
 
-## 2.4.0 — Full-frame joins Wallpaper as a fifth engine
+## 2.1.0 — Full-frame joins Wallpaper as a fifth engine (originally released as 2.4.0)
 **December 19, 2026**
 
-A minor release: a new generation engine is a major feature. The auto-updater offers it to 2.3.0 installs (2.4.0 is newer than 2.3.0).
+A minor release: a new generation engine is a major feature. The auto-updater offers it to 2.1.0 installs (2.1.0 is newer than 2.1.0).
 
 ### Added
 - **A fifth Engine choice in the Wallpaper composer: Full-frame**, beside Qwen (the default, behaviour unchanged), FLUX Fill, FLUX.2 Klein 9B and Krea 2. Every other engine masks the scene and composites your original photo back pixel-real; this one does what Gemini does. The photo is placed on the target canvas with the current Placement setting (Whole photo or Large subject) and **Qwen-Image-Edit 2.1 regenerates the entire frame in one pass** from your prompt as a scene instruction — a blank prompt sends a built-in default (extend the scene naturally to fill the frame, keep the person, outfit and photographic style). Generation runs at the Edit route's own size for the frame's shape on your profile, then the result is delivered at the exact target size through the existing Remacri upscale path when the target is bigger (the 7680×2160 ultrawide file is sized on from the finished frame, as with every engine — never claimed as native 7680 generation).
@@ -781,10 +778,10 @@ A minor release: a new generation engine is a major feature. The auto-updater of
 
 © Panhead Industries. All rights reserved, and several lefts too. No pans were harmed. Third-party models and software remain their owners', under their own licences.
 
-## 2.4.1 — Stage joins stop banding on fine grain
+## 2.1.1 — Stage joins stop banding on fine grain (originally released as 2.4.1)
 **December 19, 2026**
 
-A patch release: a bug fix, no new engine. The auto-updater offers it to 2.4.0 installs.
+A patch release: a bug fix, no new engine. The auto-updater offers it to 2.1.0 installs.
 
 ### Fixed
 - **Vertical bands at Qwen stage joins on fine uniform texture (sand, plain walls).** A staged Qwen extension generates each stage at the same megapixels on a smaller rectangle, then resizes it down into the final frame — so the previous stage's grain lands finer and weaker than the new stage's native grain outside the join. The seam's texture match only ever *added* texture when the generated side was softer than the known side; excess grain was never treated, and on fine grain that step read as a straight band where the stages met (measured on a real beach ultrawide at about 4.6 texture energy inside the known region against 6.0 outside). Stage-join composites now match texture **symmetrically**: when the generated band beside a join carries more fine detail than the known side, it is softened toward it — calibrated on the band itself so it lands on the known side's energy, not under it — over twice the old depth, fading out so the treatment has no edge of its own. In a synthetic full-resolution fine-grain test the join step shrinks from about 5.5 energy units to about 0.2. The same symmetric match applies when a stored previous stage is joined back during an exact-7680 upscale.
@@ -795,10 +792,10 @@ A patch release: a bug fix, no new engine. The auto-updater offers it to 2.4.0 i
 
 © Panhead Industries. All rights reserved, and several lefts too. No pans were harmed. Third-party models and software remain their owners', under their own licences.
 
-## 2.6.0 — MOSS AnyPaint joins Wallpaper as a seventh engine
+## 2.1.0 — MOSS AnyPaint joins Wallpaper as a seventh engine (originally released as 2.6.0)
 **December 19, 2026**
 
-A minor release: a new generation engine is a major feature. The auto-updater offers it to 2.5.0 installs.
+A minor release: a new generation engine is a major feature. The auto-updater offers it to 2.1.0 installs.
 
 ### Added
 - **MOSS AnyPaint**, a seventh Wallpaper engine beside Qwen, FLUX Fill, FLUX.2 Klein 9B, Krea 2, Full-frame and Ideogram 4.6. MOSS-Image-Base (OpenMOSS, 5B, Apache 2.0) with the community **MOSS AnyPaint** rank-32 outpaint adapter (Apache 2.0) and MIT ComfyUI nodes: known pixels are held during sampling via timestep-matched latent constraints, with a 32 px redraw band inside the photo's edges, in one 8-step pass (euler, simple, CFG 1.0, AnyPaint + 8-step DMD2 LoRAs at 1.0). The prompt describes the complete desired output; blank sends a built-in whole-scene default. PanGen still composites your original photo back pixel-real — the final decode can shift pixels, so the guarantee comes from the composite, exactly as labelled.
@@ -810,10 +807,10 @@ A minor release: a new generation engine is a major feature. The auto-updater of
 
 ---
 
-## 2.5.0 — Ideogram 4.6 dev joins Wallpaper as a sixth engine
+## 2.1.0 — Ideogram 4.6 dev joins Wallpaper as a sixth engine (originally released as 2.5.0)
 **December 19, 2026**
 
-A minor release: a new generation engine is a major feature. The auto-updater offers it to 2.4.1 installs.
+A minor release: a new generation engine is a major feature. The auto-updater offers it to 2.1.1 installs.
 
 ### Added
 - **A sixth Engine choice in the Wallpaper composer: Ideogram 4.6**, beside Qwen (the default, behaviour unchanged), FLUX Fill, FLUX.2 Klein 9B, Krea 2 and Full-frame. Ideogram 4.6 dev is Ideogram's open-weight precise-editing model (9.3B, released December 9, 2026). The photo is placed on the target canvas with the current Placement setting (Whole photo or Large subject), your prompt goes in as the edit instruction (a blank prompt sends a built-in default: extend the scene, keep the person and everything already in the picture exactly as they are), Ideogram's Magic Prompt expands it into the structured caption the model was trained on, and **one 12-step pass with no CFG** regenerates the frame on ComfyUI's official Ideogram 4.6 edit template (Ideogram 4 Scheduler, mu 1.25, std 2.25, alpha 0.25). Afterwards PanGen composites your original photo back pixel-real, the same guarantee as Qwen, Fill, Klein 9B and Krea 2 — History Details names the engine ("Ideogram 4.6 dev — precise-edit extension") and the stored generation state has the Fill route's shape, so the exact-7680×2160 upscale ride-along works identically. Full parity otherwise: every Wallpaper size, both placements, Attempts, batch, Also make and the trio button, presets.
@@ -828,10 +825,10 @@ A minor release: a new generation engine is a major feature. The auto-updater of
 
 ---
 
-## 2.6.1 — Licence-gated packs can actually download
+## 2.1.2 — Licence-gated packs can actually download (originally released as 2.6.1)
 **December 19, 2026**
 
-A patch release: bug fixes and one small addition. The auto-updater offers it to 2.6.0 installs.
+A patch release: bug fixes and one small addition. The auto-updater offers it to 2.1.0 installs.
 
 ### Fixed
 - **The Ideogram 4.6 engine failed instantly.** Every Ideogram job died in about three seconds with "Boolean value of Tensor with more than one value is ambiguous" inside the Magic Prompt node. PanGen wired the reference image into the Magic Prompt and Reference Multi Latent nodes as a plain link, but both nodes declare that input as a growable slot list (a ComfyUI Autogrow input): in the API form each image travels as its own slot entry, and a plain link hands the node the raw image where it expects the slot list — which is what raised the error. The graph now feeds the canvas through the proper slots (image1 on Magic Prompt, image0 on Reference Multi Latent, matching the official Ideogram 4.6 edit template) and sets Reference Multi Latent's resolution option explicitly. A graph-contract test now checks every node's inputs against the official template's wiring, so this class of mismatch is caught before it reaches a GPU.
@@ -843,7 +840,7 @@ A patch release: bug fixes and one small addition. The auto-updater offers it to
 
 © Panhead Industries. All rights reserved, and several lefts too. No pans were harmed. Third-party models and software remain their owners', under their own licences.
 
-## 2.7.0 — Auto-describe: an empty prompt box describes the photo itself
+## 2.2.0 — Auto-describe: an empty prompt box describes the photo itself (originally released as 2.7.0)
 
 **December 19, 2026**
 
@@ -856,27 +853,43 @@ A patch release: bug fixes and one small addition. The auto-updater offers it to
 
 © Panhead Industries. All rights reserved, and several lefts too. No pans were harmed. Third-party models and software remain their owners', under their own licences.
 
-## 2.7.1 — The generated field gets the photo's grain; dotted joins and a Full-frame crash fixed
+## 2.2.1 — The generated field gets the photo's grain; dotted joins and a Full-frame crash fixed (originally released as 2.7.1)
 
 **December 19, 2026**
 
-A patch release: bug fixes only. The auto-updater offers it to 2.7.0 installs.
+A patch release: bug fixes only. The auto-updater offers it to 2.2.0 installs.
 
 ### Fixed
 - **The generated field's grain did not match the photo's, so the original's rectangle still read through.** On uniform fine textures — the beach dirt-path photo was the case that showed it — the photo's sand is speckled and the generated sand came back smoother, and that texture step across the composite boundary outlined the pasted-back original even when the content was right (the MOSS run was "VERY close" with the grain step as its only flaw; Qwen showed the same step). The composite step now measures the photo's grain signature — per-channel fine-texture energy at two scales, measured robustly so a few strong speckles cannot skew it — and imposes that grain across the whole generated field before the original is composited back: grain is added where the field is too smooth and softened where it is too heavy, on every compositing engine (Qwen staged, FLUX Fill, Klein 9B, Krea 2, MOSS), because they all share the one composite step. The original photo's pixels are never touched — the treatment is masked to zero over the photo and the paste happens after it. On a synthetic speckled-photo/smooth-field case the texture step across the boundary drops from about 4.9 to about 0.7 (6.03 to 0.10 on a wider harness case; the small residue is the photo's sparse strong speckles, which the measurement deliberately does not chase). A smooth, low-grain photo leaves the field exactly as it was, and so does a field whose texture is scene structure — stripes, folds, architecture the model redrew — because structure is not grain and noise injected over it would be pure error; the step reads the field's own coarse/fine balance and only treats a field that is empty or noise-like. Whether it truly disappears on the real photo is for the beach rerun to say — these are synthetic numbers, not the verdict.
-- **Dotted vertical lines at the Qwen route's stage joins.** The dots were PanGen's own seam repair, not the model: where a scanline's two sides correspond, the repair rebuilds the strip beside the seam as a flat tone ramp, and on speckled texture its per-scanline rebuild decision flips row to row, so flat rebuilt rows and textured kept rows alternate — a dashed "zipper" strip at every stage join and photo edge (on the real beach file the strips sit exactly at the repair's edges and vanish with the repair off). The repair itself is unchanged — the seam suite pins its behaviour on striped bedding and cut-off content, and an attempt to rebuild it texture-first measurably brought the boundary line back on those patterns, so it was reverted — but the strip no longer reads as flat: the whole-field grain match above runs after the repair and imposes the photo's grain across the strip and the field alike, so rebuilt rows carry grain like everything around them instead of standing out as dashes. On the synthetic staged case no flat, texture-free column remains at either stage join, and the smeared strip at the photo edges is narrowed to the feather's own few pixels — the transition every feathered composite has. The 2.4.1 join fix keeps the final word in its band on stage-join composites: the field step's softening stays out of that band there, so the calibrated band match is never undone.
+- **Dotted vertical lines at the Qwen route's stage joins.** The dots were PanGen's own seam repair, not the model: where a scanline's two sides correspond, the repair rebuilds the strip beside the seam as a flat tone ramp, and on speckled texture its per-scanline rebuild decision flips row to row, so flat rebuilt rows and textured kept rows alternate — a dashed "zipper" strip at every stage join and photo edge (on the real beach file the strips sit exactly at the repair's edges and vanish with the repair off). The repair itself is unchanged — the seam suite pins its behaviour on striped bedding and cut-off content, and an attempt to rebuild it texture-first measurably brought the boundary line back on those patterns, so it was reverted — but the strip no longer reads as flat: the whole-field grain match above runs after the repair and imposes the photo's grain across the strip and the field alike, so rebuilt rows carry grain like everything around them instead of standing out as dashes. On the synthetic staged case no flat, texture-free column remains at either stage join, and the smeared strip at the photo edges is narrowed to the feather's own few pixels — the transition every feathered composite has. The 2.1.1 join fix keeps the final word in its band on stage-join composites: the field step's softening stays out of that band there, so the calibrated band match is never undone.
 - **The Full-frame engine crashed in the upscaling phase.** A Full-frame job could finish all its sampler steps and then die while sizing the result to the target frame, with the error "string indices must be integers, not 'str'". The Full-frame route handed the shared upscale renderer the bare model name "remacri" where every other caller passes the resolved model record, and the renderer indexes that record for the model file. It only bites when the native generation is smaller than the final frame — exactly when delivery needs the AI upscale pass — and the route's own tests mocked the renderer, which is how it shipped. The route now passes the proper record, the shared renderer resolves a bare model name itself so no caller can repeat this, and a regression test runs the real renderer through a full Full-frame delivery.
 
 © Panhead Industries. All rights reserved, and several lefts too. No pans were harmed. Third-party models and software remain their owners', under their own licences.
 
-## 2.7.2 — Ideogram 4.6 gets a GGUF route for 16 GB cards
+## 2.2.2 — Ideogram 4.6 gets a GGUF route for 16 GB cards (originally released as 2.7.2)
 
 **December 19, 2026**
 
-The Ideogram 4.6 engine learns a second way to load its backbone. The auto-updater offers it to 2.7.1 installs.
+The Ideogram 4.6 engine learns a second way to load its backbone. The auto-updater offers it to 2.2.1 installs.
 
 ### Added
 - **Ideogram 4.6 GGUF (Q6_K by default, Q4_K_M lighter), 16 GB only.** The INT8 build is a 24 GB-card set: on a 16 GB card its Qwen3-VL text encoder lives on the CPU, so an Ideogram job crawls through system RAM before the GPU sees a step (on the reference machine the job sat at 67% CPU and 0% GPU). The new route loads molbal's GGUF build of the same backbone — Q6_K (8.35 GB) by default, Q4_K_M (6.88 GB) when the disk or the download matters more — through the Dynamic VRAM loader in molbal's ComfyUI-GGUF fork, so the backbone and the encoder take turns in VRAM and the job actually runs on the GPU. It is the same engine otherwise: the same edit graph (Magic Prompt still reads the INT8 Qwen3-VL encoder — a GGUF text encoder is silently wrong without a third-party patch, so there is deliberately no GGUF encoder), the same 12 steps, the same composite of the original back. The GGUF files are ungated; the encoder and Magic Prompt LoRA it shares with the INT8 pack stay gated, and the Ideogram 4.6 Non-Commercial License tick covers the route exactly as before — never ticked for you. The INT8 route is unchanged, and neither route ever falls back to the other: pick GGUF with only the INT8 files on disk (or the reverse) and the job refuses, naming the pack to download.
 - **The ComfyUI-GGUF node is now molbal's fork (pinned v26-12-09) where Ideogram needs it.** city96's build — the one FLUX Fill has always used — has no Ideogram architecture and no Dynamic VRAM loader, so downloading an Ideogram GGUF pack replaces it with the fork, keeping the city96 folder as a backup beside ComfyUI (never deleted, and outside custom_nodes so the two builds can never load at once). FLUX Fill runs on the fork unchanged: it is a superset of the city96 build, and the Fill graph, its pack and its loader node are pinned by regression tests. If ComfyUI has not loaded the fork when a GGUF job starts, the job refuses plainly and names the fix (download the pack in Models, then close and reopen PanGen) instead of failing mid-run or quietly using another model.
+
+© Panhead Industries. All rights reserved, and several lefts too. No pans were harmed. Third-party models and software remain their owners', under their own licences.
+
+## 2.2.3 — The beach, fixed on the real file this time
+
+**December 19, 2026**
+
+A patch release: bug fixes only.
+
+**The crossover.** This is the first release under the renumbered scheme (see "How the versions work"). The auto-updater compares versions numerically, and 2.2.3 reads as OLDER than the old numbering's 2.7.2 — so an install still on the old numbering (2.7.2 or below) will NOT be offered this update automatically, and neither will any later one until it crosses over. The crossover is a one-time manual install of this release; from 2.2.3 on, updates are offered normally again (2.2.2 installs on the new numbering are offered 2.2.3 as usual). Nothing else changes: same program, same models, same settings and outputs.
+
+2.2.1's grain fixes passed their synthetic rig and then failed on the real beach dirt-path photo for both compositing routes tried — the dotted stage-join bands still read through the sand on the Qwen route, and the MOSS composite's grain step was fully visible ("horrible still"). This release was therefore proven differently: a regression fixture rebuilt from the REAL photo and the real delivered outputs (the source photo, the failing MOSS file verbatim, and the Full-frame run of the same photo as the staged route's master scene), which had to fail on the old code for the same measured reason the outputs failed visually before any fix was attempted. It did. The numbers below are that fixture's, before and after; the beach rerun on real hardware is still the final verdict.
+
+### Fixed
+- **The seam repair's rebuilt scanlines are no longer flat.** The repair rebuilds the strip beside a seam as a tone ramp where a scanline's two sides correspond, and on speckled texture its rebuild decision flips row to row — flat rebuilt rows alternating with textured kept rows, the dashed "zipper" strips measured at 4.3–5.2x the local gradient background on the delivered Qwen file, exactly on the stage joins and photo edges. 2.2.1 covered the strip with grain afterwards, but the alternation lives in the rows' base values, and added grain cannot hide a base that alternates. A rebuilt pixel is now the ramp plus the scanline's own grain: the part of (original − ramp + measured line offset) that is not smooth along the strip. The measured offset takes the line out of that difference first — the line is the part that is the same on every corresponding scanline, which is exactly what the offset measures — and a moving average along the strip takes out the row's own smooth tone deviation, which remains the ramp's business. What is left is the grain itself, present at every repair weight, so rebuilt and kept rows differ only in their smooth base. On the real-file fixture the zipper ratio at the four boundaries drops from 4.13 / 4.55 / 5.17 / 4.35 to 1.60 / 1.44 / 1.72 / 1.77 (the no-composite Full-frame master measures 1.07–1.26 at the same columns; the repair switched off measures 1.20–1.31). On a smooth redraw the difference is ~zero and the rebuilt row is the ramp as before, line in neither — the striped-bedding and cut-off-content seam guards, which a texture-first attempt in 2.2.1 measurably broke (line anomaly 14.3 against a <2.0 guard) and was reverted for, all stay within their guards, and the photo's pixels stay byte-identical.
+- **The field grain gate no longer skips soft generated fields.** 2.2.1's whole-field grain match skipped any field whose coarse/fine texture balance read as "scene structure". MOSS's beach field is a soft, upscaled generation: fine sigma 1.48, coarse 2.97, balance 2.0 — over the gate's limit, so it was classified as structure and never treated, and the composite rectangle's grain step (photo sand at fine sigma ~5.9–7.4 against the field's 1.48) stayed fully visible. But blur eats the fine scale first, so a balance alone cannot tell "blurred noise" from "drawn structure"; what separates them is the coarse scale, where a drawn pattern is strong because the scene is strong. The gate now also requires the field's coarse energy to rival the photo's own before it may skip: the real MOSS field sits at 0.21x the photo's coarse sigma and is treated (grain added at sigma 5.74 per channel; the grain step across the rectangle edge at the measured sand bands drops from 3.46 on the delivered file to 0.49), while a faithful redraw of striped bedding sits at 0.67x and stays skipped, exactly as before. A fine-scale share test was tried for the same job and measured out — a structured redraw keeps half the photo's fine energy too, so fine share cannot tell the two apart and is not used.
 
 © Panhead Industries. All rights reserved, and several lefts too. No pans were harmed. Third-party models and software remain their owners', under their own licences.

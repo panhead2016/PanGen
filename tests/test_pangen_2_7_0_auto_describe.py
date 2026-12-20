@@ -1,4 +1,4 @@
-"""PanGen 2.7.2: Auto-describe.
+"""PanGen 2.2.0: Auto-describe.
 
 The acceptance bar, in the user's words: "I just want it to be
 able to extend correctly."  Out of the box that means: default engine
@@ -16,7 +16,7 @@ that makes that work:
   blank behaviour runs and a plain note lands on the result;
 * the Settings toggle (app-data file) turns it off, default on;
 * the caption graph follows the same V3 autogrow contract the
-  2.6.1 Ideogram fix established (flat dotted key on V2, plain
+  2.1.2 Ideogram fix established (flat dotted key on V2, plain
   link on the older node), greedy decoding, Save Text tail.
 
 No GPU is involved: the caption runner and the generators are
@@ -62,7 +62,7 @@ class CaptionWorkflowTests(unittest.TestCase):
                          [n["class_type"] for n in graph.values()])
         gen = graph["3"]
         self.assertEqual(gen["class_type"], "TextGenerateV2")
-        # The 2.6.1 crash shape must never come back: no plain
+        # The 2.1.2 crash shape must never come back: no plain
         # "images" link, the photo rides the dotted slot key.
         self.assertNotIn("images", gen["inputs"])
         self.assertNotIn("image", gen["inputs"])
@@ -390,7 +390,7 @@ class HistoryRecordTests(unittest.TestCase):
 
 class VersionTests(unittest.TestCase):
     def test_version_is_2_7_0(self):
-        self.assertEqual(w.VERSION, "2.7.2")
+        self.assertEqual(w.VERSION, "2.2.3")
 
 
 if __name__ == "__main__":

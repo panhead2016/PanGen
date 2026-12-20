@@ -232,106 +232,70 @@ static class UpdateTests
                       current: "2.1.0")).Result.Kind == UpdateCheckKind.UpToDate
                   && V("2.1.0") > V("2.0.4"),
                   "2.1.0: offered to a 2.0.4 install with its exact Setup asset; a 2.1.0 install is up to date");
+            var setup211 = Asset("PanGen-Setup-2.1.1.exe", setup.Length, "sha256:" + sha);
+            var (available211, _) = await CheckWith((_, _) =>
+                Task.FromResult(Json(ReleaseJson(tag: "v2.1.1", assets: setup211))), current: "2.1.0");
+            Check(available211.Kind == UpdateCheckKind.Available
+                  && available211.Release!.VersionText == "2.1.1"
+                  && available211.Release.SetupAsset?.Name == "PanGen-Setup-2.1.1.exe"
+                  && (await CheckWith((_, _) => Task.FromResult(Json(ReleaseJson(tag: "v2.1.1"))),
+                      current: "2.1.1")).Result.Kind == UpdateCheckKind.UpToDate
+                  && V("2.1.1") > V("2.1.0"),
+                  "2.1.1: offered to a 2.1.0 install with its exact Setup asset; a 2.1.1 install is up to date");
+            var setup212 = Asset("PanGen-Setup-2.1.2.exe", setup.Length, "sha256:" + sha);
+            var (available212, _) = await CheckWith((_, _) =>
+                Task.FromResult(Json(ReleaseJson(tag: "v2.1.2", assets: setup212))), current: "2.1.1");
+            Check(available212.Kind == UpdateCheckKind.Available
+                  && available212.Release!.VersionText == "2.1.2"
+                  && available212.Release.SetupAsset?.Name == "PanGen-Setup-2.1.2.exe"
+                  && (await CheckWith((_, _) => Task.FromResult(Json(ReleaseJson(tag: "v2.1.2"))),
+                      current: "2.1.2")).Result.Kind == UpdateCheckKind.UpToDate
+                  && V("2.1.2") > V("2.1.1"),
+                  "2.1.2: offered to a 2.1.1 install with its exact Setup asset; a 2.1.2 install is up to date");
             var setup220 = Asset("PanGen-Setup-2.2.0.exe", setup.Length, "sha256:" + sha);
             var (available220, _) = await CheckWith((_, _) =>
-                Task.FromResult(Json(ReleaseJson(tag: "v2.2.0", assets: setup220))), current: "2.1.0");
+                Task.FromResult(Json(ReleaseJson(tag: "v2.2.0", assets: setup220))), current: "2.1.2");
             Check(available220.Kind == UpdateCheckKind.Available
                   && available220.Release!.VersionText == "2.2.0"
                   && available220.Release.SetupAsset?.Name == "PanGen-Setup-2.2.0.exe"
                   && (await CheckWith((_, _) => Task.FromResult(Json(ReleaseJson(tag: "v2.2.0"))),
                       current: "2.2.0")).Result.Kind == UpdateCheckKind.UpToDate
-                  && V("2.2.0") > V("2.1.0"),
-                  "2.2.0: offered to a 2.1.0 install with its exact Setup asset; a 2.2.0 install is up to date");
-            var setup230 = Asset("PanGen-Setup-2.3.0.exe", setup.Length, "sha256:" + sha);
-            var (available230, _) = await CheckWith((_, _) =>
-                Task.FromResult(Json(ReleaseJson(tag: "v2.3.0", assets: setup230))), current: "2.2.0");
-            Check(available230.Kind == UpdateCheckKind.Available
-                  && available230.Release!.VersionText == "2.3.0"
-                  && available230.Release.SetupAsset?.Name == "PanGen-Setup-2.3.0.exe"
-                  && (await CheckWith((_, _) => Task.FromResult(Json(ReleaseJson(tag: "v2.3.0"))),
-                      current: "2.3.0")).Result.Kind == UpdateCheckKind.UpToDate
-                  && V("2.3.0") > V("2.2.0"),
-                  "2.3.0: offered to a 2.2.0 install with its exact Setup asset; a 2.3.0 install is up to date");
-            var setup240 = Asset("PanGen-Setup-2.4.0.exe", setup.Length, "sha256:" + sha);
-            var (available240, _) = await CheckWith((_, _) =>
-                Task.FromResult(Json(ReleaseJson(tag: "v2.4.0", assets: setup240))), current: "2.3.0");
-            Check(available240.Kind == UpdateCheckKind.Available
-                  && available240.Release!.VersionText == "2.4.0"
-                  && available240.Release.SetupAsset?.Name == "PanGen-Setup-2.4.0.exe"
-                  && (await CheckWith((_, _) => Task.FromResult(Json(ReleaseJson(tag: "v2.4.0"))),
-                      current: "2.4.0")).Result.Kind == UpdateCheckKind.UpToDate
-                  && V("2.4.0") > V("2.3.0"),
-                  "2.4.0: offered to a 2.3.0 install with its exact Setup asset; a 2.4.0 install is up to date");
-            var setup241 = Asset("PanGen-Setup-2.4.1.exe", setup.Length, "sha256:" + sha);
-            var (available241, _) = await CheckWith((_, _) =>
-                Task.FromResult(Json(ReleaseJson(tag: "v2.4.1", assets: setup241))), current: "2.4.0");
-            Check(available241.Kind == UpdateCheckKind.Available
-                  && available241.Release!.VersionText == "2.4.1"
-                  && available241.Release.SetupAsset?.Name == "PanGen-Setup-2.4.1.exe"
-                  && (await CheckWith((_, _) => Task.FromResult(Json(ReleaseJson(tag: "v2.4.1"))),
-                      current: "2.4.1")).Result.Kind == UpdateCheckKind.UpToDate
-                  && V("2.4.1") > V("2.4.0"),
-                  "2.4.1: offered to a 2.4.0 install with its exact Setup asset; a 2.4.1 install is up to date");
-            var setup250 = Asset("PanGen-Setup-2.5.0.exe", setup.Length, "sha256:" + sha);
-            var (available250, _) = await CheckWith((_, _) =>
-                Task.FromResult(Json(ReleaseJson(tag: "v2.5.0", assets: setup250))), current: "2.4.1");
-            Check(available250.Kind == UpdateCheckKind.Available
-                  && available250.Release!.VersionText == "2.5.0"
-                  && available250.Release.SetupAsset?.Name == "PanGen-Setup-2.5.0.exe"
-                  && (await CheckWith((_, _) => Task.FromResult(Json(ReleaseJson(tag: "v2.5.0"))),
-                      current: "2.5.0")).Result.Kind == UpdateCheckKind.UpToDate
-                  && V("2.5.0") > V("2.4.1"),
-                  "2.5.0: offered to a 2.4.1 install with its exact Setup asset; a 2.5.0 install is up to date");
-            var setup260 = Asset("PanGen-Setup-2.6.0.exe", setup.Length, "sha256:" + sha);
-            var (available260, _) = await CheckWith((_, _) =>
-                Task.FromResult(Json(ReleaseJson(tag: "v2.6.0", assets: setup260))), current: "2.5.0");
-            Check(available260.Kind == UpdateCheckKind.Available
-                  && available260.Release!.VersionText == "2.6.0"
-                  && available260.Release.SetupAsset?.Name == "PanGen-Setup-2.6.0.exe"
-                  && (await CheckWith((_, _) => Task.FromResult(Json(ReleaseJson(tag: "v2.6.0"))),
-                      current: "2.6.0")).Result.Kind == UpdateCheckKind.UpToDate
-                  && V("2.6.0") > V("2.5.0"),
-                  "2.6.0: offered to a 2.5.0 install with its exact Setup asset; a 2.6.0 install is up to date");
-            var setup261 = Asset("PanGen-Setup-2.6.1.exe", setup.Length, "sha256:" + sha);
-            var (available261, _) = await CheckWith((_, _) =>
-                Task.FromResult(Json(ReleaseJson(tag: "v2.6.1", assets: setup261))), current: "2.6.0");
-            Check(available261.Kind == UpdateCheckKind.Available
-                  && available261.Release!.VersionText == "2.6.1"
-                  && available261.Release.SetupAsset?.Name == "PanGen-Setup-2.6.1.exe"
-                  && (await CheckWith((_, _) => Task.FromResult(Json(ReleaseJson(tag: "v2.6.1"))),
-                      current: "2.6.1")).Result.Kind == UpdateCheckKind.UpToDate
-                  && V("2.6.1") > V("2.6.0"),
-                  "2.6.1: offered to a 2.6.0 install with its exact Setup asset; a 2.6.1 install is up to date");
-            var setup270 = Asset("PanGen-Setup-2.7.0.exe", setup.Length, "sha256:" + sha);
-            var (available270, _) = await CheckWith((_, _) =>
-                Task.FromResult(Json(ReleaseJson(tag: "v2.7.0", assets: setup270))), current: "2.6.1");
-            Check(available270.Kind == UpdateCheckKind.Available
-                  && available270.Release!.VersionText == "2.7.0"
-                  && available270.Release.SetupAsset?.Name == "PanGen-Setup-2.7.0.exe"
-                  && (await CheckWith((_, _) => Task.FromResult(Json(ReleaseJson(tag: "v2.7.0"))),
-                      current: "2.7.0")).Result.Kind == UpdateCheckKind.UpToDate
-                  && V("2.7.0") > V("2.6.1"),
-                  "2.7.0: offered to a 2.6.1 install with its exact Setup asset; a 2.7.0 install is up to date");
-            var setup271 = Asset("PanGen-Setup-2.7.1.exe", setup.Length, "sha256:" + sha);
-            var (available271, _) = await CheckWith((_, _) =>
-                Task.FromResult(Json(ReleaseJson(tag: "v2.7.1", assets: setup271))), current: "2.7.0");
-            Check(available271.Kind == UpdateCheckKind.Available
-                  && available271.Release!.VersionText == "2.7.1"
-                  && available271.Release.SetupAsset?.Name == "PanGen-Setup-2.7.1.exe"
-                  && (await CheckWith((_, _) => Task.FromResult(Json(ReleaseJson(tag: "v2.7.1"))),
-                      current: "2.7.1")).Result.Kind == UpdateCheckKind.UpToDate
-                  && V("2.7.1") > V("2.7.0"),
-                  "2.7.1: offered to a 2.7.0 install with its exact Setup asset; a 2.7.1 install is up to date");
-            var setup272 = Asset("PanGen-Setup-2.7.2.exe", setup.Length, "sha256:" + sha);
-            var (available272, _) = await CheckWith((_, _) =>
-                Task.FromResult(Json(ReleaseJson(tag: "v2.7.2", assets: setup272))), current: "2.7.1");
-            Check(available272.Kind == UpdateCheckKind.Available
-                  && available272.Release!.VersionText == "2.7.2"
-                  && available272.Release.SetupAsset?.Name == "PanGen-Setup-2.7.2.exe"
-                  && (await CheckWith((_, _) => Task.FromResult(Json(ReleaseJson(tag: "v2.7.2"))),
+                  && V("2.2.0") > V("2.1.2"),
+                  "2.2.0: offered to a 2.1.2 install with its exact Setup asset; a 2.2.0 install is up to date");
+            var setup221 = Asset("PanGen-Setup-2.2.1.exe", setup.Length, "sha256:" + sha);
+            var (available221, _) = await CheckWith((_, _) =>
+                Task.FromResult(Json(ReleaseJson(tag: "v2.2.1", assets: setup221))), current: "2.2.0");
+            Check(available221.Kind == UpdateCheckKind.Available
+                  && available221.Release!.VersionText == "2.2.1"
+                  && available221.Release.SetupAsset?.Name == "PanGen-Setup-2.2.1.exe"
+                  && (await CheckWith((_, _) => Task.FromResult(Json(ReleaseJson(tag: "v2.2.1"))),
+                      current: "2.2.1")).Result.Kind == UpdateCheckKind.UpToDate
+                  && V("2.2.1") > V("2.2.0"),
+                  "2.2.1: offered to a 2.2.0 install with its exact Setup asset; a 2.2.1 install is up to date");
+            var setup222 = Asset("PanGen-Setup-2.2.2.exe", setup.Length, "sha256:" + sha);
+            var (available222, _) = await CheckWith((_, _) =>
+                Task.FromResult(Json(ReleaseJson(tag: "v2.2.2", assets: setup222))), current: "2.2.1");
+            Check(available222.Kind == UpdateCheckKind.Available
+                  && available222.Release!.VersionText == "2.2.2"
+                  && available222.Release.SetupAsset?.Name == "PanGen-Setup-2.2.2.exe"
+                  && (await CheckWith((_, _) => Task.FromResult(Json(ReleaseJson(tag: "v2.2.2"))),
+                      current: "2.2.2")).Result.Kind == UpdateCheckKind.UpToDate
+                  && V("2.2.2") > V("2.2.1"),
+                  "2.2.2: offered to a 2.2.1 install with its exact Setup asset; a 2.2.2 install is up to date");
+            var setup223 = Asset("PanGen-Setup-2.2.3.exe", setup.Length, "sha256:" + sha);
+            var (available223, _) = await CheckWith((_, _) =>
+                Task.FromResult(Json(ReleaseJson(tag: "v2.2.3", assets: setup223))), current: "2.2.2");
+            Check(available223.Kind == UpdateCheckKind.Available
+                  && available223.Release!.VersionText == "2.2.3"
+                  && available223.Release.SetupAsset?.Name == "PanGen-Setup-2.2.3.exe"
+                  && (await CheckWith((_, _) => Task.FromResult(Json(ReleaseJson(tag: "v2.2.3"))),
+                      current: "2.2.3")).Result.Kind == UpdateCheckKind.UpToDate
+                  && V("2.2.3") > V("2.2.2"),
+                  "2.2.3: offered to a 2.2.2 install with its exact Setup asset; a 2.2.3 install is up to date");
+            Check((await CheckWith((_, _) => Task.FromResult(Json(ReleaseJson(tag: "v2.2.3"))),
                       current: "2.7.2")).Result.Kind == UpdateCheckKind.UpToDate
-                  && V("2.7.2") > V("2.7.1"),
-                  "2.7.2: offered to a 2.7.1 install with its exact Setup asset; a 2.7.2 install is up to date");
+                  && V("2.2.3") < V("2.7.2"),
+                  "crossover: a 2.7.2 install (old numbering) is NOT offered 2.2.3 -- the numeric compare reads it as older; one manual install crosses over, then updates behave normally");
             var limited = (await CheckWith((_, _) =>
                 Task.FromResult(Json("{}", HttpStatusCode.Forbidden)))).Result;
             var malformed = (await CheckWith((_, _) =>

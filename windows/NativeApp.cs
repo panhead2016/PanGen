@@ -311,7 +311,7 @@ public sealed class NativeMainForm : Form
         _restored = NativeUiStateStore.Load(root);
         PanMotion.Enabled = _restored?.Animations ?? true;
         PanMotion.Sound = _restored?.CompletionSound ?? true;
-        // Auto-describe (2.7.0): the window owns the choice; the
+        // Auto-describe (2.2.0): the window owns the choice; the
         // backend reads its app-data copy at job time, so write it
         // at launch from the restored state -- the two can then
         // never disagree after an update or a restored backup.

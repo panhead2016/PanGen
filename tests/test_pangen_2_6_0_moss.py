@@ -1,4 +1,4 @@
-"""PanGen 2.6.0: MOSS AnyPaint engine."""
+"""PanGen 2.1.0: MOSS AnyPaint engine."""
 import unittest
 
 from app import wallpaper_app as w
@@ -59,7 +59,7 @@ class MossEngine(unittest.TestCase):
         self.assertTrue(graph["4"]["inputs"]["kv_cache"])
 
     def test_version(self):
-        self.assertEqual(w.VERSION, "2.7.2")
+        self.assertEqual(w.VERSION, "2.2.3")
 
 
 if __name__ == "__main__":
