@@ -255,13 +255,20 @@ static class UpdateTests
             var setup220 = Asset("PanGen-Setup-2.2.0.exe", setup.Length, "sha256:" + sha);
             var (available220, _) = await CheckWith((_, _) =>
                 Task.FromResult(Json(ReleaseJson(tag: "v2.2.0", assets: setup220))), current: "2.1.2");
+            // The "2.2.0 install" half changed in 2.2.5: the only
+            // binary that ever reported 2.2.0 as its own version
+            // is the OLD-line Klein build (the renumbered v2.2.0
+            // release is the old 2.7.0 binary retitled, bytes
+            // unchanged), so under the renumber-aware compare it
+            // counts as 2.1.0 and the v2.2.0 release -- the
+            // auto-describe build -- is a genuine update for it.
             Check(available220.Kind == UpdateCheckKind.Available
                   && available220.Release!.VersionText == "2.2.0"
                   && available220.Release.SetupAsset?.Name == "PanGen-Setup-2.2.0.exe"
                   && (await CheckWith((_, _) => Task.FromResult(Json(ReleaseJson(tag: "v2.2.0"))),
-                      current: "2.2.0")).Result.Kind == UpdateCheckKind.UpToDate
+                      current: "2.2.0")).Result.Kind == UpdateCheckKind.Available
                   && V("2.2.0") > V("2.1.2"),
-                  "2.2.0: offered to a 2.1.2 install with its exact Setup asset; a 2.2.0 install is up to date");
+                  "2.2.0: offered to a 2.1.2 install with its exact Setup asset; an old-line 2.2.0 (Klein) install counts as 2.1.0 and is offered it too");
             var setup221 = Asset("PanGen-Setup-2.2.1.exe", setup.Length, "sha256:" + sha);
             var (available221, _) = await CheckWith((_, _) =>
                 Task.FromResult(Json(ReleaseJson(tag: "v2.2.1", assets: setup221))), current: "2.2.0");
@@ -292,10 +299,17 @@ static class UpdateTests
                       current: "2.2.3")).Result.Kind == UpdateCheckKind.UpToDate
                   && V("2.2.3") > V("2.2.2"),
                   "2.2.3: offered to a 2.2.2 install with its exact Setup asset; a 2.2.3 install is up to date");
+            // Renumber-aware compare (2.2.5): a 2.7.2 install
+            // counts as 2.2.2, so the new line IS offered.  (The
+            // renumber originally pinned the opposite here -- the
+            // updater staying silent was the accepted cost -- but
+            // the Setup's own downgrade guard then refused the
+            // manual crossover install too; both compares now
+            // translate through PanVersionRenumber.)
             Check((await CheckWith((_, _) => Task.FromResult(Json(ReleaseJson(tag: "v2.2.3"))),
-                      current: "2.7.2")).Result.Kind == UpdateCheckKind.UpToDate
-                  && V("2.2.3") < V("2.7.2"),
-                  "crossover: a 2.7.2 install (old numbering) is NOT offered 2.2.3 -- the numeric compare reads it as older; one manual install crosses over, then updates behave normally");
+                      current: "2.7.2")).Result.Kind == UpdateCheckKind.Available
+                  && PanVersionRenumber.ToCurrentLine(V("2.7.2")) == V("2.2.2"),
+                  "renumber: a 2.7.2 install counts as 2.2.2 and IS offered 2.2.3");
             var setup224 = Asset("PanGen-Setup-2.2.4.exe", setup.Length, "sha256:" + sha);
             var (available224, _) = await CheckWith((_, _) =>
                 Task.FromResult(Json(ReleaseJson(tag: "v2.2.4", assets: setup224))), current: "2.2.3");
@@ -306,6 +320,44 @@ static class UpdateTests
                       current: "2.2.4")).Result.Kind == UpdateCheckKind.UpToDate
                   && V("2.2.4") > V("2.2.3"),
                   "2.2.4: offered to a 2.2.3 install with its exact Setup asset; a 2.2.4 install is up to date");
+            var setup225 = Asset("PanGen-Setup-2.2.5.exe", setup.Length, "sha256:" + sha);
+            var (available225, _) = await CheckWith((_, _) =>
+                Task.FromResult(Json(ReleaseJson(tag: "v2.2.5", assets: setup225))), current: "2.2.4");
+            Check(available225.Kind == UpdateCheckKind.Available
+                  && available225.Release!.VersionText == "2.2.5"
+                  && available225.Release.SetupAsset?.Name == "PanGen-Setup-2.2.5.exe"
+                  && (await CheckWith((_, _) => Task.FromResult(Json(ReleaseJson(tag: "v2.2.5"))),
+                      current: "2.2.5")).Result.Kind == UpdateCheckKind.UpToDate
+                  && V("2.2.5") > V("2.2.4"),
+                  "2.2.5: offered to a 2.2.4 install with its exact Setup asset; a 2.2.5 install is up to date");
+            // The mapping itself, and what it must never touch:
+            // every published old-line release translates; the new
+            // line's own numbers, anything at or below 2.0.4, and
+            // a genuinely newer version all compare as-is.
+            Check(PanVersionRenumber.ToCurrentLine(V("2.2.0")) == V("2.1.0")
+                  && PanVersionRenumber.ToCurrentLine(V("2.3.0")) == V("2.1.0")
+                  && PanVersionRenumber.ToCurrentLine(V("2.4.0")) == V("2.1.0")
+                  && PanVersionRenumber.ToCurrentLine(V("2.5.0")) == V("2.1.0")
+                  && PanVersionRenumber.ToCurrentLine(V("2.6.0")) == V("2.1.0")
+                  && PanVersionRenumber.ToCurrentLine(V("2.4.1")) == V("2.1.1")
+                  && PanVersionRenumber.ToCurrentLine(V("2.6.1")) == V("2.1.2")
+                  && PanVersionRenumber.ToCurrentLine(V("2.7.0")) == V("2.2.0")
+                  && PanVersionRenumber.ToCurrentLine(V("2.7.1")) == V("2.2.1")
+                  && PanVersionRenumber.ToCurrentLine(V("2.7.2")) == V("2.2.2")
+                  && PanVersionRenumber.ToCurrentLine(V("2.1.0")) == V("2.1.0")
+                  && PanVersionRenumber.ToCurrentLine(V("2.0.4")) == V("2.0.4")
+                  && PanVersionRenumber.ToCurrentLine(V("2.2.2")) == V("2.2.2")
+                  && PanVersionRenumber.ToCurrentLine(V("2.2.5")) == V("2.2.5")
+                  && PanVersionRenumber.ToCurrentLine(V("2.2.6")) == V("2.2.6")
+                  && PanVersionRenumber.IsOldLine(V("2.7.2"))
+                  && !PanVersionRenumber.IsOldLine(V("2.2.2")),
+                  "renumber map: the ten old-line releases translate; everything else is itself");
+            Check((await CheckWith((_, _) => Task.FromResult(Json(ReleaseJson(tag: "v2.2.5"))),
+                      current: "2.7.2")).Result.Kind == UpdateCheckKind.Available
+                  && UpdateRules.ShouldPrompt(V("2.2.5"), V("2.7.2"), null)
+                  && !UpdateRules.ShouldPrompt(V("2.2.5"), V("2.2.6"), null)
+                  && !UpdateRules.ShouldPrompt(V("2.2.2"), V("2.7.2"), null),
+                  "renumber: a 2.7.2 install is offered and prompted 2.2.5; a newer install is not prompted; its own mapped release is not news");
             var limited = (await CheckWith((_, _) =>
                 Task.FromResult(Json("{}", HttpStatusCode.Forbidden)))).Result;
             var malformed = (await CheckWith((_, _) =>

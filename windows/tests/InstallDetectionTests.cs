@@ -139,9 +139,9 @@ static class InstallDetectionTests
             """)!;
         Check(release.VersionText == "1.5.1"
               && release.SetupAsset is { Name: "PanGen-Setup-1.5.1.exe" }
-              && Logic.SetupFileName == "PanGen-Setup-2.2.4.exe"
+              && Logic.SetupFileName == "PanGen-Setup-2.2.5.exe"
               && release.Version > V("1.5"),
-              "1.5 updater: exact historical asset found; current Setup name is 2.2.4");
+              "1.5 updater: exact historical asset found; current Setup name is 2.2.5");
 
         // Stable 1.6 versus the existing AMD 1.6-beta.1: normal Setup
         // and update mode refuse by amd-* profile or a beta version
@@ -170,5 +170,35 @@ static class InstallDetectionTests
               && UpdateRules.ShouldPrompt(release16.Version, V("1.5.1"), null)
               && !UpdateRules.ShouldPrompt(release16.Version, V("1.6"), null),
               "updater 1.5.1 to 1.6: exact PanGen-Setup-1.6.exe asset");
+
+        // The renumbered folder verdict (2.2.5).  An old-line
+        // install counts as its mapped version: the 2.2.5 Setup
+        // UPDATES a folder installed as 2.7.2 (2.2.2) or 2.7.0
+        // (2.2.0) instead of refusing it as a downgrade -- the
+        // refusal that blocked the manual crossover install.
+        // A genuinely newer new-line install is still refused,
+        // the ordinary 2.2.4 -> 2.2.5 update is unchanged, a
+        // mapped-equal version repairs, and the AMD refusal
+        // still wins over every version judgement.
+        var cross272 = InstallDetection.Verdict("2.2.5", "2.7.2", "16gb", true, true);
+        var cross270 = InstallDetection.Verdict("2.2.5", "2.7.0", "16gb", true, true);
+        var plainUpdate = InstallDetection.Verdict("2.2.5", "2.2.4", "16gb", true, true);
+        var mappedRepair = InstallDetection.Verdict("2.2.2", "2.7.2", "16gb", true, true);
+        var realDowngrade = InstallDetection.Verdict("2.2.5", "2.2.6", "16gb", true, true);
+        var amdOldLine = InstallDetection.Verdict("2.2.5", "2.7.2", "amd-16gb", true, true);
+        Check(!cross272.Refused && cross272.Text.Contains("update it to 2.2.5")
+              && cross272.Text.Contains("2.2.2") && cross272.Text.Contains("installed as 2.7.2")
+              && !cross270.Refused && cross270.Text.Contains("update it to 2.2.5")
+              && cross270.Text.Contains("2.2.0"),
+              "2.2.5 verdict: old-line folders (2.7.2, 2.7.0) are updated, named by their mapped version");
+        Check(!plainUpdate.Refused
+              && plainUpdate.Text == "PanGen 2.2.4 is already installed here — Setup will update it to "
+                   + "2.2.5 and reuse ComfyUI, models and output, never delete them."
+              && !mappedRepair.Refused && mappedRepair.Text.Contains("repair/reinstall")
+              && mappedRepair.Text.Contains("2.2.2"),
+              "2.2.5 verdict: 2.2.4 updates exactly as before; a mapped-equal version repairs");
+        Check(realDowngrade.Refused && realDowngrade.Text.Contains("will not downgrade")
+              && amdOldLine.Refused && amdOldLine.Text.Contains("AMD beta install"),
+              "2.2.5 verdict: a genuine new-line downgrade is still refused; AMD refusal unchanged");
     }
 }

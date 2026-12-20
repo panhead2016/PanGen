@@ -95,6 +95,7 @@ public sealed class NativeMainForm : Form
     private bool _uiStateReady;
     private bool _trainingPromptDefaultMigrated;
     private bool _autoDescribe = true;
+    private bool _startWithEmptyPrompt;
     private JsonObject? _route;
     private string? _routeError = "Working out the route…";
     private int _routeSeq;
@@ -302,7 +303,7 @@ public sealed class NativeMainForm : Form
     private NativeModelsDialog? _warmModels;
     private string? _warmModelsJob;
     private Form? _warmSettings;
-    private (bool Animations, bool Sound, bool AutoDescribe, string Token)? _warmSettingsState;
+    private (bool Animations, bool Sound, bool AutoDescribe, bool StartEmpty, string Token)? _warmSettingsState;
     // Results deleted or removed from History this session, and a
     // whole-list clear: a restore still loading behind the modal
     // History dialog must never resurrect what was just removed.
@@ -330,11 +331,20 @@ public sealed class NativeMainForm : Form
         // never disagree after an update or a restored backup.
         _autoDescribe = _restored?.AutoDescribe ?? true;
         try { AutoDescribeStore.Save(root, _autoDescribe); } catch { }
+        // Start with an empty prompt (2.2.5): default off, so a
+        // restored prompt behaves exactly as it always has until
+        // the choice is made in Settings.
+        _startWithEmptyPrompt = _restored?.StartWithEmptyPrompt ?? false;
         // No state is a fresh install: the backend default needs no
         // migration.  A 1.0 state has no marker and starts false.
         _trainingPromptDefaultMigrated =
             _restored?.TrainingPromptDefaultMigrated ?? true;
-        if (_restored != null)
+        // Start with an empty prompt (2.2.5): with the choice on,
+        // the closed session's words are not even loaded into the
+        // per-task slots -- this launch simply has no prompts to
+        // restore.  The ui-state file keeps them until the next
+        // save; nothing else reads them.
+        if (_restored != null && !_startWithEmptyPrompt)
             foreach (var (task, prompt) in _restored.Prompts) _taskPrompts[task] = prompt;
         Theme.Style(this);
         Text = Logic.AppName;   // version is small subtext under PanGen, not the headline
@@ -1118,6 +1128,17 @@ public sealed class NativeMainForm : Form
                 _taskPrompts.TryGetValue(slot, out var prompt) ? prompt : null,
                 engage: false);
         }
+        // Start with an empty prompt (2.2.5): the restore above ran
+        // as it always does (the wallpaper prefill included), but
+        // the box itself opens empty, and the showing slot is
+        // re-remembered empty so a task switch cannot bring the
+        // closed session's words back.  Launch only: a History
+        // rerun still lands its own prompt in the box untouched.
+        if (_startWithEmptyPrompt)
+        {
+            _prompt.Text = "";
+            RememberPrompt();
+        }
         // No quality toggle to reapply: the restored Settings above
         // already hold the exact Model dropdown / per-task picks
         // that were effective when PanGen closed (see NativeUiState).
@@ -1276,6 +1297,7 @@ public sealed class NativeMainForm : Form
             Animations = PanMotion.Enabled,
             CompletionSound = PanMotion.Sound,
             AutoDescribe = _autoDescribe,
+            StartWithEmptyPrompt = _startWithEmptyPrompt,
         });
     }
 
@@ -1881,8 +1903,13 @@ public sealed class NativeMainForm : Form
             };
             SectionRow(_promptLabel);
             bool isDefault = task == "wallpaper" && _prompt.Text == NativeTasks.BackgroundPrompt;
+            // An empty box is named for what happens next (2.2.5),
+            // never that it is prompt-less: on Wallpaper with auto-
+            // describe on, the captioner writes the prompt then.
             _promptName.Text = isDefault ? "Default"
-                : string.IsNullOrWhiteSpace(_prompt.Text) ? "No prompt yet" : "Your prompt";
+                : string.IsNullOrWhiteSpace(_prompt.Text)
+                    ? NativeTasks.EmptyPromptName(task == "wallpaper" && _autoDescribe)
+                    : "Your prompt";
             // Open, the words are in the box below and nowhere else:
             // the card used to repeat the prompt right above itself.
             _promptSub.Text = _promptOpen ? "Editing below"
@@ -5951,7 +5978,7 @@ public sealed class NativeMainForm : Form
         // token can only change inside this dialog, so a mismatch
         // means a stale build and a fresh one is made instead.
         var state = (PanMotion.Enabled, PanMotion.Sound, _autoDescribe,
-            HfTokenStore.Load(_root) ?? "");
+            _startWithEmptyPrompt, HfTokenStore.Load(_root) ?? "");
         Form d;
         if (_warmSettings != null && _warmSettingsState == state)
         {
@@ -5967,6 +5994,10 @@ public sealed class NativeMainForm : Form
             d = BuildSettingsDialog();
         }
         using (d) d.ShowDialog(this);
+        // The prompt card names an empty box after the auto-describe
+        // choice (2.2.5); if it changed in there, the card behind
+        // the dialog must say the new thing when it closes.
+        LayoutComposer();
     }
 
     /// The Settings dialog, built exactly as it has always been;
@@ -5977,11 +6008,12 @@ public sealed class NativeMainForm : Form
     {
         var d = new Form();
         _warmSettingsState = (PanMotion.Enabled, PanMotion.Sound, _autoDescribe,
-            HfTokenStore.Load(_root) ?? "");
-        NativeUi.StyleDialog(d, "Settings", 520, 830);
+            _startWithEmptyPrompt, HfTokenStore.Load(_root) ?? "");
+        NativeUi.StyleDialog(d, "Settings", 520, 900);
         var anim = new PanToggle("Animations") { On = PanMotion.Enabled };
         var sound = new PanToggle("Completion sound") { On = PanMotion.Sound };
         var autoDesc = new PanToggle("Auto-describe empty prompts") { On = _autoDescribe };
+        var emptyPrompt = new PanToggle("Start with an empty prompt") { On = _startWithEmptyPrompt };
         var adLabel = NativeUi.Text("Auto-describe (on by default): when a Wallpaper prompt box is left empty, PanGen describes the photo itself — on this PC only, with the Qwen3-VL model from the Qwen or Ideogram pack — and uses that whole-picture description as the prompt, so an empty box still extends the scene properly. The description is saved as the job's prompt, labelled auto-described, ready to read, edit and rerun. A prompt you type is never replaced. Turn this off to keep the old empty-prompt behaviour.", 9.5f, muted: true);
         var hfLabel = NativeUi.Text("Hugging Face token — needed for licence-gated model packs (FLUX.2 Klein 9B, Ideogram 4.6): Hugging Face refuses those downloads until you accept the terms on the pack's official page and PanGen can sign in. Paste a read token (huggingface.co → Settings → Access Tokens). It is stored only in this PanGen folder and sent only to huggingface.co.", 9.5f, muted: true);
         var hfToken = NativeUi.Box();
@@ -5989,14 +6021,14 @@ public sealed class NativeMainForm : Form
         hfToken.PlaceholderText = "hf_…";
         var checkUpdates = NativeUi.Button("Check for updates");
         var updateStatus = NativeUi.Text("", 9.5f, muted: true);
-        var note = NativeUi.Text("Animations: the Complete! banner fades out; hover and press change colour only, nothing moves. Sound: a little sizzle when an image finishes (on by default). Output folder is in the toolbar; models and storage are under Models.", 9.5f, muted: true);
+        var note = NativeUi.Text("Animations: the Complete! banner fades out; hover and press change colour only, nothing moves. Sound: a little sizzle when an image finishes (on by default). Start with an empty prompt: the prompt box opens empty each launch instead of restoring the words you left in it. Output folder is in the toolbar; models and storage are under Models.", 9.5f, muted: true);
         var close = NativeUi.Button("Done", primary: true);
         close.Click += (_, _) =>
         {
             HfTokenStore.Save(_root, hfToken.Text);
             d.Close();
         };
-        d.Controls.AddRange(new Control[] { anim, sound, autoDesc, adLabel, hfLabel, hfToken, checkUpdates, updateStatus, note, close });
+        d.Controls.AddRange(new Control[] { anim, sound, autoDesc, emptyPrompt, adLabel, hfLabel, hfToken, checkUpdates, updateStatus, note, close });
         void Layout()
         {
             // Measured at the real DPI: fixed 96-DPI boxes clipped
@@ -6008,6 +6040,8 @@ public sealed class NativeMainForm : Form
             sound.SetBounds(m, y, Math.Min(w, Ui.Px(d, 420)), Ui.Px(d, 52));
             y += Ui.Px(d, 64);
             autoDesc.SetBounds(m, y, Math.Min(w, Ui.Px(d, 420)), Ui.Px(d, 52));
+            y += Ui.Px(d, 64);
+            emptyPrompt.SetBounds(m, y, Math.Min(w, Ui.Px(d, 420)), Ui.Px(d, 52));
             y += Ui.Px(d, 64);
             y += FitLabel(adLabel, w, m, y) + Ui.Px(d, 10);
             y += FitLabel(hfLabel, w, m, y) + Ui.Px(d, 6);
@@ -6030,6 +6064,11 @@ public sealed class NativeMainForm : Form
         {
             _autoDescribe = autoDesc.On;
             try { AutoDescribeStore.Save(_root, _autoDescribe); } catch { }
+            ScheduleUiState();
+        };
+        emptyPrompt.OnChanged += (_, _) =>
+        {
+            _startWithEmptyPrompt = emptyPrompt.On;
             ScheduleUiState();
         };
         // The same check the launch makes and About asks for, on the

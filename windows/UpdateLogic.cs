@@ -96,6 +96,57 @@ public readonly struct PanVersion : IComparable<PanVersion>
         _parts == null ? "" : string.Join(".", _parts);
 }
 
+/// The December 2026 renumbering, as a translation (2.2.5).
+/// PanGen's first days shipped a minor per engine (2.1.0 ...
+/// 2.7.2 in two days); the line was then renumbered down to
+/// calmer numbering, and the published mapping is the one in
+/// the changelog.  A version an old-line install reports about
+/// ITSELF means its mapped value wherever versions are compared
+/// -- the updater's check and the Setup folder verdict alike --
+/// so a 2.7.2 install is offered, and its folder accepts, the
+/// new line's updates.  The plain numeric compare read every
+/// new-line release as a downgrade for such an install, and the
+/// Setup's own guard refused even the manual crossover install.
+/// Only the exact old-line releases are keys: anything at or
+/// below 2.0.4, anything the new line itself uses (2.2.2 is the
+/// GGUF release, never an old-line number), and anything
+/// unlisted compares as-is, so a genuinely newer install still
+/// refuses a downgrade.  (The sixth engine release, old 2.1.0,
+/// maps to 2.1.0 -- itself -- so it needs no entry.)
+public static class PanVersionRenumber
+{
+    private static readonly (PanVersion Old, PanVersion Mapped)[] Entries =
+    {
+        (V("2.2.0"), V("2.1.0")),   // FLUX.2 Klein 9B engine release
+        (V("2.3.0"), V("2.1.0")),   // Krea 2 engine release
+        (V("2.4.0"), V("2.1.0")),   // Full-frame engine release
+        (V("2.5.0"), V("2.1.0")),   // Ideogram engine release
+        (V("2.6.0"), V("2.1.0")),   // MOSS engine release
+        (V("2.4.1"), V("2.1.1")),   // staged-pass join banding fix
+        (V("2.6.1"), V("2.1.2")),   // downloads fix
+        (V("2.7.0"), V("2.2.0")),   // auto-describe
+        (V("2.7.1"), V("2.2.1")),   // grain matching, Full-frame crash fix
+        (V("2.7.2"), V("2.2.2")),   // GGUF Ideogram
+    };
+
+    private static PanVersion V(string text) =>
+        PanVersion.TryParse(text, out var v) ? v : default;
+
+    /// The version `version` counts as in the current numbering:
+    /// its mapped value when it is an old-line release, itself
+    /// otherwise.
+    public static PanVersion ToCurrentLine(PanVersion version)
+    {
+        foreach (var (old, mapped) in Entries)
+            if (version == old) return mapped;
+        return version;
+    }
+
+    /// Was this version published under the old numbering?
+    public static bool IsOldLine(PanVersion version) =>
+        Entries.Any(e => version == e.Old);
+}
+
 /// One file attached to a GitHub release, exactly as the API reported
 /// it.  Digest is the lowercase hex half of GitHub's "sha256:..."
 /// string, or null when GitHub did not send a usable one.
@@ -145,9 +196,14 @@ public static class UpdateRules
     /// still-newer release after a skip pops up again -- Skip means
     /// "not this one", never "stop telling me".
     public static bool ShouldPrompt(PanVersion release, PanVersion current,
-        string? skippedVersion) =>
-        release.IsValid && current.IsValid && release > current
-        && !(PanVersion.TryParse(skippedVersion, out var skipped) && skipped == release);
+        string? skippedVersion)
+    {
+        // The December renumbering (2.2.5): an old-line install
+        // counts as its mapped version, exactly as in CheckAsync.
+        current = PanVersionRenumber.ToCurrentLine(current);
+        return release.IsValid && current.IsValid && release > current
+            && !(PanVersion.TryParse(skippedVersion, out var skipped) && skipped == release);
+    }
 
     /// A Setup download may only start at this repo's own release
     /// download address, over HTTPS.  The API is trusted for the
@@ -362,6 +418,11 @@ public sealed class UpdateClient
         if (!PanVersion.TryParse(current ?? Logic.Version, out var running))
             return new UpdateCheckResult(UpdateCheckKind.Failed,
                 Error: "PanGen could not read its own version number.");
+        // The December renumbering (2.2.5): a running old-line
+        // build counts as its mapped version, so a 2.7.2 install
+        // is offered the new line instead of every release
+        // reading as older than what it already has.
+        running = PanVersionRenumber.ToCurrentLine(running);
         using var limit = CancellationTokenSource.CreateLinkedTokenSource(ct);
         limit.CancelAfter(_checkTimeout);
         try

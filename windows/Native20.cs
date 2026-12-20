@@ -113,6 +113,13 @@ public sealed class PanPlayButton : Button
     private bool _hover, _pressed;
     public bool Active;
     public bool Primary;
+    /// The installer's Install sets this (2.2.5): a disabled
+    /// primary there must LOOK disabled -- greyed like every other
+    /// disabled button -- never painted in the live amber.  The
+    /// main window's Generate leaves it off: its disabled look is
+    /// the approved mockup's (E1.GenerateOff, "readable, not
+    /// vanished" mid-job), and this fixes the installer only.
+    public bool GrayWhenDisabled;
     /// The amber-outlined Output folder button.
     public bool AmberOutline;
     public PanPlayButton(string text, string icon)
@@ -137,12 +144,27 @@ public sealed class PanPlayButton : Button
         float radius = PanPaint.Scale(this, Primary ? 8f : 7f);
         if (Primary)
         {
-            Color fill = !Enabled ? E1.GenerateOff
-                : _pressed ? E1.GeneratePressed : _hover ? E1.GenerateHover : E1.Generate;
-            PanPaint.Surface(g, bounds, radius, fill, null);
-            TextRenderer.DrawText(g, Text, Font, bounds,
-                E1.GenerateOffText,
-                TextFormatFlags.VerticalCenter | TextFormatFlags.HorizontalCenter | TextFormatFlags.NoPrefix | TextFormatFlags.EndEllipsis);
+            if (!Enabled && GrayWhenDisabled)
+            {
+                // Greyed, like the plain branch below: the theme's
+                // disabled fill, line and text.  A dead button
+                // painted live is how the 2.2.5 renumber refusal
+                // hid from the person it was refusing.
+                PanPaint.Surface(g, bounds, radius, PanPaint.DisabledFill,
+                    PanPaint.DisabledLine, Math.Max(1f, PanPaint.Scale(this, 1f)));
+                TextRenderer.DrawText(g, Text, Font, bounds,
+                    PanPaint.DisabledText,
+                    TextFormatFlags.VerticalCenter | TextFormatFlags.HorizontalCenter | TextFormatFlags.NoPrefix | TextFormatFlags.EndEllipsis);
+            }
+            else
+            {
+                Color fill = !Enabled ? E1.GenerateOff
+                    : _pressed ? E1.GeneratePressed : _hover ? E1.GenerateHover : E1.Generate;
+                PanPaint.Surface(g, bounds, radius, fill, null);
+                TextRenderer.DrawText(g, Text, Font, bounds,
+                    E1.GenerateOffText,
+                    TextFormatFlags.VerticalCenter | TextFormatFlags.HorizontalCenter | TextFormatFlags.NoPrefix | TextFormatFlags.EndEllipsis);
+            }
         }
         else if (AmberOutline)
         {

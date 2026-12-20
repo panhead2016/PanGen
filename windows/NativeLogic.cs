@@ -696,6 +696,16 @@ public static class NativeTasks
         string.IsNullOrWhiteSpace(current) || current.Trim() == OldBackgroundPrompt
             ? BackgroundPrompt : current;
 
+    /// What the prompt card calls an empty box (2.2.5).  It used to
+    /// say "No prompt yet", which is not true when auto-describe
+    /// applies: an empty Wallpaper box is not prompt-less, the
+    /// captioner writes its prompt at generation.  Where
+    /// auto-describe cannot apply (off, or a task it never runs
+    /// for) the box is simply empty, and the card says just that.
+    public static string EmptyPromptName(bool autoDescribeApplies) =>
+        autoDescribeApplies
+            ? "Empty — auto-describe will write the prompt" : "Empty";
+
     /// Upscale and Remove background show no prompt box (the backend
     /// says so in its route notes); every other task, Auto included,
     /// shows one.  Showing is not requiring -- see RequiresPrompt.
@@ -3142,6 +3152,12 @@ public sealed class NativeUiState
     /// (AutoDescribeStore); this field is the window's memory of
     /// the choice between launches.
     public bool? AutoDescribe { get; set; }
+    /// Start with an empty prompt (2.2.5): null in an older file
+    /// means the default, off -- the saved prompts restore as they
+    /// always have.  The window's choice only; nothing in the
+    /// backend reads it, so ui-state is its only home (unlike
+    /// AutoDescribe, which the backend reads from its own file).
+    public bool? StartWithEmptyPrompt { get; set; }
     // A pre-removal file may carry a "BestQuality" bool.  It is
     // deliberately not a property here, so loading ignores it and
     // the next save drops it: that toggle only ever set the very

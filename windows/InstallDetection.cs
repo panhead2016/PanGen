@@ -153,6 +153,9 @@ public static class InstallDetection
     /// opened by habit should never quietly take PanGen backwards;
     /// the newer Setup, or a different folder, is the way on.
     /// Same version is a repair/reinstall and stays allowed.
+    /// Versions are judged through the December renumbering
+    /// (PanVersionRenumber, 2.2.5): an old-line install counts as
+    /// its mapped version, never its raw old-line number.
     public static FolderVerdict Verdict(string setupVersion,
         string? displayVersionForFolder, string? profile,
         bool hasComfy, bool hasInstallJson)
@@ -173,7 +176,14 @@ public static class InstallDetection
         bool compared = known != null
             && PanVersion.TryParse(known, out installed)
             && PanVersion.TryParse(setupVersion, out setup);
-        if (compared && installed > setup)
+        // The December renumbering (2.2.5): an old-line install
+        // counts as its mapped version, so a folder installed as
+        // 2.7.2 counts as 2.2.2 here and this Setup UPDATES it.
+        // The plain numeric compare read every new-line Setup as
+        // a downgrade and refused the crossover install outright.
+        PanVersion counted = PanVersionRenumber.ToCurrentLine(installed);
+        bool renumbered = compared && counted != installed;
+        if (compared && counted > setup)
             return new FolderVerdict(
                 $"PanGen {known} is already installed here, which is newer than this "
                 + $"Setup ({setupVersion}), so Setup will not downgrade it. Use the "
@@ -188,14 +198,22 @@ public static class InstallDetection
                 ? "Existing install found here — ComfyUI, models and output will be reused, never deleted."
                 : "install.json found here, but no ComfyUI. ComfyUI will be downloaded; models and output are kept.",
                 Refused: false);
-        if (installed == setup)
-            return new FolderVerdict(
-                $"PanGen {known} is already installed here — the same version as this "
-                + $"Setup, so this is a repair/reinstall. Setup will {reuse}, never delete them.",
+        if (counted == setup)
+            return new FolderVerdict(renumbered
+                ? $"This install is PanGen {counted} in the current numbering — it was "
+                    + $"installed as {known}, before the versions were renumbered in "
+                    + $"December — the same version as this Setup, so this is a "
+                    + $"repair/reinstall. Setup will {reuse}, never delete them."
+                : $"PanGen {known} is already installed here — the same version as this "
+                    + $"Setup, so this is a repair/reinstall. Setup will {reuse}, never delete them.",
                 Refused: false);
-        return new FolderVerdict(
-            $"PanGen {known} is already installed here — Setup will update it to "
-            + $"{setupVersion} and {reuse}, never delete them.",
+        return new FolderVerdict(renumbered
+            ? $"This install is PanGen {counted} in the current numbering — it was "
+                + $"installed as {known}, before the versions were renumbered in "
+                + $"December. Setup will update it to {setupVersion} and {reuse}, "
+                + $"never delete them."
+            : $"PanGen {known} is already installed here — Setup will update it to "
+                + $"{setupVersion} and {reuse}, never delete them.",
             Refused: false);
     }
 }

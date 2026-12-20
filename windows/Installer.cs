@@ -68,7 +68,7 @@ public sealed class InstallerForm : Form
     private readonly Button _logsButton = Theme.Button("Show logs");
     private bool _logsShown;
     private readonly TextBox _logBox = new();
-    private readonly Button _primary = new PanPlayButton("Install", "skillet") { Primary = true };
+    private readonly Button _primary = new PanPlayButton("Install", "skillet") { Primary = true, GrayWhenDisabled = true };
     private readonly Button _secondary = Theme.Button("Close");
     private readonly System.Windows.Forms.Timer _folderTimer = new() { Interval = 500 };
 
@@ -92,6 +92,14 @@ public sealed class InstallerForm : Form
     // Its version is only ever claimed for that exact folder.
     private readonly RegisteredInstall? _registered = Install.Registered();
     private bool _folderRefused;
+    // The current verdict's own words, and the label that repeats
+    // a refusal directly above the Install button (2.2.5): the
+    // folder note sits at the top of a scrolling panel and was
+    // scrolled out of view exactly when it mattered, while the
+    // disabled Install still painted live.  The label is docked
+    // with the footer, so it cannot scroll away.
+    private string _folderVerdictText = "";
+    private readonly Label _refusalNote = Theme.Label("", 10f);
 
     public InstallerForm()
     {
@@ -117,7 +125,16 @@ public sealed class InstallerForm : Form
             else Close();
         };
         bottom.Controls.AddRange(new Control[] { _secondary, _primary });
-        Controls.Add(_options); Controls.Add(_progressPanel); Controls.Add(bottom);
+        // The refusal line docks directly above the footer row:
+        // added before `bottom` so it claims the strip above it,
+        // and visible only while a folder verdict refuses.
+        _refusalNote.Dock = DockStyle.Bottom;
+        _refusalNote.BackColor = Theme.Panel;
+        _refusalNote.Padding = new Padding(24, 10, 24, 2);
+        _refusalNote.Visible = false;
+        Controls.Add(_options); Controls.Add(_progressPanel);
+        Controls.Add(_refusalNote); Controls.Add(bottom);
+        Resize += (_, _) => RefreshRefusalNote();
         _options.Resize += (_, _) => LayoutOptions();
         Shown += (_, _) => { LayoutOptions(); LayoutProgress(); };
         _progressPanel.Resize += (_, _) => LayoutProgress();
@@ -515,12 +532,27 @@ public sealed class InstallerForm : Form
             catch { /* detection is a courtesy, never a gate */ }
         }
         _folderRefused = verdict.Refused;
+        _folderVerdictText = verdict.Text;
         _folderNote.Text = verdict.Text + (comfy != null || savedProfile != null
             ? " Existing install found — your models, history, output and settings stay exactly where they are."
             : " New install — pick a folder with room for the models you tick.");
         if (restored != null)
             _folderNote.Text += $" Profile restored from this install ({restored.Replace("gb", " GB")}).";
+        RefreshRefusalNote();
         RefreshTotal();
+    }
+
+    /// The refusal, repeated where the eye already is (2.2.5):
+    /// visible only in Options while the folder verdict refuses,
+    /// carrying the verdict's own words, docked above the footer
+    /// buttons where it cannot scroll out of view.  The label
+    /// measures its own wrapped height (ResponsiveLabel), so this
+    /// only ever decides text and visibility.
+    private void RefreshRefusalNote()
+    {
+        bool show = _state == State.Options && _folderRefused;
+        _refusalNote.Text = show ? _folderVerdictText : "";
+        _refusalNote.Visible = show;
     }
 
     private void RefreshTotal()
@@ -724,6 +756,7 @@ public sealed class InstallerForm : Form
         _cts = new CancellationTokenSource();
         _logsShown = false; _logsButton.Text = "Show logs";
         _options.Visible = false; _progressPanel.Visible = true;
+        _refusalNote.Visible = false;
         _primary.Enabled = false; _primary.Text = "Installing…";
         _secondary.Text = "Cancel"; _secondary.Enabled = true;
         try
