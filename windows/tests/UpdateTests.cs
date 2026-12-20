@@ -330,6 +330,16 @@ static class UpdateTests
                       current: "2.2.5")).Result.Kind == UpdateCheckKind.UpToDate
                   && V("2.2.5") > V("2.2.4"),
                   "2.2.5: offered to a 2.2.4 install with its exact Setup asset; a 2.2.5 install is up to date");
+            var setup226 = Asset("PanGen-Setup-2.2.6.exe", setup.Length, "sha256:" + sha);
+            var (available226, _) = await CheckWith((_, _) =>
+                Task.FromResult(Json(ReleaseJson(tag: "v2.2.6", assets: setup226))), current: "2.2.5");
+            Check(available226.Kind == UpdateCheckKind.Available
+                  && available226.Release!.VersionText == "2.2.6"
+                  && available226.Release.SetupAsset?.Name == "PanGen-Setup-2.2.6.exe"
+                  && (await CheckWith((_, _) => Task.FromResult(Json(ReleaseJson(tag: "v2.2.6"))),
+                      current: "2.2.6")).Result.Kind == UpdateCheckKind.UpToDate
+                  && V("2.2.6") > V("2.2.5"),
+                  "2.2.6: offered to a 2.2.5 install with its exact Setup asset; a 2.2.6 install is up to date");
             // The mapping itself, and what it must never touch:
             // every published old-line release translates; the new
             // line's own numbers, anything at or below 2.0.4, and

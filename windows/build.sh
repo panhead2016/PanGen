@@ -8,7 +8,7 @@
 # whatever app/wallpaper_app.py, *.bat, *.ps1 and README.md exist right now.
 #   ~/workspace/local-wallpaper-generator/windows/build.sh
 set -euo pipefail
-VERSION="2.2.5"
+VERSION="2.2.6"
 
 WIN="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 PROJECT="$(dirname "$WIN")"

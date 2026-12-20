@@ -1760,6 +1760,23 @@ public sealed class NativeMainForm : Form
         taskControls.Add(_placementLabel);
         taskControls.Add(_placementNote);
         taskControls.AddRange(_placementButtons);
+        // Every control this pass can place belongs in this list:
+        // the sweep at the end hides whatever the pass did not
+        // place, so a control missing here keeps the bounds and
+        // visibility of the last pass that placed it.  The engine
+        // label and tiles were missing until 2.2.6 -- they are only
+        // placed on Wallpaper (and Auto-extend), so on every other
+        // task they stayed visible at their Wallpaper position,
+        // painted over the Options fields and the Generate button
+        // (panhead2016's Edit > Paint an area screenshot, 2026-12-20:
+        // the MOSS tile across Generate).  The image row's buttons
+        // were missing the same way: Image() places them, Create
+        // never calls Image().  PaintOverlap226Tests pins the whole
+        // class: placed by this pass => in this list.
+        taskControls.Add(_engineLabel);
+        taskControls.AddRange(_engineButtons);
+        taskControls.AddRange(new Control[]
+            { _pickButton, _folderButton, _pasteButton, _clearInput });
         _actionLabel.Visible = false;
         _advancedToggle.Visible = false;
         _dropButtons.Visible = false;

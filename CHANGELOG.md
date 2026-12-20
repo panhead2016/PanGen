@@ -19,7 +19,8 @@ A panhead2016 production from Panhead Industries. All rights reserved, and sever
 - **2.2.3** fixes the two ways 2.2.1's grain work still failed on the real beach photo: the seam repair's rebuilt scanlines now carry the scanline's own texture instead of flat tone ramps (the dotted stage joins), and the field grain gate no longer mistakes a soft generated field for scene structure (the MOSS grain step). It is also the crossover release for the renumbering above — see its entry.
 - **2.2.4** is a pure UI optimization pass: nothing visual or behavioural changes. A History restore builds only the results the window can show (the rest are built as scrolling nears them, their grid slots reserved from the first frame), picture wells resample once per size instead of once per repaint, tile hover checks coalesce, the progress stripe ticks at 4 Hz at the same travel speed, the results scrollbar repaints only its own strip, and the History, Models and Settings dialogs are built on their buttons' first hover so the click only shows them.
 - **2.2.5** fixes the renumber crossover for real: version comparisons (the Setup folder verdict and the updater) are renumber-aware, so an install from the old numbering (2.7.2 and friends) is updated, not refused as a downgrade; a refused Install button now looks disabled and the refusal is repeated beside the buttons. It also adds a Settings toggle, "Start with an empty prompt" (off by default): on, the prompt box opens empty each launch instead of restoring the words left in it. And it stops calling an empty prompt box "No prompt yet": on Wallpaper with auto-describe on, the card now says the captioner will write the prompt, and anything else is plainly "Empty".
-- These notes end at **PanGen 2.2.5**.
+- **2.2.6** fixes the model tiles painting over the panel in Edit: the Wallpaper engine tiles (and the image row's buttons) now hide on every task that does not place them, instead of staying visible at their Wallpaper position across the Options fields and the Generate button.
+- These notes end at **PanGen 2.2.6**.
 
 Model weights have always downloaded separately rather than being bundled with the program. Outputs are PNG.
 
@@ -928,5 +929,16 @@ A patch release. Its headline is a fix: the December renumber's crossover instal
 
 ### Changed
 - **An empty prompt box is named for what happens next.** The card used to call an empty box "No prompt yet", which is not true when auto-describe is on: the box is empty, but the job is not prompt-less — the captioner writes the prompt at generation. On Wallpaper with auto-describe on, the card now reads "Empty — auto-describe will write the prompt"; anywhere auto-describe cannot apply (off, or a task it never runs for) it reads plainly "Empty". The "Edit… to write one" line under it is unchanged, and changing the auto-describe toggle in Settings re-lays the card out when the dialog closes, so the name follows the choice. The Settings dialog is a little taller to fit the new toggle.
+
+© Panhead Industries. All rights reserved, and several lefts too. No pans were harmed. Third-party models and software remain their owners', under their own licences.
+
+## 2.2.6 — The tiles stay on their own tab
+
+**December 20, 2026**
+
+A patch release: one layout defect, reported the same morning with a screenshot — Edit tab, Paint an area, an area painted, and the model selector tiles sitting on top of the panel's lower controls, the MOSS AnyPaint tile across the Generate button, the Options labels showing through garbled underneath.
+
+### Fixed
+- **The Wallpaper engine tiles no longer paint over other tabs.** The left panel's layout pass places each control with a cursor and, at the end, hides whatever the pass did not place — but only for the controls in its sweep list. The engine label and its seven tiles are placed only on Wallpaper (and Auto-extend), and they were not in the list, so on every other task they kept their Wallpaper position and visibility and painted over whatever the current task laid out in that band: Edit's Attempts/Seed/Resolution/Model fields and the Generate button, in every Edit mode and in Create. Generation itself was never affected; the panel simply showed two layouts at once. The sweep list is now complete — the engine label and tiles, and the image row's buttons (Pick photos / Choose folder / Paste image / Clear image), which had the same hole the other way (the image section places them; Create never calls it) — so a control a task does not place is hidden on that task, every time. A new test pins the whole class against the shipped source in both directions: every direct child of the panel is swept or explicitly accounted for, and everything the pass places is swept. States that already rendered correctly (Wallpaper, Upscale) are pixel-for-pixel unchanged apart from the version number, proven by full-frame diff under Wine QA; the states that showed the tiles differ by exactly the tiles' removal.
 
 © Panhead Industries. All rights reserved, and several lefts too. No pans were harmed. Third-party models and software remain their owners', under their own licences.
