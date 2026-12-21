@@ -33,8 +33,8 @@ def read(rel):
 
 class Panel227Tests(unittest.TestCase):
     def test_version(self):
-        self.assertEqual(w.VERSION, "2.2.7")
-        self.assertIn('Version = "2.2.7"', read("windows/Logic.cs"))
+        self.assertEqual(w.VERSION, "2.2.8")
+        self.assertIn('Version = "2.2.8"', read("windows/Logic.cs"))
 
     def test_trio_section_for_one_photo(self):
         app = read("windows/NativeApp.cs")
@@ -84,7 +84,7 @@ class Panel227Tests(unittest.TestCase):
 
     def test_updater_scenario(self):
         updates = read("windows/tests/UpdateTests.cs")
-        self.assertIn('ReleaseJson(tag: "v2.2.7"', updates)
+        self.assertIn('ReleaseJson(tag: "v2.2.8"', updates)
         self.assertIn('current: "2.2.6"', updates)
 
     def test_empty_prompt_lasts_the_session(self):

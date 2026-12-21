@@ -61,9 +61,9 @@ COMFY_URL = os.environ.get("COMFYUI_URL", "http://127.0.0.1:8188").rstrip("/")
 HOST = "127.0.0.1"
 PORT = int(os.environ.get("WALLPAPER_APP_PORT", "8765"))
 # The one backend version.  The native program carries the same release
-# as Windows metadata 2.2.7; BACKEND_BUILD below still distinguishes
+# as Windows metadata 2.2.8; BACKEND_BUILD below still distinguishes
 # stale code within a version, because a version string alone cannot.
-VERSION = "2.2.7"
+VERSION = "2.2.8"
 
 # This file's hash, taken once at import.  The launcher hashes the
 # installed app/wallpaper_app.py on disk and compares, so a backend left
@@ -1871,11 +1871,17 @@ def decide_route(has_image, action="auto", output="auto", prompt="",
                              + "beside it as a fallback. No prompt "
                                "needed; anything you type is added as "
                                "extra instructions. "
-                             + ("Qwen" if qwen else "Klein")
-                             + " regenerates "
-                               "the whole frame, so this is not "
-                               "pixel-exact — proofread the spelling "
-                               "and colours." + ignored)}
+                             + ("Qwen isolates in place, and the "
+                                "saved lettering is the photo's own "
+                                "pixels when the isolation lines up "
+                                "with it — the result records which "
+                                "happened; when the redraw is kept, "
+                                "proofread the spelling and colours."
+                                if qwen else
+                                "Klein regenerates "
+                                "the whole frame, so this is not "
+                                "pixel-exact — proofread the spelling "
+                                "and colours.") + ignored)}
         method = str(options.get("background_method") or "ai").lower()
         if method not in ("ai", "solid"):
             raise ValueError(f"Unknown background method: {method!r}")
@@ -2774,6 +2780,199 @@ def choose_logo_key_colour(image):
             "saturated_fractions": {
                 k: round(counts[k] / sampled, 6) if sampled else 0.0
                 for k in KEY_SCREEN_KINDS}}
+
+
+# A stage-1 picture whose non-screen share is under this is a blank:
+# the model painted the screen and no logo on it (2.2.8).  The
+# screen test is the exact one choose_logo_key_colour and
+# detect_key_screen share (dominance at least 55, key channel at
+# least 95), so "not the screen" here means the same thing it means
+# everywhere else in this pipeline.  The limit sits far below
+# anything a real logo can be: detect_key_screen will not even
+# trust a screen under 15% of the whole picture, a logo that was
+# actually drawn is the picture's subject and covers whole percent
+# by itself, and at the about-1 MP logo working size 0.5% is about
+# 5,000 pixels -- a mark smaller than that could not survive
+# keying and trimming as a usable cutout anyway.  The failure this
+# guards measured 0.000 non-screen on two seeds in a row: a pure
+# solid screen, no logo at all.
+LOGO_BLANK_NON_KEY_LIMIT = 0.005
+
+
+def logo_blank_check(image, key_kind):
+    """Did stage 1 draw a logo, or only the screen it belongs on?
+
+    Returns {"non_key_fraction", "sampled_pixels", "blank"} for the
+    stage-1 picture against the key colour it was asked to paint.
+    Sampled on the same bounded stride as choose_logo_key_colour
+    (at most about 500,000 pixels, never resized), so a small logo
+    is not averaged away.  Fully transparent pixels do not vote;
+    stage 1 is opaque by the time this runs, so in practice every
+    pixel votes.
+    """
+    rgba = image.convert("RGBA")
+    data = rgba.tobytes()
+    total = rgba.width * rgba.height
+    stride = max(1, -(-total // 500_000))
+    sampled = 0
+    non_key = 0
+    for i in range(0, total, stride):
+        red, green, blue, alpha = data[4 * i:4 * i + 4]
+        if not alpha:
+            continue
+        sampled += 1
+        if not (_key_dominance(key_kind, red, green, blue) >= 55
+                and _key_channel(key_kind, red, green, blue) >= 95):
+            non_key += 1
+    fraction = (non_key / sampled) if sampled else 0.0
+    return {"non_key_fraction": round(fraction, 6),
+            "sampled_pixels": sampled,
+            "blank": fraction < LOGO_BLANK_NON_KEY_LIMIT}
+
+
+# ---------------------------------------------------------------------------
+# Pixel-real colour for the Qwen logo route (2.2.8).
+#
+# A generative redraw of a logo redraws its lettering, and redrawn
+# lettering is gibberish often enough that the redraw cannot be
+# the product -- the same lesson Wallpaper learned: the original
+# pixels are the product.  Qwen's logo prompt is in-place by
+# design ("same position, same size"), so its stage 1 can be
+# trusted with exactly one thing: deciding what is logo.  The
+# alpha comes from stage 2 as it always has; the COLOUR under
+# that alpha is the source photo's own, so the saved spelling,
+# letter shapes and colours are the photo's, never redrawn.
+#
+# The mapping is exact, not estimated: stage 1 is generated from
+# the source and the worker sizes it back to the source's exact
+# size before stage 2, so stage 1 and the source share one frame
+# and the only possible offset between them is a small
+# translation, which logo_colour_alignment measures over the
+# cutout's opaque pixels.  Verification is by colour agreement,
+# deliberately conservative: a redraw that moved the logo, or
+# recoloured it wholesale, cannot be verified in place and the
+# cutout keeps the redrawn pixels (the pre-2.2.8 behaviour) with
+# the proofread warning -- a failed check costs the improvement,
+# never correctness, and the measured values ride in the result
+# record either way.  Klein's stage 1 is a centred redraw with
+# no spatial correspondence to the photo, so none of this applies
+# to it: its cutouts keep the redrawn pixels.
+#
+# The limits: an 8px window (a faithful in-place isolation does
+# not wander further; beyond it the model moved the logo, which
+# is a different failure than a shift), a mean per-channel
+# difference of 32 (flat logo art redrawn in place differs by
+# regeneration noise at edges and near zero in flat interiors;
+# lettering redrawn in the wrong place or the wrong colours
+# differs at near full scale across the letter shapes), and a
+# non-zero shift must buy at least 4 points of mean difference
+# before it is believed (a real translation snapping lettering
+# edges back onto themselves is worth far more than that;
+# noise-level gains mean the argmin is arbitrary).  A constant
+# colour offset between redraw and photo dilutes any relative
+# gain, so the gain is absolute, not a ratio.
+LOGO_ALIGN_LIMIT_PX = 8
+LOGO_ALIGN_MAE_LIMIT = 32.0
+LOGO_ALIGN_MIN_GAIN = 4.0
+LOGO_ALIGN_MIN_SAMPLES = 200
+
+
+def logo_colour_alignment(stage1, source, alpha):
+    """The small translation laying the source over stage 1.
+
+    Samples are the cutout's opaque pixels (alpha at least 250),
+    stride-sampled to at most about 20,000.  Returns {"shift":
+    (dx, dy), "mae": the best mean per-channel difference,
+    "mae_zero": the difference at no shift, "samples": n}, where
+    (dx, dy) is how far the redraw's content moved from the
+    source's: the source pixel matching stage-1 pixel (x, y) is
+    (x - dx, y - dy).  None when there are too few opaque pixels
+    to judge by.
+    """
+    stage1 = stage1.convert("RGB")
+    source = source.convert("RGB")
+    width, height = stage1.size
+    box = alpha.getbbox()
+    if box is None:
+        return None
+    spx, apx, src = stage1.load(), alpha.load(), source.load()
+    area = (box[2] - box[0]) * (box[3] - box[1])
+    stride = max(1, math.ceil(math.sqrt(area / 20_000)))
+    samples = []
+    for y in range(box[1], box[3], stride):
+        for x in range(box[0], box[2], stride):
+            if apx[x, y] >= 250:
+                samples.append((x, y) + spx[x, y])
+    if len(samples) < LOGO_ALIGN_MIN_SAMPLES:
+        return None
+
+    def mae(dx, dy):
+        total = 0
+        count = 0
+        for (x, y, r, g, b) in samples:
+            sx, sy = x - dx, y - dy
+            if 0 <= sx < width and 0 <= sy < height:
+                sr, sg, sb = src[sx, sy]
+                total += abs(r - sr) + abs(g - sg) + abs(b - sb)
+                count += 1
+        if count < LOGO_ALIGN_MIN_SAMPLES:
+            return None
+        return total / (3.0 * count)
+
+    zero = mae(0, 0)
+    if zero is None:
+        return None
+    best, best_mae = (0, 0), zero
+    limit = LOGO_ALIGN_LIMIT_PX
+    for dy in range(-limit, limit + 1, 2):
+        for dx in range(-limit, limit + 1, 2):
+            value = mae(dx, dy)
+            if value is not None and value < best_mae:
+                best, best_mae = (dx, dy), value
+    for dy in range(best[1] - 1, best[1] + 2):
+        for dx in range(best[0] - 1, best[0] + 2):
+            if max(abs(dx), abs(dy)) > limit:
+                continue
+            value = mae(dx, dy)
+            if value is not None and value < best_mae:
+                best, best_mae = (dx, dy), value
+    return {"shift": best, "mae": round(best_mae, 3),
+            "mae_zero": round(zero, 3), "samples": len(samples)}
+
+
+def pixel_real_logo_colour(cutout, stage1, source):
+    """The cutout with the photo's own colour under its alpha.
+
+    (image, record).  The record's "source" is "original" when
+    the alignment verified -- the image is then the cutout's
+    alpha over the source's pixels, translated by the measured
+    shift, with the redraw's pixels left only in the strip a
+    non-zero shift uncovers at the frame's edge (the only
+    information there).  It is "redrawn" when verification
+    failed -- too few opaque pixels, no shift inside the window
+    matching under the limit, or a best shift that barely beats
+    no shift -- and the image is the cutout unchanged.
+    """
+    rgba = cutout.convert("RGBA")
+    found = logo_colour_alignment(stage1, source, rgba.getchannel("A"))
+    if found is None:
+        return rgba, {"source": "redrawn", "shift": None, "mae": None,
+                      "mae_zero": None, "samples": 0}
+    record = {"source": "redrawn", "shift": list(found["shift"]),
+              "mae": found["mae"], "mae_zero": found["mae_zero"],
+              "samples": found["samples"]}
+    dx, dy = found["shift"]
+    clean = found["mae"] <= LOGO_ALIGN_MAE_LIMIT and (
+        (dx, dy) == (0, 0)
+        or found["mae_zero"] - found["mae"] >= LOGO_ALIGN_MIN_GAIN)
+    if not clean:
+        return rgba, record
+    shifted = stage1.convert("RGB")
+    shifted.paste(source.convert("RGB"), (dx, dy))
+    out = shifted.convert("RGBA")
+    out.putalpha(rgba.getchannel("A"))
+    record["source"] = "original"
+    return out, record
 
 
 def logo_extraction_prompt(key_kind, extra=""):
@@ -9701,6 +9900,9 @@ def record_history(info, payload=None, data_dir=None):
                     "stage1_native_resolution", "stage1_megapixels",
                     "stage1_oom_fallback", "stage1_model_key",
                     "stage1_model_label", "stage1_plan", "stage1_steps",
+                    "stage1_model_requested", "stage1_blank_retries",
+                    "colour_source", "colour_shift_px",
+                    "colour_align_mae", "colour_align_mae_zero",
                     "stage1_resolution", "stage1_budget_resolution",
                     "stage1_grid", "stage2_method",
                     "stage2_model", "stage2_model_file", "stage2_detail",
@@ -13951,16 +14153,26 @@ def _logo_worker(job_id, payload):
     failure.  The key colour is chosen from the source itself (a
     green logo never gets a green screen), the opaque stage-1 picture is
     saved untrimmed as the fallback before stage 2, and a cancelled or
-    failed candidate never claims a final.
+    failed candidate never claims a final.  Since 2.2.8 every stage-1
+    picture is measured for a logo before stage 2 (logo_blank_check):
+    a blank screen retries with the other engine, then with a fresh
+    seed, and only a candidate no try could fill fails -- with a
+    message that blames stage 1, where the failure was.
     """
     try:
         model = resolve_edit_model(_payload_edit_model(payload, "logo_model"),
                                    "logo")
-        qwen = model["key"] == "qwen_edit"
-        short = "Qwen" if qwen else "Klein"
-        stage1_name = ("Qwen-Image 2.1 INT8 base instruction edit "
-                       "(Qwen Research License, non-commercial)" if qwen
-                       else "FLUX.2 Klein 4B distilled FP8 (Apache 2.0)")
+        first_key = model["key"]
+
+        def engine_bits(row):
+            """(is Qwen, short name, full stage-1 name) for one row."""
+            is_qwen = row["key"] == "qwen_edit"
+            return (is_qwen, "Qwen" if is_qwen else "Klein",
+                    "Qwen-Image 2.1 INT8 base instruction edit "
+                    "(Qwen Research License, non-commercial)" if is_qwen
+                    else "FLUX.2 Klein 4B distilled FP8 (Apache 2.0)")
+
+        qwen, short, stage1_name = engine_bits(model)
         extra = payload.get("prompt")
         if extra is None:
             extra = ""
@@ -13974,6 +14186,40 @@ def _logo_worker(job_id, payload):
         source, flattened = flatten_on_white(opened)
         plan = edit_model_plan(model["key"], "logo", ACTIVE_PROFILE,
                                payload.get("resolution"), original_size)
+        # One plan per engine for the whole job: a Safe downgrade
+        # after a VRAM failure holds for later candidates, exactly
+        # as the single-engine worker's one plan did (2.2.8).
+        plans = {first_key: plan}
+        other_key = ("klein_edit" if first_key == "qwen_edit"
+                     else "qwen_edit")
+        other_state = {"checked": False, "model": None}
+
+        def other_logo_model():
+            """The other logo engine's row, or None when it cannot run.
+
+            Resolved once, lazily, only when a blank stage 1 actually
+            needs it (2.2.8): a pack that is not installed -- or, for
+            Qwen, a ComfyUI too old for its nodes -- makes the
+            fallback step skip silently to the fresh-seed retry,
+            never fail the job.  The chosen engine's own refusal at
+            the top of this worker stays as loud as it always was.
+            """
+            if not other_state["checked"]:
+                other_state["checked"] = True
+                try:
+                    row = resolve_edit_model(other_key, "logo")
+                    if row["key"] == "qwen_edit":
+                        require_qwen_edit_nodes()
+                    plans.setdefault(
+                        row["key"],
+                        edit_model_plan(row["key"], "logo", ACTIVE_PROFILE,
+                                        payload.get("resolution"),
+                                        original_size))
+                    other_state["model"] = row
+                except Exception:
+                    other_state["model"] = None
+            return other_state["model"]
+
         attempts = max(1, min(6, int(payload.get("attempts", 1))))
         seed = _parse_seed(payload.get("seed"))
         background_model = _installed_background_model()
@@ -13984,105 +14230,220 @@ def _logo_worker(job_id, payload):
         tracker = ProgressTracker(job_id, attempts)
         out_dir = require_output_folder()  # one snapshot for the whole job
         key_colour = choose_logo_key_colour(opened)
-        prompt_sent = (qwen_logo_extraction_prompt(key_colour["kind"], extra)
-                       if qwen else
-                       logo_extraction_prompt(key_colour["kind"], extra))
+
+        def prompt_for(row):
+            """Each engine's own extraction wording, same key colour."""
+            return (qwen_logo_extraction_prompt(key_colour["kind"], extra)
+                    if row["key"] == "qwen_edit" else
+                    logo_extraction_prompt(key_colour["kind"], extra))
+
+        prompt_sent = prompt_for(model)
         name_in = upload_image(
             source, f"just_the_logo_{uuid.uuid4().hex[:12]}.png")
         results = []
         for attempt in range(attempts):
             this_seed = _seed_offset(seed, attempt)
-            fallback = False
-            fallback_from = None
             _check_cancelled(cancel_event)
             state = {"candidate": attempt + 1, "passes_total": 2,
                      "pass_current": 1, "stage_current": 1,
                      "stage_total": 2, "step": 0, "steps": plan["steps"],
                      "phase": "generating", "step_progress": False}
 
-            def stage1_label():
-                estimate = plan["native_estimate"]
+            def stage1_label(trow, tseed, tplan):
+                t_qwen, t_short, _t_name = engine_bits(trow)
+                estimate = tplan["native_estimate"]
                 return (f"Cut out a logo candidate {attempt + 1} of "
-                        f"{attempts}, seed {this_seed}. 1 of 2 — {short} "
+                        f"{attempts}, seed {tseed}. 1 of 2 — {t_short} "
                         f"isolating the logo on a {key_colour['label']} "
                         "screen at "
-                        + (f"the {plan['resolution']} budget, about "
-                           f"{plan['megapixels']:g} MP" if qwen else
-                           f"{plan['megapixels']:g} MP")
+                        + (f"the {tplan['resolution']} budget, about "
+                           f"{tplan['megapixels']:g} MP" if t_qwen else
+                           f"{tplan['megapixels']:g} MP")
                         + f" (native about {estimate[0]}x{estimate[1]}), "
                         "then sized back "
                         f"to {original_size[0]}x{original_size[1]} exact. "
                         + ("Transparent input was flattened onto white. "
                            if flattened else ""))
 
-            label = stage1_label()
-            tracker.update(label + "Starting...", dict(state))
+            def run_stage1(trow, tseed):
+                """One engine's stage 1 for this candidate, with the
+                one VRAM retry at Safe.
 
-            def _step(value, maximum, state=state):
-                state.update(step=value, steps=maximum, step_progress=True)
-                tracker.update(label + f"Step {value} of {maximum}.",
-                               dict(state))
-
-            def _run():
-                workflow = (build_qwen_edit_workflow(
-                                name_in, prompt_sent, this_seed,
-                                plan["resolution"], plan["steps"],
-                                prefix="qwen_logo") if qwen else
-                            build_klein_edit_workflow(
-                                name_in, prompt_sent, this_seed,
-                                megapixels=plan["megapixels"]))
-                return run_comfy(
-                    workflow,
-                    lambda m: tracker.update(label + m, dict(state)),
-                    on_step=_step, cancel_event=cancel_event,
-                    on_feed=feed_callback(state))
-
-            try:
-                image = _run()
-            except GenerationCancelled:
-                raise
-            except Exception as exc:
-                if not (is_oom(exc) and plan["mode"] == "standard"):
-                    raise
-                fallback_from = (f"{plan['budget_resolution']} budget "
-                                 f"(about {plan['megapixels']:g} MP)"
-                                 if qwen else "1.0 MP")
-                plan = edit_model_plan(model["key"], "logo",
-                                       ACTIVE_PROFILE, "safe",
-                                       original_size, validate=False)
-                fallback = True
-                label = stage1_label()
-                tracker.restart_candidate()
-                state.update(step=0, steps=plan["steps"],
+                Returns (image, plan, oom_fallback, oom_from,
+                prompt_sent, native_size) with the image flattened
+                and sized back to the original.  The engine's plan
+                lives in ``plans``, so a Safe downgrade holds for
+                the rest of the job.
+                """
+                t_qwen, t_short, _t_name = engine_bits(trow)
+                tplan = plans[trow["key"]]
+                tprompt = prompt_for(trow)
+                label = stage1_label(trow, tseed, tplan)
+                state.update(step=0, steps=tplan["steps"],
                              step_progress=False, passes_total=2,
-                             pass_current=1, stage_current=1, stage_total=2)
-                tracker.update(
-                    "Ran out of VRAM. Retrying once at "
-                    + (f"the {plan['resolution']} Safe budget" if qwen
-                       else "0.6 MP")
-                    + "; the result will be labelled with the size "
-                      "actually generated.",
-                    dict(state))
-                image = _run()
-            # Cancel between the stages lands here, before anything is
-            # saved for this candidate.
-            _check_cancelled(cancel_event)
+                             pass_current=1, stage_current=1,
+                             stage_total=2, phase="generating")
+                tracker.update(label + "Starting...", dict(state))
+
+                def _step(value, maximum, state=state):
+                    state.update(step=value, steps=maximum,
+                                 step_progress=True)
+                    tracker.update(label + f"Step {value} of {maximum}.",
+                                   dict(state))
+
+                def _run(run_plan, run_prompt):
+                    workflow = (build_qwen_edit_workflow(
+                                    name_in, run_prompt, tseed,
+                                    run_plan["resolution"],
+                                    run_plan["steps"],
+                                    prefix="qwen_logo") if t_qwen else
+                                build_klein_edit_workflow(
+                                    name_in, run_prompt, tseed,
+                                    megapixels=run_plan["megapixels"]))
+                    return run_comfy(
+                        workflow,
+                        lambda m: tracker.update(label + m, dict(state)),
+                        on_step=_step, cancel_event=cancel_event,
+                        on_feed=feed_callback(state))
+
+                oom = False
+                oom_from = None
+                try:
+                    image = _run(tplan, tprompt)
+                except GenerationCancelled:
+                    raise
+                except Exception as exc:
+                    if not (is_oom(exc) and tplan["mode"] == "standard"):
+                        raise
+                    oom_from = (f"{tplan['budget_resolution']} budget "
+                                f"(about {tplan['megapixels']:g} MP)"
+                                if t_qwen else "1.0 MP")
+                    tplan = edit_model_plan(trow["key"], "logo",
+                                            ACTIVE_PROFILE, "safe",
+                                            original_size, validate=False)
+                    plans[trow["key"]] = tplan
+                    oom = True
+                    label = stage1_label(trow, tseed, tplan)
+                    tracker.restart_candidate()
+                    state.update(step=0, steps=tplan["steps"],
+                                 step_progress=False, passes_total=2,
+                                 pass_current=1, stage_current=1,
+                                 stage_total=2)
+                    tracker.update(
+                        "Ran out of VRAM. Retrying once at "
+                        + (f"the {tplan['resolution']} Safe budget"
+                           if t_qwen else "0.6 MP")
+                        + "; the result will be labelled with the size "
+                          "actually generated.",
+                        dict(state))
+                    image = _run(tplan, tprompt)
+                # Cancel between the stages lands here, before
+                # anything is saved for this candidate.
+                _check_cancelled(cancel_event)
+                native_size = image.size  # actual, never the estimate
+                image = flatten_on_white(image)[0]  # stage 1 is opaque
+                if image.size != original_size:
+                    image = image.resize(original_size, Image.LANCZOS)
+                return image, tplan, oom, oom_from, tprompt, native_size
+
+            # Stage 1, with the blank-screen fallback chain (2.2.8).
+            # A model asked to isolate a logo on a flat screen can
+            # paint the screen and no logo at all -- on a full-scene
+            # backglass photo the chosen engine did exactly that
+            # twice in a row, and stage 2 then keyed out the only
+            # colour present and failed with a message blaming the
+            # background removal.  So every stage-1 picture is
+            # measured before stage 2: a blank goes to the other
+            # engine, then to a fresh seed on the first engine, and
+            # only a candidate no try could fill fails -- saying so,
+            # not blaming stage 2.  Each try's opaque picture is
+            # saved as its intermediate as soon as it lands, so the
+            # last one is kept whichever way the candidate ends.
+            fresh_seed = _seed_offset(seed, attempts + attempt)
+            chain = [(model, this_seed)]
+            blank_tries = []
+            produced = None
+            while chain:
+                trow, tseed = chain.pop(0)
+                (image, tplan, oom, oom_from, tprompt,
+                 native_size) = run_stage1(trow, tseed)
+                t_qwen, t_short, _t_name = engine_bits(trow)
+                mode = tplan["mode"]
+                name = make_output_name(["just-the-logo", mode], tseed,
+                                        payload.get("source_name", ""),
+                                        output_dir=out_dir,
+                                        data_dir=APP_DATA_DIR)
+                intermediate = name[:-4] + "-intermediate.png"
+                save_output_png(image, out_dir / intermediate)
+                check = logo_blank_check(image, key_colour["kind"])
+                if not check["blank"]:
+                    produced = {"row": trow, "seed": tseed, "plan": tplan,
+                                "oom": oom, "oom_from": oom_from,
+                                "prompt": tprompt, "native": native_size,
+                                "image": image, "name": name,
+                                "intermediate": intermediate}
+                    break
+                blank_tries.append({
+                    "model_key": trow["key"], "seed": tseed,
+                    "non_key_fraction": check["non_key_fraction"],
+                    "intermediate_file": intermediate})
+                if len(blank_tries) == 1:
+                    other = other_logo_model()
+                    if other is not None:
+                        chain.append((other, this_seed))
+                        tracker.update(
+                            f"{t_short} drew a blank screen — no logo "
+                            f"on it. Retrying with "
+                            f"{engine_bits(other)[1]}.",
+                            dict(state, step=0, step_progress=False))
+                    else:
+                        chain.append((model, fresh_seed))
+                        tracker.update(
+                            f"{t_short} drew a blank screen — no logo "
+                            "on it. Retrying with a fresh seed.",
+                            dict(state, step=0, step_progress=False))
+                elif trow["key"] != first_key:
+                    chain.append((model, fresh_seed))
+                    tracker.update(
+                        f"{t_short} drew a blank screen too — no logo "
+                        f"on it. Retrying {short} with a fresh seed.",
+                        dict(state, step=0, step_progress=False))
+            if produced is None:
+                tried = []
+                for entry in blank_tries:
+                    name_short = ("Qwen" if entry["model_key"]
+                                  == "qwen_edit" else "Klein")
+                    if name_short not in tried:
+                        tried.append(name_short)
+                raise ValueError(
+                    "Cut out a logo could not get a logo out of this "
+                    f"photo: {' and '.join(tried)} drew nothing but "
+                    f"the plain {key_colour['label']} screen on every "
+                    "try — the logo never appeared, so there was no "
+                    "logo to cut out. The last blank picture is kept "
+                    "in the output folder as "
+                    f"{blank_tries[-1]['intermediate_file']}. Try the "
+                    "other Model in the panel, or crop the photo "
+                    "tighter around the logo and try again.")
+            model_used = produced["row"]
+            qwen, short, stage1_name = engine_bits(model_used)
+            plan = produced["plan"]
+            fallback, fallback_from = produced["oom"], produced["oom_from"]
+            prompt_sent = produced["prompt"]
+            native_size = produced["native"]
+            image = produced["image"]
+            name = produced["name"]
+            intermediate = produced["intermediate"]
+            used_seed = produced["seed"]
+            label = stage1_label(model_used, produced["seed"], plan)
             tracker.update(label + f"{short} finished.",
-                           dict(state, step=state["steps"], pass_completed=1))
-            native_size = image.size  # actual, never the estimate
-            image = flatten_on_white(image)[0]  # stage 1 is opaque
-            if image.size != original_size:
-                image = image.resize(original_size, Image.LANCZOS)
+                           dict(state, step=state["steps"],
+                                pass_completed=1))
             mode = plan["mode"]
-            name = make_output_name(["just-the-logo", mode], this_seed,
-                                    payload.get("source_name", ""),
-                                    output_dir=out_dir, data_dir=APP_DATA_DIR)
-            intermediate = name[:-4] + "-intermediate.png"
-            save_output_png(image, out_dir / intermediate)
             state.update(pass_current=2, stage_current=2, step=0,
                          step_progress=False, phase="removing background")
             stage2 = (f"Cut out a logo candidate {attempt + 1} of "
-                      f"{attempts}, seed {this_seed}. 2 of 2 — removing "
+                      f"{attempts}, seed {used_seed}. 2 of 2 — removing "
                       "background. ")
             tracker.update(stage2 + f"Checking what {short} painted...",
                            dict(state))
@@ -14095,6 +14456,18 @@ def _logo_worker(job_id, payload):
                                       model_path=background_model)
             _check_cancelled(cancel_event)
             cutout = cut["image"].convert("RGBA")
+            # Pixel-real colour for a Qwen-produced candidate
+            # (2.2.8): stage 2's alpha over the photo's own pixels
+            # whenever the in-place redraw verifies against the
+            # photo; the redrawn pixels otherwise, with the record
+            # saying which.  A Klein-produced candidate is a
+            # centred redraw with nothing to verify against, so
+            # its cutout keeps the redrawn pixels untouched.
+            colour = {"source": "redrawn", "shift": None, "mae": None,
+                      "mae_zero": None, "samples": 0}
+            if model_used["key"] == "qwen_edit":
+                cutout, colour = pixel_real_logo_colour(cutout, image,
+                                                        source)
             pre_trim_size = cutout.size
             try:
                 if trim:
@@ -14108,22 +14481,42 @@ def _logo_worker(job_id, payload):
             _check_cancelled(cancel_event)
             result_id = _new_result_id()
             save_output_png(final, out_dir / name, result_id=result_id)
+            if colour["source"] == "original":
+                colour_note = (
+                    f"The lettering and colours are the photo's own "
+                    f"pixels — {short} only decided what is logo and "
+                    "what is background. Check the outline and edges "
+                    "at zoom. ")
+            elif model_used["key"] == "qwen_edit":
+                colour_note = (
+                    f"{short} regenerates the whole frame, and this "
+                    "redraw could not be verified against the photo "
+                    "in place, so the logo keeps the redrawn pixels: "
+                    "proofread the spelling letter by letter and "
+                    "check the colours, outline and edges at zoom. ")
+            else:
+                colour_note = (
+                    f"{short} regenerates the whole frame, so this "
+                    "logo is not pixel-exact: proofread the spelling "
+                    "letter by letter and check the colours, outline "
+                    "and edges at zoom. ")
             info = {
                 "file": name, "intermediate_file": intermediate,
                 "kind": "logo", "output": "logo", "mode": mode,
-                "seed": this_seed, "steps": plan["steps"], "cfg": 1.0, "passes": 2,
+                "seed": used_seed, "steps": plan["steps"], "cfg": 1.0, "passes": 2,
                 "prompt": extra, "prompt_sent": prompt_sent,
                 "trim_logo": trim, "trimmed": trimmed,
                 "trim_padding_px": LOGO_TRIM_PADDING if trim else None,
                 "pre_trim_size": list(pre_trim_size),
                 "hardware_profile": ACTIVE_PROFILE,
-                "edit_model_key": model["key"],
-                "edit_model_label": model["label"],
-                "logo_model_key": model["key"], "edit_plan": dict(plan),
+                "edit_model_key": model_used["key"],
+                "edit_model_label": model_used["label"],
+                "logo_model_key": model_used["key"],
+                "edit_plan": dict(plan),
                 "intermediate_label": f"{short} intermediate (opaque)",
                 "model_file": (QWEN_FILES["unet"] if qwen
                                else KLEIN_FILES["unet"]),
-                "model_files": model["files"],
+                "model_files": model_used["files"],
                 "model": stage1_name + " + " + cut["model_label"],
                 "model_key": None,
                 "method": ("1 of 2 " + ("official core ComfyUI Qwen-Image "
@@ -14135,8 +14528,14 @@ def _logo_worker(job_id, payload):
                            "to the exact original and kept opaque as the "
                            "intermediate; 2 of 2 " + cut["detail"]),
                 "stage1_model": stage1_name,
-                "stage1_model_key": model["key"],
-                "stage1_model_label": model["label"],
+                "stage1_model_key": model_used["key"],
+                "stage1_model_label": model_used["label"],
+                "stage1_model_requested": first_key,
+                "stage1_blank_retries": blank_tries,
+                "colour_source": colour["source"],
+                "colour_shift_px": colour["shift"],
+                "colour_align_mae": colour["mae"],
+                "colour_align_mae_zero": colour["mae_zero"],
                 "stage1_plan": dict(plan), "stage1_steps": plan["steps"],
                 "stage1_resolution": plan["resolution"],
                 "stage1_budget_resolution": plan["budget_resolution"],
@@ -14175,12 +14574,13 @@ def _logo_worker(job_id, payload):
                                     "of padding" if trim else
                                     "; original canvas kept")),
                 "input_transparency_flattened_on_white": flattened,
-                "caveat": (f"{short} regenerates the whole frame, so this "
-                           "logo is not pixel-exact: proofread the "
-                           "spelling letter by letter and check the "
-                           "colours, outline and edges at zoom. "
+                "caveat": (colour_note
                            + cut["caveat"] + f" The opaque {short} "
-                           "intermediate is kept as a fallback."),
+                           "intermediate is kept as a fallback."
+                           + (f" {engine_bits(model)[1]} drew a blank "
+                              f"screen first — no logo on it — so this "
+                              f"logo is {short}'s, from the retry."
+                              if blank_tries else "")),
                 "vector_output": False,
                 "source_name": payload.get("source_name") or None,
             }
@@ -14205,6 +14605,10 @@ def _logo_worker(job_id, payload):
             f"Done. Transparent logo PNG {sizes}, opaque {short} "
             f"intermediate kept beside it. {short} regenerated the whole "
             "frame, so proofread the spelling and colours."
+            + (" A first pass drew a blank screen and was retried; "
+               "each result's record names the engine that produced "
+               "its logo."
+               if any(r["stage1_blank_retries"] for r in results) else "")
             + (" BiRefNet could not run, so the solid flood fill "
                "fallback was used; the sidecar has the error."
                if any(r["stage2_birefnet_error"] for r in results) else ""))

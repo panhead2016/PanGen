@@ -59,7 +59,7 @@ class MossEngine(unittest.TestCase):
         self.assertTrue(graph["4"]["inputs"]["kv_cache"])
 
     def test_version(self):
-        self.assertEqual(w.VERSION, "2.2.7")
+        self.assertEqual(w.VERSION, "2.2.8")
 
 
 if __name__ == "__main__":

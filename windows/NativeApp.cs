@@ -672,7 +672,7 @@ public sealed class NativeMainForm : Form
         // More options where a one-press job would never meet it.
         _trimLogo = NativeUi.Check("Trim empty transparent margins");
         _trimLogo.Checked = true;
-        _logoCaption = Caption("The picked model isolates the logo, then PanGen removes the background. It redraws the whole frame, so proofread spelling and colours.");
+        _logoCaption = Caption("The picked model isolates the logo, then PanGen removes the background.");
         _logoPanel.Controls.AddRange(new Control[] { _trimLogo, _logoCaption });
         _trimLogo.CheckedChanged += (_, _) =>
         {
@@ -2016,7 +2016,9 @@ public sealed class NativeMainForm : Form
             _trimLogo.SetBounds(0, 0, width, _trimLogo.Height);
             string stage1 = NativeEditModel.Short(NativeEditModel.Effective(
                 _logoModelPick, _editModels, "logo"));
-            _logoCaption.Text = $"{stage1} isolates the logo, then PanGen removes the background. {stage1} redraws the whole frame, so proofread spelling and colours.";
+            _logoCaption.Text = stage1 == "Qwen"
+                ? "Qwen isolates the logo in place, then PanGen removes the background and keeps your photo's own pixels for the lettering — the result says when that was not possible; then proofread spelling and colours."
+                : $"{stage1} isolates the logo, then PanGen removes the background. {stage1} redraws the whole frame, so proofread spelling and colours.";
             int py = _trimLogo.Height + D(14);
             py += FitLabel(_logoCaption, width, 0, py);
             Put(_logoPanel, x, y, width, py);
@@ -3015,6 +3017,15 @@ public sealed class NativeMainForm : Form
         if (CurrentTask() == "wallpaper")
             _prompt.Text = NativeTasks.PrefillWallpaperPrompt(_prompt.Text);
         RememberPrompt();
+        // The prompt card's name and preview are computed in the
+        // layout pass, and nothing else on this path runs one --
+        // the applied words landed in the box but the card kept
+        // showing the old prompt until an Edit…/Done cycle laid
+        // the panel out again (reported 2026-12-21, fixed 2.2.8).
+        // Every other writer of _prompt.Text reaches a layout
+        // through UpdateToolUi or the geometry gate; this one now
+        // asks for its own.
+        LayoutComposer();
     }
 
     private void ApplySettings(JsonObject? json, string? prompt, bool engage = true,
