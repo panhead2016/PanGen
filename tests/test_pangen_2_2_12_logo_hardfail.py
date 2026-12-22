@@ -416,17 +416,17 @@ class HardFailureFallbackTests(WorkerBase):
 
 class VersionTests(unittest.TestCase):
     def test_version(self):
-        self.assertEqual(w.VERSION, "2.2.14")
+        self.assertEqual(w.VERSION, "2.2.15")
 
     def test_version_pins(self):
         root = Path(__file__).resolve().parents[1]
-        self.assertIn('Version = "2.2.14"',
+        self.assertIn('Version = "2.2.15"',
                       (root / "windows/Logic.cs").read_text())
-        self.assertIn("2.2.14",
+        self.assertIn("2.2.15",
                       (root / "windows/LocalGenerator.csproj").read_text())
-        self.assertIn('VERSION="2.2.14"',
+        self.assertIn('VERSION="2.2.15"',
                       (root / "windows/build.sh").read_text())
-        self.assertIn("PanGen 2.2.14",
+        self.assertIn("PanGen 2.2.15",
                       (root / "README.md").read_text())
 
 

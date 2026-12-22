@@ -31,7 +31,7 @@ public static class LogoSolidify2214Tests
 {
     public static void Run(Action<bool, string> Check)
     {
-        Check(Logic.Version == "2.2.14", "2.2.14: version is 2.2.14");
+        Check(Logic.Version == "2.2.15", "2.2.14: version is 2.2.14");
 
         string repo = AppContext.BaseDirectory;
         while (!File.Exists(Path.Combine(repo, "windows", "NativeApp.cs"))

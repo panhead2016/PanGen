@@ -600,12 +600,12 @@ class WorkerRecoveryTests(WorkerBase):
 
 class VersionTests(unittest.TestCase):
     def test_version(self):
-        self.assertEqual(w.VERSION, "2.2.14")
+        self.assertEqual(w.VERSION, "2.2.15")
 
     def test_readme_names_the_version(self):
         readme = (Path(__file__).resolve().parents[1] /
                   "README.md").read_text()
-        self.assertIn("PanGen 2.2.14", readme)
+        self.assertIn("PanGen 2.2.15", readme)
 
 
 if __name__ == "__main__":

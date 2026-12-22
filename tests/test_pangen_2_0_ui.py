@@ -3,9 +3,9 @@ ROOT = pathlib.Path(__file__).resolve().parents[1]
 class PanGen20(unittest.TestCase):
     def read(self, p): return (ROOT/p).read_text()
     def test_version(self):
-        self.assertIn('Version = "2.2.14"', self.read("windows/Logic.cs"))
-        self.assertIn('VERSION = "2.2.14"', self.read("app/wallpaper_app.py"))
-        self.assertIn('VERSION="2.2.14"', self.read("windows/build.sh"))
+        self.assertIn('Version = "2.2.15"', self.read("windows/Logic.cs"))
+        self.assertIn('VERSION = "2.2.15"', self.read("app/wallpaper_app.py"))
+        self.assertIn('VERSION="2.2.15"', self.read("windows/build.sh"))
     def test_ui_spec(self):
         app = self.read("windows/NativeApp.cs"); ui = self.read("windows/Native20.cs")
         for s in ["Cut out a logo","Drop an image or a whole folder here",
@@ -196,7 +196,8 @@ class PanGen20(unittest.TestCase):
                 try: consts[node.targets[0].id] = ast.literal_eval(node.value)
                 except Exception: pass
         self.assertEqual(consts["WALLPAPER_MODEL_ORDER"], {
-            "16gb": ("qwen_v2_training_prompt", "qwen_outpaint",
+            "16gb": ("qwen_v2_training_prompt", "qwen_v2_single_pass",
+                     "qwen_outpaint",
                      "qwen_v1_zoom_out", "q6_k", "q8_0", "q3_k_s",
                      "klein_9b", "krea2_turbo", "qwen_full_frame", "ideogram_46_gguf_q6_k", "ideogram_46_gguf_q4_k_m", "ideogram_46", "moss_anypaint"),
             "12gb": ("q3_k_s", "q6_k", "qwen_full_frame"),
@@ -217,6 +218,7 @@ class PanGen20(unittest.TestCase):
             "q3_k_s": "FLUX.1 Fill Q3_K_S",
             "qwen_outpaint": "Qwen v2 \u00b7 Original",
             "qwen_v2_training_prompt": "Qwen v2 \u00b7 Recommended",
+            "qwen_v2_single_pass": "Qwen v2 \u00b7 Single pass (trial)",
             "qwen_v1_zoom_out": "Qwen v1 \u00b7 Big zoom-out (test)",
             "klein_9b": "FLUX.2 Klein 9B",
             "krea2_turbo": "Krea 2 Turbo",

@@ -49,12 +49,12 @@ class PanGen11Tests(unittest.TestCase):
         return root, {"comfy_dir": str(root)}
 
     def test_default_labels_stable_ids_and_fallbacks(self):
-        self.assertEqual(w.VERSION, "2.2.14")
+        self.assertEqual(w.VERSION, "2.2.15")
         self.assertEqual(w.DEFAULT_WALLPAPER_MODEL["16gb"],
                          "qwen_v2_training_prompt")
-        self.assertEqual(w.WALLPAPER_MODEL_ORDER["16gb"][:3],
-                         ("qwen_v2_training_prompt", "qwen_outpaint",
-                          "qwen_v1_zoom_out"))
+        self.assertEqual(w.WALLPAPER_MODEL_ORDER["16gb"][:4],
+                         ("qwen_v2_training_prompt", "qwen_v2_single_pass",
+                          "qwen_outpaint", "qwen_v1_zoom_out"))
         self.assertEqual(w.QWEN_VARIANT_KEYS,
                          {"current": "qwen_outpaint",
                           "training": "qwen_v2_training_prompt",
@@ -146,11 +146,11 @@ class PanGen11Tests(unittest.TestCase):
         sidecar = json.loads(
             w._sidecar_file(result["result_id"]).read_text())
         self.assertEqual((sidecar["version"], sidecar["model_key"]),
-                         ("2.2.14", "qwen_v2_training_prompt"))
+                         ("2.2.15", "qwen_v2_training_prompt"))
         entry = w.load_history()[0]
         self.assertEqual((entry["version"], entry["model_key"],
                           entry["settings"]["model"]),
-                         ("2.2.14", "qwen_v2_training_prompt",
+                         ("2.2.15", "qwen_v2_training_prompt",
                           "qwen_v2_training_prompt"))
 
     def test_old_history_version_and_route_are_not_rewritten(self):
@@ -165,7 +165,7 @@ class PanGen11Tests(unittest.TestCase):
                           "model_key": "qwen_v2_training_prompt"},
                          {}, data_dir=data)
         entries = json.loads((data / "history.json").read_text())
-        self.assertEqual(entries[0]["version"], "2.2.14")
+        self.assertEqual(entries[0]["version"], "2.2.15")
         self.assertEqual(entries[1], old)
 
     def test_about_copy_has_no_actual_name(self):

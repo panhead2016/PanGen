@@ -63,7 +63,7 @@ PORT = int(os.environ.get("WALLPAPER_APP_PORT", "8765"))
 # The one backend version.  The native program carries the same release
 # as Windows metadata 2.2.8; BACKEND_BUILD below still distinguishes
 # stale code within a version, because a version string alone cannot.
-VERSION = "2.2.14"
+VERSION = "2.2.15"
 
 # This file's hash, taken once at import.  The launcher hashes the
 # installed app/wallpaper_app.py on disk and compares, so a backend left
@@ -467,6 +467,28 @@ WALLPAPER_MODEL_DEFS = {
         "label": "Qwen v2 \u00b7 Recommended \u2014 staged whole-scene",
         "note": "The 16 GB default after real-GPU hard tests. The Qwen v2 · Original LoRA, geometry, seeds, steps and workflow; the prompt changes to ausboss's training format. A blank or untouched default prompt sends the trigger alone, plus one plain-background Scene sentence when the photo measures plain beside a large extension (which also extends in one stage when inside the training kept range); your own words are sent verbatim after 'Scene:' (a description of the whole picture fits the training captions best), with no PanGen edge-completion instruction. Extreme frames can still need another seed. Qwen Research License: non-commercial use only.",
     },
+    # Single pass (trial, 2.2.15): the same engine, pack, LoRA and
+    # prompt route as Qwen v2 - Recommended, run the way ausboss's
+    # own recipe for the v2 LoRA reads -- the photo on the grey
+    # canvas at the FULL target aspect, ONE pass over the whole
+    # frame at the route's usual working size (the QWEN_SIZES
+    # canvas, about 1-2 MP), instead of the staged route's strip
+    # passes.  The finished frame is then AI-upscaled to the
+    # requested size and the original composited back through the
+    # same seam/grain finish.  A separate def (not a new
+    # qwen_variant: QWEN_VARIANT_KEYS is pinned) so the staged
+    # route's plan, seeds and History stay byte-identical; the
+    # "qwen_route" field is the only dispatch difference, and the
+    # cross-mode isolation is test-pinned both ways.
+    "qwen_v2_single_pass": {
+        "file": "qwen_image_2.1_int8_convrot.safetensors", "installer_toggle": "Qwen 2.1 Outpaint",
+        "engine": "qwen", "qwen_variant": "training", "qwen_route": "single_pass",
+        "size_table": "qwen",
+        "auto_steps": 25, "prompt_route": "training",
+        "filename_token": "qwen-single-pass",
+        "label": "Qwen v2 \u00b7 Single pass (trial) \u2014 whole frame in one pass",
+        "note": "A trial mode (2.2.15), not a replacement: the same Qwen-Image 2.1 + ausboss v2 LoRA, pack and prompt behaviour as Qwen v2 - Recommended, but the whole target frame is generated in ONE pass at the route's usual working size (about 1-2 MP) -- the LoRA maker's own recipe -- instead of stage by stage, then AI-upscaled to the requested size with the Remacri upscale model (the AI Upscale pack, the same delivery upscale Full-frame uses) and composited back pixel-for-pixel with the same seam repair and grain match. Unproven until it is A/B'd against the staged route on dark, low-detail photos, where one whole-frame pass can plan a scene the staged passes only ever see in strips. The known trade is a softer generated field on detailed photos: the staged route generates at native resolution stage by stage and stays the default. Qwen Research License: non-commercial use only.",
+    },
     "qwen_v1_zoom_out": {
         "file": "qwen_image_2.1_int8_convrot.safetensors", "installer_toggle": "Qwen 2.1 Outpaint",
         "engine": "qwen", "qwen_variant": "v1", "size_table": "qwen_v1",
@@ -476,7 +498,8 @@ WALLPAPER_MODEL_DEFS = {
         "note": "Test only, not proven better. The older ausboss v1 LoRA saw 924 pairs including extreme small-window zoom-outs, but trained at no more than about 1 MP. PanGen therefore runs one pass on the Safe canvas (about 1 MP; ultrawide 1920x544) even on Standard, so the generated area is softer and lower native resolution than v2. ausboss's prompt format, original photo composited back. Needs the extra 159 MB v1 file in the Qwen pack. Qwen Research License: non-commercial use only.",
     },
 }
-WALLPAPER_MODEL_ORDER = {"16gb": ("qwen_v2_training_prompt", "qwen_outpaint",
+WALLPAPER_MODEL_ORDER = {"16gb": ("qwen_v2_training_prompt", "qwen_v2_single_pass",
+                                  "qwen_outpaint",
                                   "qwen_v1_zoom_out", "q6_k", "q8_0", "q3_k_s",
                                   "klein_9b", "krea2_turbo", "qwen_full_frame",
                                   "ideogram_46_gguf_q6_k", "ideogram_46_gguf_q4_k_m",
@@ -9426,6 +9449,278 @@ def _generate_qwen_once(source, preset_key, mode_key, prompt, seed, steps,
                             "canvas_mode": plan["canvas_mode"]}})
     return frame, info
 
+def generate_qwen_single_one(source, preset_key, mode_key, prompt, seed,
+                             steps, ultrawide_7680, progress, model=None,
+                             cancel_event=None, state_out=None,
+                             placement_spec=None):
+    """One Qwen candidate the single-pass way (2.2.15, trial).
+
+    ausboss's published recipe for the v2 LoRA is one pass at about
+    1-2 MP with the whole target frame in view; the default route
+    instead stages its passes inside the LoRA's training rules, each
+    pass seeing a strip of the frame plus the picture so far.  This
+    route runs the recipe literally: the photo on the grey canvas
+    at the full target aspect (the one-stage plan geometry,
+    computed by the staged route's own planner), ONE pass, then the
+    finished frame is AI-upscaled to the requested size through
+    the Remacri upscale path and the original is composited back
+    through the same v4 seam finish a one-stage staged run uses.
+    Nothing here calls the staging loop, and the staged route never
+    calls this: the def's "qwen_route" field is the only dispatch
+    difference, pinned both ways in the tests.
+
+    The prompt path is the default route's: the worker has already
+    applied the training prompt format (typed words win; an empty
+    box arrives as the trigger plus auto-describe's Scene caption),
+    and the plain-background Scene sentence is added under the
+    identical condition generate_qwen_one uses.  The finished frame
+    is measured once with the same repetition assessment; the
+    trial never re-rolls -- one pass is the thing being tested, so
+    a flagged frame is reported, not retried.
+    """
+    if mode_key not in QWEN_SIZES[preset_key]:
+        mode_key = "safe"
+    source = flatten_on_white(source)[0]   # the worker already does; never alpha-drop
+    variant = "training"
+    model_key = "qwen_v2_single_pass"
+    route = WALLPAPER_MODEL_DEFS[model_key]
+    route_label = (model or {}).get("label") or route["label"]
+    files = qwen_files_for(variant=variant)
+    plan = qwen_outpaint_plan(source.size, preset_key, mode_key, stages=1,
+                              variant=variant, placement_spec=placement_spec)
+    frame_size = plan["frame_size"]
+    native_placement = plan["placement"]
+    placement_info = plan["placement_info"]
+    # The photo this plan's geometry means: the source itself, or the
+    # Large-subject visible crop at the placed scale.
+    effective = plan_source(plan, source)
+    stage = plan["stages"][0]
+
+    def _check_cancel():
+        if cancel_event is not None and cancel_event.is_set():
+            raise GenerationCancelled("Cancelled.")
+
+    # The plain-background prompt behaviour, under the identical
+    # condition the staged route applies it: the photo measures
+    # plain beside the extension, and the prompt is the trigger
+    # alone (no words of the user's, no auto-describe caption).
+    plain = _qwen_plain_background(source, preset_key, mode_key, variant,
+                                   placement_spec=placement_spec)
+    scene_added = bool(plain["plain"] and prompt == QWEN_TRIGGER)
+    if scene_added:
+        prompt = prompt + " " + REPETITION_QC_SCENE
+
+    progress(
+        f"{route_label}: the photo covers "
+        f"{plan['kept_fraction'] * 100:.1f}% of this frame, extended "
+        f"in ONE pass over the whole frame at {frame_size[0]}x"
+        f"{frame_size[1]} ({frame_size[0] * frame_size[1] / 1e6:.2f} "
+        "MP), then AI-upscaled to the requested size.",
+        {"passes_total": 1, "pass_current": 0, "stage_current": 0,
+         "stage_total": 1, "step": 0, "steps": steps, "phase": "planned",
+         "step_progress": False, "model_key": model_key,
+         "qwen_variant": variant})
+    if placement_info["mode"] == PLACEMENT_LARGE:
+        if placement_info["fell_back"]:
+            progress(
+                "Large subject cannot cover this frame's width at "
+                "the large size (or the photo is already that big "
+                "placed whole), so the whole photo was placed as "
+                "usual.", {"passes_total": 1, "pass_current": 0,
+                           "stage_current": 0, "stage_total": 1,
+                           "step": 0, "steps": steps, "phase": "planned",
+                           "step_progress": False, "model_key": model_key,
+                           "qwen_variant": variant})
+        else:
+            progress(
+                "Large subject: the photo is placed bigger, the "
+                "frame keeps the chosen window of it, and only the "
+                "remaining gap is generated.",
+                {"passes_total": 1, "pass_current": 0,
+                 "stage_current": 0, "stage_total": 1, "step": 0,
+                 "steps": steps, "phase": "planned",
+                 "step_progress": False, "model_key": model_key,
+                 "qwen_variant": variant})
+
+    canvas_size = stage["canvas_size"]
+    canvas = Image.new("RGB", canvas_size, (128, 128, 128))
+    known_at = stage["known_placement"]
+    canvas.paste(effective.resize((known_at.width, known_at.height),
+                                  Image.LANCZOS),
+                 (known_at.x, known_at.y))
+    state = {"passes_total": 1, "pass_current": 1, "stage_current": 1,
+             "stage_total": 1, "step": 0, "steps": steps,
+             "phase": "generating", "step_progress": False,
+             "model_key": model_key, "qwen_variant": variant}
+    label = (f"{route_label}: Qwen 2.1 whole-frame pass, native "
+             f"{canvas.width}x{canvas.height} "
+             f"({canvas.width * canvas.height / 1e6:.2f} MP), "
+             f"{steps} steps. ")
+    progress(label + "Starting...", dict(state))
+    name = upload_image(canvas, f"wallpaper_qwen_{uuid.uuid4().hex[:12]}.png")
+
+    def _on_step(value, maximum, state=state, label=label):
+        state.update(step=value, steps=maximum, step_progress=True)
+        progress(label + f"Step {value} of {maximum}.", dict(state))
+
+    generated = run_comfy(
+        build_qwen_workflow(name, prompt, seed, steps, variant=variant),
+        lambda m, label=label, state=state: progress(label + m, dict(state)),
+        on_step=_on_step, cancel_event=cancel_event,
+        on_feed=feed_callback(state))
+    returned_size = generated.size
+    if generated.size != canvas_size:
+        generated = generated.resize(canvas_size, Image.LANCZOS)
+    _check_cancel()
+    preset = PRESETS_16GB[preset_key]
+    output_size = ((7680, 2160) if preset_key == "ultrawide"
+                   and ultrawide_7680 else preset["final"])
+    # The delivery upscale is this route's one real difference from
+    # a one-stage staged finish (which resizes the frame plainly):
+    # the whole finished frame goes through the Remacri AI upscale
+    # path, then the original lands on the edge-for-edge mapped
+    # rectangle, exactly as staged.
+    frame, upscale_info = render_upscale_layer(
+        generated, output_size, upscale_model_def("remacri"), progress,
+        cancel_event, "finished frame")
+    placement = aligned_placement(native_placement, frame_size, output_size)
+    frame, seams = _qwen_composite_stage(
+        frame, effective, None, effective, placement,
+        _boundary_repair_px(frame_size, output_size))
+    seam = seams["original"]
+    _check_cancel()
+    progress(label + "Finished.",
+             dict(state, step=state["steps"], pass_completed=1))
+    stage_info = [{
+        "stage": 1,
+        "canvas_resolution": list(canvas_size),
+        "rect_in_final_native": asdict(stage["rect"]),
+        "known_rect_in_final_native": asdict(stage["known_rect"]),
+        "known_placement_in_canvas": asdict(stage["known_placement"]),
+        "original_placement_in_canvas": asdict(stage["original_placement"]),
+        "kept_fraction": round(stage["kept_fraction"], 6),
+        "rect_kept_fraction": round(stage["rect_kept_fraction"], 6),
+        "side_extensions_in_final_native": stage["side_extensions"],
+        "seed": seed, "steps": steps,
+        "seam_treatment": seams,
+    }]
+    # Measured once, never re-rolled (see the docstring): the same
+    # assessment the staged route runs on its finished frames, with
+    # the same Large-subject source the frame actually holds.
+    try:
+        assess_source = source
+        if (placement_info.get("mode") == PLACEMENT_LARGE
+                and not placement_info.get("fell_back")):
+            placed_out = scaled_placement(
+                Placement(**placement_info["placed"]), frame_size,
+                output_size)
+            assess_source = visible_crop(source, placed_out, placement)
+        assessment = _qwen_repetition_assessment(frame, assess_source,
+                                                 placement)
+    except GenerationCancelled:
+        raise
+    except Exception as exc:
+        # The check is bookkeeping on a finished generation: a
+        # measurement failure keeps the frame unchecked and says
+        # so, never fails the job the GPU already paid for.
+        assessment = {"flagged": False, "score": 0.0, "sides": {},
+                      "error": f"{type(exc).__name__}: {exc}"}
+    info = {
+        "preset": preset_key, "mode": mode_key,
+        "native_generation_resolution": list(frame_size),
+        "final_file_resolution": list(output_size),
+        "source_placement": asdict(placement),
+        "placement": placement_info,
+        "seam_treatment": seam,
+        "native_source_placement": asdict(native_placement),
+        "native_7680_generation": False,
+        "hardware_profile": "16gb",
+        "model_file": files["unet"],
+        "model": route_label,
+        "model_label": route_label,
+        "model_key": model_key,
+        "model_files": dict(files),
+        "qwen_variant": variant,
+        "qwen_route": "single_pass",
+        "size_table": route["size_table"],
+        "canvas_mode": plan["canvas_mode"],
+        "prompt_route": route["prompt_route"],
+        "prompt_sent": prompt,
+        "passes": 1,
+        "outpaint_passes": 1,
+        "qwen_kept_fraction": round(plan["kept_fraction"], 6),
+        "qwen_stages": stage_info,
+        "delivery_upscale": upscale_info,
+        "licence": "Qwen Research License - non-commercial use only",
+        "native_resolution_note": (
+            "Single-pass trial: the whole frame was generated in "
+            "one pass at the working size shown (about 1-2 MP), "
+            "then the finished frame was AI-upscaled to the final "
+            "file with the original photo composited back.  The "
+            "generated area is softer than the staged route's "
+            "native-resolution stages; that is the trial's known "
+            "trade."),
+        "outpaint_method": (
+            "flat #808080 pad at the full target aspect, ONE "
+            "whole-frame Qwen 2.1 + ausboss Outpaint LoRA v2 pass "
+            "(the LoRA maker's published recipe), no latent noise "
+            "mask, finished frame AI-upscaled (Remacri) to the "
+            "requested size, original composited back with the v4 "
+            "seam (local gain, texture match, protected feather); "
+            "ausboss prompt format; trial route, not the default"),
+        "repetition_qc": {
+            "checked": not assessment.get("error"),
+            "method": ("single-pass trial: the finished frame is "
+                       "measured once with the same repetition "
+                       "assessment the staged route uses, and the "
+                       "plain-background Scene sentence is added "
+                       "under the same condition; the trial never "
+                       "re-rolls -- one pass is what is being "
+                       "tested, so a flagged frame is reported, "
+                       "not retried"),
+            "plain_background": plain,
+            "stage_count": 1,
+            "attempts_run": 1,
+            "retries_used": 0,
+            "chosen_attempt": 1,
+            "base_seed": seed,
+            "chosen_seed": seed,
+            "still_flagged": bool(assessment["flagged"]),
+            "attempts": [{
+                "attempt": 1, "seed": seed,
+                "plain_background_scene_added": scene_added,
+                "flagged": assessment["flagged"],
+                "score": assessment["score"],
+                "sides": assessment["sides"],
+                **({"check_error": assessment["error"]}
+                   if assessment.get("error") else {})}],
+        },
+    }
+    if state_out is not None:
+        state_out.clear(); state_out.update({
+            "engine": "qwen", "frame_image": generated.copy(),
+            "known_image": None, "known_rect": None,
+            "coordinate_size": tuple(frame_size), "frame_crop": None,
+            "comfyui_returned_size": list(returned_size),
+            "frame_interior": "model redraw of the whole canvas",
+            "native_original": native_placement,
+            "generation_final_original": placement,
+            "placement": (
+                {"mode": placement_info["mode"],
+                 "offset": placement_info["offset"],
+                 "fell_back": placement_info["fell_back"],
+                 "placed": asdict(plan["placed_placement"]),
+                 "visible": asdict(native_placement)}
+                if placement_info["mode"] == PLACEMENT_LARGE else None),
+            "qwen_stages": stage_info, "flux": None,
+            "seam_known": None, "seam_original": seam,
+            "route_extra": {"seed": seed, "steps": steps,
+                            "guidance": None,
+                            "canvas_mode": plan["canvas_mode"],
+                            "qwen_route": "single_pass"}})
+    return frame, info
+
+
 def generate_qwen_one(source, preset_key, mode_key, prompt, seed, steps,
                       ultrawide_7680, progress, model=None, cancel_event=None,
                       stages=None, state_out=None, placement_spec=None):
@@ -14417,6 +14712,16 @@ def _job_worker(job_id, payload):
             "offset": payload.get("placement_offset", 0.5)})
         def _generate(mode, this_seed):
             state_out.clear()
+            if (model.get("engine") == "qwen"
+                    and model.get("qwen_route") == "single_pass"):
+                # 2.2.15 trial: one whole-frame pass, never the
+                # staging loop; staged defs never carry the field,
+                # so they can never land here (pinned both ways).
+                return generate_qwen_single_one(
+                    source, preset_key, mode, prompt, this_seed, steps,
+                    ultrawide_7680, tracker.update, model=model,
+                    cancel_event=cancel_event, state_out=state_out,
+                    placement_spec=placement_spec)
             if model.get("engine") == "qwen":
                 return generate_qwen_one(
                     source, preset_key, mode, prompt, this_seed, steps,
