@@ -63,7 +63,7 @@ PORT = int(os.environ.get("WALLPAPER_APP_PORT", "8765"))
 # The one backend version.  The native program carries the same release
 # as Windows metadata 2.2.8; BACKEND_BUILD below still distinguishes
 # stale code within a version, because a version string alone cannot.
-VERSION = "2.2.11"
+VERSION = "2.2.12"
 
 # This file's hash, taken once at import.  The launcher hashes the
 # installed app/wallpaper_app.py on disk and compares, so a backend left
@@ -10445,7 +10445,7 @@ def record_history(info, payload=None, data_dir=None):
                     "colour_recovered_px",
                     "locate_status", "locate_box_px",
                     "locate_crop_px", "locate_input_scale",
-                    "locate_raw",
+                    "locate_raw", "locate_crop_error",
                     "stage1_resolution", "stage1_budget_resolution",
                     "stage1_grid", "stage2_method",
                     "stage2_model", "stage2_model_file", "stage2_detail",
@@ -14706,6 +14706,12 @@ def _logo_worker(job_id, payload):
     (locate_logo), falling back to the full frame whenever the
     locate cannot produce a usable box, and once more when the
     crop route produces no logo; the Klein route is unchanged.
+    Since 2.2.12 the crop route's safety net catches hard
+    failures too, not just the blank chain's no-logo outcome:
+    a stage-1 error out of ComfyUI (a ComfyError, not a
+    ValueError) earns the same one full-frame attempt, with
+    the error kept on the fallback result's record, and a
+    job where both routes fail names both errors.
     """
     try:
         model = resolve_edit_model(_payload_edit_model(payload, "logo_model"),
@@ -15169,6 +15175,12 @@ def _logo_worker(job_id, payload):
                 }
                 if fallback:
                     info["oom_fallback_from"] = fallback_from
+                if locate_fields.get("error"):
+                    # The crop route's hard failure, kept on the
+                    # full-frame result it fell back to (2.2.12):
+                    # the record says the first try errored, and
+                    # with what, beside the caveat's prose.
+                    info["locate_crop_error"] = locate_fields["error"]
                 _write_sidecar(out_dir / (name + ".json"), info)
                 history_payload = dict(payload, prompt=extra, action="logo",
                                        trim_logo=trim)
@@ -15225,26 +15237,60 @@ def _logo_worker(job_id, payload):
                 short = run_route(crop_source, crop_source.size,
                                   crop_source, attempts, crop_fields,
                                   "crop", upscale_input=True)
-            except ValueError as crop_exc:
+            except GenerationCancelled:
+                raise
+            except Exception as crop_exc:
+                # The crop route failed and produced nothing: one
+                # full-frame attempt before the job can fail
+                # (2.2.9).  The net was a ValueError alone until
+                # 2.2.12 -- wide enough for the blank chain's "no
+                # logo" outcome, which is a ValueError, but a HARD
+                # stage-1 failure is a ComfyError (a RuntimeError:
+                # ComfyUI itself erroring mid-generation) and flew
+                # straight past it, dead-ending the job on the
+                # first 2.2.11 run of the backglass photo even
+                # though the full-frame attempt existed for
+                # exactly this situation.  A candidate already
+                # finished keeps today's behaviour: the error
+                # propagates, finished results stay.
                 if results:
                     raise
-                tracker.update(
-                    "The crop around the located logo produced no "
-                    "logo — trying once on the whole photo.",
-                    {"candidate": 1, "passes_total": 2,
-                     "pass_current": 1, "stage_current": 1,
-                     "stage_total": 2, "step": 0, "steps": 0,
-                     "phase": "generating", "step_progress": False})
-                full_fields = dict(
-                    locate, status="crop_failed_full_frame",
-                    note=" PanGen found the logo and tried the "
-                         "crop around it first; that produced no "
-                         "logo, so this cutout is from one more "
-                         "try on the whole photo.")
+                if isinstance(crop_exc, ValueError):
+                    tracker.update(
+                        "The crop around the located logo produced no "
+                        "logo — trying once on the whole photo.",
+                        {"candidate": 1, "passes_total": 2,
+                         "pass_current": 1, "stage_current": 1,
+                         "stage_total": 2, "step": 0, "steps": 0,
+                         "phase": "generating", "step_progress": False})
+                    full_fields = dict(
+                        locate, status="crop_failed_full_frame",
+                        note=" PanGen found the logo and tried the "
+                             "crop around it first; that produced no "
+                             "logo, so this cutout is from one more "
+                             "try on the whole photo.")
+                else:
+                    tracker.update(
+                        "The crop around the located logo hit an "
+                        "error — trying once on the whole photo.",
+                        {"candidate": 1, "passes_total": 2,
+                         "pass_current": 1, "stage_current": 1,
+                         "stage_total": 2, "step": 0, "steps": 0,
+                         "phase": "generating", "step_progress": False})
+                    full_fields = dict(
+                        locate, status="crop_error_full_frame",
+                        error=str(crop_exc),
+                        note=" PanGen found the logo and tried the "
+                             "crop around it first; that try failed "
+                             f"with an error — {crop_exc} — so this "
+                             "cutout is from one more try on the "
+                             "whole photo.")
                 try:
                     short = run_route(source, original_size, opened,
                                       1, full_fields, "original")
-                except ValueError as full_exc:
+                except GenerationCancelled:
+                    raise
+                except Exception as full_exc:
                     raise ValueError(
                         "Cut out a logo could not get a logo out "
                         "of this photo. PanGen located the logo "

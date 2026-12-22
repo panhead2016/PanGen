@@ -44,7 +44,7 @@ FORK_LOADER = "IMG_ARCH_LIST = ['flux', 'ideogram', 'ideogram46']\n"
 
 class GgufCatalogTests(unittest.TestCase):
     def test_version_and_defs(self):
-        self.assertEqual(w.VERSION, "2.2.11")
+        self.assertEqual(w.VERSION, "2.2.12")
         for key, file_name, route in (
                 ("ideogram_46_gguf_q6_k", Q6, "gguf_q6_k"),
                 ("ideogram_46_gguf_q4_k_m", Q4, "gguf_q4_k_m")):

@@ -60,7 +60,7 @@ class JoinTextureTests(unittest.TestCase):
                          known.crop((300, 200, 900, 800)).tobytes())
 
     def test_version(self):
-        self.assertEqual(w.VERSION, "2.2.11")
+        self.assertEqual(w.VERSION, "2.2.12")
 
 
 if __name__ == "__main__":

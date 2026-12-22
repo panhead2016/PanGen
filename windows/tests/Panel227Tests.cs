@@ -130,6 +130,6 @@ public static class Panel227Tests
               && nativeApp.Contains("_promptEdit.SetBounds(width - D(180), D(18), D(156), D(60));")
               && nativeApp.Contains("Put(_promptCard, x, y, width, D(96));"),
               "2.2.7: the pair's placed bounds are the centred ones they always were (18 + 60 in a 96 card)");
-        Check(Logic.Version == "2.2.11", "2.2.7: version is 2.2.11");
+        Check(Logic.Version == "2.2.12", "2.2.7: version is 2.2.12");
     }
 }

@@ -10,7 +10,7 @@ import wallpaper_app as w  # noqa: E402
 
 class IdeogramTests(unittest.TestCase):
     def test_catalog_row_and_pack(self):
-        self.assertEqual(w.VERSION, "2.2.11")
+        self.assertEqual(w.VERSION, "2.2.12")
         row = w.WALLPAPER_MODEL_DEFS["ideogram_46"]
         self.assertEqual(row["engine"], "ideogram")
         self.assertEqual(row["auto_steps"], 12)
