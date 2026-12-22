@@ -33,8 +33,8 @@ def read(rel):
 
 class Panel227Tests(unittest.TestCase):
     def test_version(self):
-        self.assertEqual(w.VERSION, "2.2.9")
-        self.assertIn('Version = "2.2.9"', read("windows/Logic.cs"))
+        self.assertEqual(w.VERSION, "2.2.10")
+        self.assertIn('Version = "2.2.10"', read("windows/Logic.cs"))
 
     def test_trio_section_for_one_photo(self):
         app = read("windows/NativeApp.cs")

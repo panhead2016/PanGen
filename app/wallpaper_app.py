@@ -63,7 +63,7 @@ PORT = int(os.environ.get("WALLPAPER_APP_PORT", "8765"))
 # The one backend version.  The native program carries the same release
 # as Windows metadata 2.2.8; BACKEND_BUILD below still distinguishes
 # stale code within a version, because a version string alone cannot.
-VERSION = "2.2.9"
+VERSION = "2.2.10"
 
 # This file's hash, taken once at import.  The launcher hashes the
 # installed app/wallpaper_app.py on disk and compares, so a backend left
@@ -3007,18 +3007,29 @@ def pixel_real_logo_colour(cutout, stage1, source):
 # untouched: its stage 1 is a centred redraw with no spatial
 # correspondence to the photo, so there is nothing to crop to.
 LOCATE_INSTRUCTION = (
-    "Find the main logo in this image: the main brand name, "
-    "title or wordmark lettering, together with any artwork, "
-    "symbol or decoration that is part of that logo itself. "
-    "Reply with ONLY a JSON object in exactly this form: "
+    "Find the main logo in this image: the complete logo "
+    "lockup — the main brand name, title or wordmark "
+    "lettering in full, together with any artwork, symbol or "
+    "decoration that is part of that logo itself. The "
+    "lettering may be stacked in more than one line: the box "
+    "covers the WHOLE lockup as one unit, every line of its "
+    "lettering from the topmost element to the bottommost "
+    "element — never just the largest line or the top line. "
+    "Decorative elements that belong to the logo's own "
+    "artwork and sit immediately around or flanking its "
+    "lettering — stars are the common case — are part of the "
+    "lockup too and go inside the box. Reply with ONLY a "
+    "JSON object in exactly this form: "
     "{\"x_min\": 0, \"y_min\": 0, \"x_max\": 0, \"y_max\": 0} — "
     "the tight box around the whole logo, as integers from 0 to "
     "1000 relative to the image's width and height (0 is the "
     "left or top edge, 1000 is the right or bottom edge). Every "
-    "letter of the logo and all of its own artwork goes inside "
-    "the box; everything else stays outside it — the scene, the "
-    "product, people, frames and captions, and any text that is "
-    "not part of the logo. Write nothing else in the reply.")
+    "letter of the logo, every line of it and all of its own "
+    "artwork goes inside the box; everything else stays "
+    "outside it — the scene around the logo (players, objects, "
+    "score displays, the surrounding picture), the product, "
+    "people, frames and captions, and any text that is not "
+    "part of the logo. Write nothing else in the reply.")
 
 # A located side under 2% of the photo's own side is a sliver: no
 # real wordmark is that thin against its photo, and a crop that
@@ -3029,10 +3040,28 @@ LOCATE_INSTRUCTION = (
 # exactly as it did before 2.2.9.
 LOCATE_MIN_SIDE_FRACTION = 0.02
 LOCATE_WHOLE_FRAME_FRACTION = 0.92
-# The crop's margin, as a share of the box per side: the editor
-# gets the logo with clear room around it, never touching the
-# crop's edge, which is where an in-place edit goes wrong first.
+# The crop's margins, as a share of the box: sideways, 15% of
+# the box's width per side — the editor gets the logo with
+# clear room around it, never touching the crop's edge, which
+# is where an in-place edit goes wrong first.  Vertically the
+# margin is a full box height per side (2.2.10), and the
+# reason is the stacked lockup: the vision model can snap its
+# box to the dominant line of a multi-line wordmark — on the
+# Globetrotters backglass it boxed HARLEM and left
+# GLOBETROTTERS, the line directly beneath it, outside — and
+# the missed line of a lockup sits immediately against the
+# boxed one and is never the taller of the two (measured on
+# that photo: the second line is about two-thirds the first
+# line's height, with effectively no gap).  One full line
+# height above and below therefore puts the neighbouring
+# line inside the crop with room to spare, while the crop
+# stays within three times the box's height.  A box that
+# already holds the whole lockup simply gets a line's worth
+# of scene above and below it, which the extraction ignores
+# as it always has; the routing decision itself is made on
+# the box, before any margin, and does not move.
 LOCATE_CROP_MARGIN_FRACTION = 0.15
+LOCATE_CROP_MARGIN_Y_FRACTION = 1.0
 
 
 def build_locate_workflow(image_name, node_class, extra=""):
@@ -3163,15 +3192,18 @@ def parse_logo_locate_box(text, size):
 
 def logo_crop_rect(box, size):
     """The crop PanGen works on: the located box plus a clear
-    margin on all sides, clamped to the photo.  The margin is a
-    share of the box itself (15% of its width and height per
-    side, at least 4px), so a big logo gets big breathing room
-    and a small one a small one."""
+    margin, clamped to the photo.  Sideways the margin is 15%
+    of the box's width per side; vertically it is a full box
+    height per side, so a box that snapped to one line of a
+    stacked lockup still hands the editor the line above or
+    below it (see LOCATE_CROP_MARGIN_Y_FRACTION).  Each margin
+    is at least 4px, so a big logo gets big breathing room and
+    a small one a small one."""
     width, height = int(size[0]), int(size[1])
     margin_x = max(4, round((box[2] - box[0])
                             * LOCATE_CROP_MARGIN_FRACTION))
     margin_y = max(4, round((box[3] - box[1])
-                            * LOCATE_CROP_MARGIN_FRACTION))
+                            * LOCATE_CROP_MARGIN_Y_FRACTION))
     return (max(0, box[0] - margin_x), max(0, box[1] - margin_y),
             min(width, box[2] + margin_x), min(height, box[3] + margin_y))
 

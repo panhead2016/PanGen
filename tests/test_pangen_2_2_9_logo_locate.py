@@ -58,10 +58,11 @@ PALE = (240, 240, 230)
 # (240, 40, 359, 99) of the 400x300 scene.
 LOGO_BOX = (240, 40, 359, 99)
 LOCATE_REPLY = '{"x_min": 600, "y_min": 133, "x_max": 898, "y_max": 330}'
-# The crop: the box plus 15% of itself per side (18px across,
-# 9px down), clamped to the photo.
-CROP_RECT = (222, 31, 377, 108)
-CROP_SIZE = (155, 77)
+# The crop: the box plus 15% of its width per side (18px
+# across) and a full box height (59px) above and below,
+# clamped to the photo (2.2.10's grown vertical margin).
+CROP_RECT = (222, 0, 377, 158)
+CROP_SIZE = (155, 158)
 
 
 def _b64(image):
@@ -175,9 +176,9 @@ class LocateParseTests(unittest.TestCase):
     def test_crop_rect_adds_margin_and_clamps(self):
         self.assertEqual(w.logo_crop_rect(LOGO_BOX, SIZE), CROP_RECT)
         self.assertEqual(w.logo_crop_rect((0, 0, 100, 50), SIZE),
-                         (0, 0, 115, 58))
+                         (0, 0, 115, 100))
         self.assertEqual(w.logo_crop_rect((300, 250, 399, 299), SIZE),
-                         (285, 243, 400, 300))
+                         (285, 201, 400, 300))
 
 
 class LocateWorkflowTests(unittest.TestCase):
@@ -512,10 +513,10 @@ class LocateRouteTests(unittest.TestCase):
 class VersionTests(unittest.TestCase):
     def test_version(self):
         root = Path(__file__).resolve().parents[1]
-        self.assertEqual(w.VERSION, "2.2.9")
-        self.assertIn('Version = "2.2.9"',
+        self.assertEqual(w.VERSION, "2.2.10")
+        self.assertIn('Version = "2.2.10"',
                       (root / "windows/Logic.cs").read_text())
-        self.assertIn('VERSION="2.2.9"',
+        self.assertIn('VERSION="2.2.10"',
                       (root / "windows/build.sh").read_text())
 
 
