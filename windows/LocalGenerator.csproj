@@ -12,10 +12,10 @@
     <ImplicitUsings>disable</ImplicitUsings>
     <ApplicationIcon>icon.ico</ApplicationIcon>
     <ApplicationHighDpiMode>PerMonitorV2</ApplicationHighDpiMode>
-    <Version>2.2.10</Version>
-    <AssemblyVersion>2.2.10</AssemblyVersion>
-    <FileVersion>2.2.10</FileVersion>
-    <InformationalVersion>2.2.10</InformationalVersion>
+    <Version>2.2.11</Version>
+    <AssemblyVersion>2.2.11</AssemblyVersion>
+    <FileVersion>2.2.11</FileVersion>
+    <InformationalVersion>2.2.11</InformationalVersion>
     <Product>PanGen</Product>
     <Description>PanGen — wallpapers, logo editing and image creation on your own PC. Also its installer (Setup / --install) and uninstaller (--uninstall).</Description>
     <Company>Panhead Industries</Company>

@@ -58,6 +58,6 @@ public static class EmptyPrompt225Tests
               "2.2.5: the card names an empty box through the helper; the old words are gone");
         Check(nativeLogic.Contains("EmptyPromptName(bool autoDescribeApplies)"),
               "2.2.5: the empty-name rule lives in one tested place");
-        Check(Logic.Version == "2.2.10", "2.2.5: version is 2.2.10");
+        Check(Logic.Version == "2.2.11", "2.2.5: version is 2.2.11");
     }
 }

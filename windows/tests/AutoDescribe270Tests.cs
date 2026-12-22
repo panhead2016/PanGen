@@ -120,6 +120,6 @@ public static class AutoDescribe270Tests
               && app.Contains("TextGenerateV2")
               && app.Contains("SaveText"),
               "2.2.0: the backend captions through ComfyUI's core text nodes");
-        Check(Logic.Version == "2.2.10", "2.2.0: version is 2.2.0");
+        Check(Logic.Version == "2.2.11", "2.2.0: version is 2.2.0");
     }
 }

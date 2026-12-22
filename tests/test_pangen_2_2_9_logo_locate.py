@@ -513,10 +513,10 @@ class LocateRouteTests(unittest.TestCase):
 class VersionTests(unittest.TestCase):
     def test_version(self):
         root = Path(__file__).resolve().parents[1]
-        self.assertEqual(w.VERSION, "2.2.10")
-        self.assertIn('Version = "2.2.10"',
+        self.assertEqual(w.VERSION, "2.2.11")
+        self.assertIn('Version = "2.2.11"',
                       (root / "windows/Logic.cs").read_text())
-        self.assertIn('VERSION="2.2.10"',
+        self.assertIn('VERSION="2.2.11"',
                       (root / "windows/build.sh").read_text())
 
 

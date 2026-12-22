@@ -63,7 +63,7 @@ PORT = int(os.environ.get("WALLPAPER_APP_PORT", "8765"))
 # The one backend version.  The native program carries the same release
 # as Windows metadata 2.2.8; BACKEND_BUILD below still distinguishes
 # stale code within a version, because a version string alone cannot.
-VERSION = "2.2.10"
+VERSION = "2.2.11"
 
 # This file's hash, taken once at import.  The launcher hashes the
 # installed app/wallpaper_app.py on disk and compares, so a backend left
@@ -2948,7 +2948,10 @@ def pixel_real_logo_colour(cutout, stage1, source):
     alpha over the source's pixels, translated by the measured
     shift, with the redraw's pixels left only in the strip a
     non-zero shift uncovers at the frame's edge (the only
-    information there).  It is "redrawn" when verification
+    information there), and the alpha grown back over the
+    photo's thin detail the redraw's silhouette lost
+    (logo_thin_feature_recovery; the record's "recovered"
+    counts those pixels).  It is "redrawn" when verification
     failed -- too few opaque pixels, no shift inside the window
     matching under the limit, or a best shift that barely beats
     no shift -- and the image is the cutout unchanged.
@@ -2957,10 +2960,10 @@ def pixel_real_logo_colour(cutout, stage1, source):
     found = logo_colour_alignment(stage1, source, rgba.getchannel("A"))
     if found is None:
         return rgba, {"source": "redrawn", "shift": None, "mae": None,
-                      "mae_zero": None, "samples": 0}
+                      "mae_zero": None, "samples": 0, "recovered": 0}
     record = {"source": "redrawn", "shift": list(found["shift"]),
               "mae": found["mae"], "mae_zero": found["mae_zero"],
-              "samples": found["samples"]}
+              "samples": found["samples"], "recovered": 0}
     dx, dy = found["shift"]
     clean = found["mae"] <= LOGO_ALIGN_MAE_LIMIT and (
         (dx, dy) == (0, 0)
@@ -2972,7 +2975,190 @@ def pixel_real_logo_colour(cutout, stage1, source):
     out = shifted.convert("RGBA")
     out.putalpha(rgba.getchannel("A"))
     record["source"] = "original"
+    out, record["recovered"] = logo_thin_feature_recovery(
+        out, source, (dx, dy))
     return out, record
+
+
+# ---------------------------------------------------------------------------
+# Thin-feature recovery for the Qwen logo route (2.2.11).
+#
+# The swap above restores the photo's colour UNDER the redraw's
+# alpha -- but the alpha itself is the redraw's silhouette, and
+# at logo working sizes the silhouette runs thin exactly where
+# the logo does.  The loss has two shapes, both proven on real
+# runs: the redraw paints a one-to-two-pixel outline a pixel
+# narrower (or stage 2's cleanup solves a small element's
+# screen-mixed pixels away), so the photo's outline pixels fall
+# OUTSIDE the final alpha; and stage 2's key removal hands the
+# silhouette's boundary ring back at partial alpha, so the
+# outline that did survive sits washed and half-transparent
+# over whatever the cutout is placed on.  The photo's own
+# outline pixels are still there -- a pixel or two outside the
+# kept alpha, or under that faint ring; they were never the
+# redraw's to lose.
+#
+# Recovery grows the verified cutout's alpha back over those
+# pixels, judged on the SOURCE alone, through the same measured
+# shift the swap used.  "Kept" here means stage 2 substantially
+# kept the pixel (alpha at least half): the palette and the
+# growth both start from those, partial ring included.  A pixel
+# below full alpha joins -- or a partial pixel is raised to
+# full -- when BOTH of these hold for its source colour:
+#
+# - It matches the logo's own colours: within the match limit
+#   of a colour the source wears under the kept alpha (the
+#   palette).  The lost outline is the logo's outline colour,
+#   which the kept lettering still wears; a background or scene
+#   colour the logo does not wear is nowhere near the palette.
+# - It does not match the picture's background: within the
+#   match limit of a colour on the source frame's own border.
+#   A colour the frame's edge wears is the scene's, however
+#   logo-like it looks -- white lettering on a white background
+#   cannot grow into the background, because white is a border
+#   colour there and the test refuses it.  (The same refusal
+#   costs the outline of a logo whose own edge colour reaches
+#   the frame's border; that trade is deliberate -- annexing
+#   background is the failure being guarded against, and a
+#   missed rind is the smaller one.)
+#
+# Growth is breadth-first from the kept alpha and bounded to a
+# few pixels, so even a scene element that happens to wear a
+# logo colour can only ever gain a thin rind where it directly
+# touches the cutout.  Recovered pixels take the source's own
+# colour at full alpha -- they are the photo's pixels, like
+# everything else the swap saved.  The recovery runs only on a
+# verified swap: an unverified redraw has no trusted mapping to
+# judge source colours through, and its cutout is untouched.
+LOGO_RECOVER_RADIUS_PX = 3
+LOGO_RECOVER_MATCH_LIMIT = 96
+LOGO_RECOVER_PALETTE_LIMIT = 512
+LOGO_RECOVER_KEPT_ALPHA = 128
+
+
+def _channel_distance(first, second):
+    return max(abs(first[i] - second[i]) for i in range(3))
+
+
+def _frequent_colours(counter):
+    return [colour for colour, _count in
+            counter.most_common(LOGO_RECOVER_PALETTE_LIMIT)]
+
+
+def logo_thin_feature_recovery(rgba, source, shift):
+    """(image, recovered count): the verified cutout with the
+    photo's thin detail restored to full alpha.
+
+    ``rgba`` is the post-swap cutout (its RGB is already the
+    shifted source everywhere the source covers), ``source`` the
+    route's source picture and ``shift`` the measured alignment
+    the swap pasted by: the source colour belonging at output
+    pixel (x, y) is the source's pixel at (x - dx, y - dy), and
+    outside that mapping there is nothing to judge by, so
+    nothing is recovered there.  The count covers every pixel
+    this raised to full alpha -- the ring stage 2 left partial
+    and the detail grown back outside the silhouette alike.
+    """
+    width, height = rgba.size
+    alpha = rgba.getchannel("A")
+    box = alpha.getbbox()
+    if box is None:
+        return rgba, 0
+    apx = alpha.load()
+    spx = source.convert("RGB").load()
+    dx, dy = shift
+
+    def source_at(x, y):
+        sx, sy = x - dx, y - dy
+        if 0 <= sx < width and 0 <= sy < height:
+            return spx[sx, sy]
+        return None
+
+    def kept(x, y):
+        return apx[x, y] >= LOGO_RECOVER_KEPT_ALPHA
+
+    # The palette: the colours the source wears under the kept
+    # alpha, most frequent first.  Flat logo art wears a handful
+    # of colours; the cap keeps a photographic logo's palette at
+    # its dominant colours, which are the ones its outlines use.
+    counts = Counter()
+    area = (box[2] - box[0]) * (box[3] - box[1])
+    stride = max(1, math.ceil(math.sqrt(area / 200_000)))
+    for y in range(box[1], box[3], stride):
+        for x in range(box[0], box[2], stride):
+            if kept(x, y):
+                colour = source_at(x, y)
+                if colour is not None:
+                    counts[colour] += 1
+    palette = _frequent_colours(counts)
+    if not palette:
+        return rgba, 0
+    # The background: the colours the source frame's own border
+    # wears, sampled the same bounded way.
+    border_counts = Counter()
+    border = ([(x, 0) for x in range(width)]
+              + [(x, height - 1) for x in range(width)]
+              + [(0, y) for y in range(height)]
+              + [(width - 1, y) for y in range(height)])
+    step = max(1, len(border) // 4096)
+    for (x, y) in border[::step]:
+        border_counts[spx[x, y]] += 1
+    border_colours = _frequent_colours(border_counts)
+
+    def passes(x, y):
+        own = source_at(x, y)
+        if own is None:
+            return False
+        if not any(_channel_distance(own, known) <=
+                   LOGO_RECOVER_MATCH_LIMIT for known in palette):
+            return False  # not a colour the logo wears
+        if any(_channel_distance(own, known) <=
+               LOGO_RECOVER_MATCH_LIMIT for known in border_colours):
+            return False  # a colour the background wears too
+        return True
+
+    radius = LOGO_RECOVER_RADIUS_PX
+    x0, x1 = max(0, box[0] - radius), min(width, box[2] + radius)
+    y0, y1 = max(0, box[1] - radius), min(height, box[3] + radius)
+    grown = bytearray(width * height)
+    for y in range(box[1], box[3]):
+        row = y * width
+        for x in range(box[0], box[2]):
+            if kept(x, y):
+                grown[row + x] = 1
+    candidates = [(x, y) for y in range(y0, y1) for x in range(x0, x1)
+                  if apx[x, y] < 250]
+    settled = bytearray(width * height)
+    recovered = []
+    for _layer in range(radius + 1):
+        newly = []
+        for (x, y) in candidates:
+            index = y * width + x
+            if settled[index]:
+                continue
+            if not kept(x, y) and not any(
+                    0 <= qx < width and 0 <= qy < height
+                    and grown[qy * width + qx]
+                    for qx, qy in ((x - 1, y), (x + 1, y),
+                                   (x, y - 1), (x, y + 1))):
+                continue  # not reached yet; a later layer may
+            settled[index] = 1
+            if passes(x, y):
+                newly.append((x, y))
+        if not newly:
+            break
+        for (x, y) in newly:
+            grown[y * width + x] = 1
+            recovered.append((x, y))
+    if not recovered:
+        return rgba, 0
+    out_alpha = alpha.copy()
+    opx = out_alpha.load()
+    for (x, y) in recovered:
+        opx[x, y] = 255
+    out = rgba.copy()
+    out.putalpha(out_alpha)
+    return out, len(recovered)
 
 
 # ---------------------------------------------------------------------------
@@ -3006,6 +3192,50 @@ def pixel_real_logo_colour(cutout, stage1, source):
 # full-frame attempt before it fails.  The Klein route is
 # untouched: its stage 1 is a centred redraw with no spatial
 # correspondence to the photo, so there is nothing to crop to.
+# ---------------------------------------------------------------------------
+# One lockup definition (2.2.11), shared by the locate request
+# and Qwen's stage-1 extraction prompt.
+#
+# The 2.2.10 rerun on the clean backglass art produced the
+# first full-lockup success of this whole effort -- both
+# wordmark lines and the stars, pixel-real -- and still ended
+# one line short: the title's subsidiary line, the smaller
+# lettering that completes the title and sits below the main
+# wordmark across a gap (in that backglass, between the score
+# windows), was dropped.  The locate definition 2.2.10 wrote
+# covered stacked lettering lines and flanking decoration, but
+# stage 1's extraction prompt still carried its own older,
+# narrower idea of "the main logo", and a line the locate
+# never boxed -- or the editor never kept -- cannot be rescued
+# downstream.  So there is now ONE definition of what the
+# lockup is, stated once here and carried verbatim by both
+# prompts that decide what the logo is: the vision model that
+# boxes it and the editor that isolates it.
+#
+# The definition is structural only -- it names no title, no
+# lettering style, no decoration and no colours, because it
+# has to hold for every logo, not the one that proved the
+# defect: the main lettering; the title's own subsidiary
+# line(s) completing it, wherever they sit relative to it;
+# and decoration integral to the logo.  Its second half draws
+# the other line just as deliberately: lettering that merely
+# sits NEAR a logo -- a caption, a sign, words on an object, a
+# different name -- is not annexed.  A subsidiary line counts
+# when it belongs to the same title, set with the main
+# lettering as one designed unit; proximity alone is not
+# membership.
+LOGO_LOCKUP_SCOPE = (
+    "The lockup also includes the title's own subsidiary "
+    "lettering: a smaller line of lettering that belongs to "
+    "the same title and completes it, sitting directly above "
+    "or below the main lettering, is part of the logo -- even "
+    "when a gap, or other elements of the picture, sit between "
+    "that line and the main lettering. A line belongs to the "
+    "title only when it reads as part of the same name, set "
+    "with the main lettering as one designed unit; words that "
+    "merely sit nearby -- a caption, a sign, lettering on an "
+    "object, a different name -- are not part of the logo.")
+
 LOCATE_INSTRUCTION = (
     "Find the main logo in this image: the complete logo "
     "lockup — the main brand name, title or wordmark "
@@ -3018,7 +3248,9 @@ LOCATE_INSTRUCTION = (
     "Decorative elements that belong to the logo's own "
     "artwork and sit immediately around or flanking its "
     "lettering — stars are the common case — are part of the "
-    "lockup too and go inside the box. Reply with ONLY a "
+    "lockup too and go inside the box. "
+    + LOGO_LOCKUP_SCOPE
+    + " Reply with ONLY a "
     "JSON object in exactly this form: "
     "{\"x_min\": 0, \"y_min\": 0, \"x_max\": 0, \"y_max\": 0} — "
     "the tight box around the whole logo, as integers from 0 to "
@@ -3324,7 +3556,9 @@ def qwen_logo_extraction_prompt(key_kind, extra=""):
         "and outline that are an integral part of it, exactly as it "
         "appears: same position, same size, exact spelling, exact "
         "letter shapes, colours, outline and proportions, in its "
-        "original style. Do not redesign it, redraw the lettering, or "
+        "original style. "
+        + LOGO_LOCKUP_SCOPE
+        + " Do not redesign it, redraw the lettering, or "
         "add, remove or change any letters. Replace everything else "
         "— the pinball table, scene, background, screen, user "
         "interface, menus, scores, other text, other logos, objects "
@@ -10208,6 +10442,7 @@ def record_history(info, payload=None, data_dir=None):
                     "stage1_model_requested", "stage1_blank_retries",
                     "colour_source", "colour_shift_px",
                     "colour_align_mae", "colour_align_mae_zero",
+                    "colour_recovered_px",
                     "locate_status", "locate_box_px",
                     "locate_crop_px", "locate_input_scale",
                     "locate_raw",
@@ -14805,7 +15040,7 @@ def _logo_worker(job_id, payload):
                 # centred redraw with nothing to verify against, so
                 # its cutout keeps the redrawn pixels untouched.
                 colour = {"source": "redrawn", "shift": None, "mae": None,
-                          "mae_zero": None, "samples": 0}
+                          "mae_zero": None, "samples": 0, "recovered": 0}
                 if model_used["key"] == "qwen_edit":
                     cutout, colour = pixel_real_logo_colour(cutout, image,
                                                             route_source)
@@ -14877,6 +15112,7 @@ def _logo_worker(job_id, payload):
                     "colour_shift_px": colour["shift"],
                     "colour_align_mae": colour["mae"],
                     "colour_align_mae_zero": colour["mae_zero"],
+                    "colour_recovered_px": colour["recovered"],
                     "locate_status": locate_fields["status"],
                     "locate_box_px": locate_fields["box"],
                     "locate_crop_px": locate_fields["crop"],

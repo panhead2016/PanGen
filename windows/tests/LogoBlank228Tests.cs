@@ -25,7 +25,7 @@ public static class LogoBlank228Tests
 {
     public static void Run(Action<bool, string> Check)
     {
-        Check(Logic.Version == "2.2.10", "2.2.8: version is 2.2.10");
+        Check(Logic.Version == "2.2.11", "2.2.8: version is 2.2.11");
 
         string repo = AppContext.BaseDirectory;
         while (!File.Exists(Path.Combine(repo, "windows", "NativeApp.cs"))
