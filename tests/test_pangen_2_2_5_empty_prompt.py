@@ -29,8 +29,8 @@ def read(rel):
 
 class EmptyPrompt225Tests(unittest.TestCase):
     def test_version(self):
-        self.assertEqual(w.VERSION, "2.2.12")
-        self.assertIn('Version = "2.2.12"', read("windows/Logic.cs"))
+        self.assertEqual(w.VERSION, "2.2.13")
+        self.assertIn('Version = "2.2.13"', read("windows/Logic.cs"))
 
     def test_toggle_lives_in_ui_state(self):
         logic = read("windows/NativeLogic.cs")

@@ -1,0 +1,53 @@
+== run-main 2026-12-22T05:00:24+00:00 dpi=96 screen=3823x2128 display=:94 ==
+exe:            /home/hatch/workspace/your_files/PanGen-Setup-2.2.13.exe
+sha256:         4eecf4b0fb999bf51d7b3d2b84b5f41179acfcda4045f05b4b9e5e28f3ab1708
+installed name: PanGen.exe
+out:            /home/hatch/workspace/local-wallpaper-generator/qa-logo-defringe-20261221/01-launch-2213.png
+install dir:    /home/hatch/workspace/local-wallpaper-generator/.wine-test/defringe2213-install (4eecf4b0fb999bf51d7b3d2b84b5f41179acfcda4045f05b4b9e5e28f3ab1708)
+mock backend pid=13037 log=/home/hatch/workspace/local-wallpaper-generator/qa-logo-defringe-20261221/01-launch-2213.mock.log
+reg: The operation completed successfully
+
+HKEY_CURRENT_USER\Control Panel\Desktop
+    LogPixels    REG_DWORD    0x60
+
+== launch PanGen.exe ==
+app pid=13138; waiting up to 40s for POST /route (main window up)
+main window reached POST /route
+0124:err:winediag:ntlm_check_version ntlm_auth was not found. Make sure that ntlm_auth >= 3.0.25 is in your path. Usually, you can find it in the winbind package of your distribution.
+0124:err:ntlm:ntlm_LsaApInitializePackage no NTLM support, expect problems
+app still running
+screen 3823x2128 root=0x21f
+  0xa00006 3815x2094+4+30 'PanGen'
+screenshot ok: /home/hatch/workspace/local-wallpaper-generator/qa-logo-defringe-20261221/01-launch-2213.png
+-rw-rw---- 1 root nogroup 1660588 Dec 22 05:00 /home/hatch/workspace/local-wallpaper-generator/qa-logo-defringe-20261221/01-launch-2213.png
+== mock requests ==
+[05:00:24] mock PanGen backend on 8765, ComfyUI stand-in on 8188; state: live app/wallpaper_app.py (_ui_info/MODEL_PACKS/decide_route)
+[05:00:24] health: {"profile": "16gb", "comfyui": "http://127.0.0.1:8188", "klein_model": "flux-2-klein-4b-fp8.safetensors", "default_wallpaper_model": "qwen_v2_training_prompt"}
+[05:00:36] 8188 connection from ('127.0.0.1', 43079)
+[05:00:37] 8765 connection from ('127.0.0.1', 34151)
+[05:00:37] 8765 connection from ('127.0.0.1', 46195)
+[05:00:37] 8765 connection from ('127.0.0.1', 36773)
+[05:00:37] 8765 GET /health
+[05:00:40] 8765 connection from ('127.0.0.1', 38923)
+[05:00:40] 8765 GET /health
+[05:00:40] 8765 GET /output-folder
+[05:00:40] 8765 GET /ui-info
+[05:00:40] 8765 GET /models
+[05:00:40] 8765 POST /route {"has_image": false, "action": "extend", "output": "iphone", "prompt": "<350 chars>", "has_mask": false, "batch": false, "resolution": "standard", "edit_model": null, "logo_model": null, "create_model": null, "mask_feather": 4, "upscale_scale": "2", "upscale_width": null, "upscale_model": "realesrgan", "background_method": "ai", "input_size": null}
+[05:00:40]    -> route {"ok": false, "error": "Add an image first — Extend needs one.", "edit_models": [{"key": "qwen_edit", "label": "Qwen", "engine": "qwen", "note": "Smarter instructions and text, slower. The Qwen pack already installed for wallpapers — no new download. The whole frame is regenerated; check faces and spelling.", "pack": "qwen_outpaint", "pack_label": "Qwen 2.1 Outpaint", "installer_toggle": "Qwen 2.1 Outpaint", "licence": {"name": "Qwen Research License", "text": "Non-commercial use only.", "url": "https://huggingface.co/Comfy-Org/Qwen-Image-2.1", "requires_acceptance": true}, "files": ["qwen_ima
+[05:00:40] 8765 GET /history
+[05:00:40] 8765 GET /thumb/e1-0-ultrawide.png
+[05:00:40] 8765 connection from ('127.0.0.1', 44111)
+[05:00:40] 8765 GET /thumb/e1-1-iphone.png
+[05:00:40] 8765 connection from ('127.0.0.1', 34073)
+[05:00:40] 8765 GET /thumb/e1-3-mac.png
+[05:00:41] 8765 GET /thumb/e1-2-ultrawide.png
+[05:00:41] 8765 GET /thumb/e1-4-ultrawide.png
+[05:00:41] 8765 GET /thumb/e1-5-ipad.png
+== launcher.log ==
+[2026-12-22 05:00:37] ComfyUI is already up.
+[2026-12-22 05:00:37] The ComfyUI on port 8188 could not be proven to be this folder's; it will be used and left running on close.
+[2026-12-22 05:00:37] Backend already up and current (build and folder match).
+[2026-12-22 05:00:39] Backend is up; opening the native main window.
+[2026-12-22 05:00:40] Update check: GitHub could not be reached (The SSL connection could not be established, see inner exception). Check the internet connection and try again. (silent on startup)
+done rc=0

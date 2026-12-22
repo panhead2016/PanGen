@@ -63,7 +63,7 @@ PORT = int(os.environ.get("WALLPAPER_APP_PORT", "8765"))
 # The one backend version.  The native program carries the same release
 # as Windows metadata 2.2.8; BACKEND_BUILD below still distinguishes
 # stale code within a version, because a version string alone cannot.
-VERSION = "2.2.12"
+VERSION = "2.2.13"
 
 # This file's hash, taken once at import.  The launcher hashes the
 # installed app/wallpaper_app.py on disk and compares, so a backend left
@@ -2948,22 +2948,29 @@ def pixel_real_logo_colour(cutout, stage1, source):
     alpha over the source's pixels, translated by the measured
     shift, with the redraw's pixels left only in the strip a
     non-zero shift uncovers at the frame's edge (the only
-    information there), and the alpha grown back over the
+    information there), the alpha grown back over the
     photo's thin detail the redraw's silhouette lost
     (logo_thin_feature_recovery; the record's "recovered"
-    counts those pixels).  It is "redrawn" when verification
-    failed -- too few opaque pixels, no shift inside the window
-    matching under the limit, or a best shift that barely beats
-    no shift -- and the image is the cutout unchanged.
+    counts those pixels), and the boundary band then defringed
+    against the source's local background, so the rim of
+    background the silhouette ran fat over does not ride into
+    the cutout (logo_defringe; the record's "defringed" counts
+    the pixels it lowered or unmixed).  It is "redrawn" when
+    verification failed -- too few opaque pixels, no shift
+    inside the window matching under the limit, or a best shift
+    that barely beats no shift -- and the image is the cutout
+    unchanged.
     """
     rgba = cutout.convert("RGBA")
     found = logo_colour_alignment(stage1, source, rgba.getchannel("A"))
     if found is None:
         return rgba, {"source": "redrawn", "shift": None, "mae": None,
-                      "mae_zero": None, "samples": 0, "recovered": 0}
+                      "mae_zero": None, "samples": 0, "recovered": 0,
+                      "defringed": 0}
     record = {"source": "redrawn", "shift": list(found["shift"]),
               "mae": found["mae"], "mae_zero": found["mae_zero"],
-              "samples": found["samples"], "recovered": 0}
+              "samples": found["samples"], "recovered": 0,
+              "defringed": 0}
     dx, dy = found["shift"]
     clean = found["mae"] <= LOGO_ALIGN_MAE_LIMIT and (
         (dx, dy) == (0, 0)
@@ -2977,6 +2984,7 @@ def pixel_real_logo_colour(cutout, stage1, source):
     record["source"] = "original"
     out, record["recovered"] = logo_thin_feature_recovery(
         out, source, (dx, dy))
+    out, record["defringed"] = logo_defringe(out, source, (dx, dy))
     return out, record
 
 
@@ -3159,6 +3167,451 @@ def logo_thin_feature_recovery(rgba, source, shift):
     out = rgba.copy()
     out.putalpha(out_alpha)
     return out, len(recovered)
+
+
+# ---------------------------------------------------------------------------
+# Source-referenced defringe for the Qwen logo route (2.2.13).
+#
+# The recovery above fixes the silhouette running THIN; the
+# 2.2.12 rerun on the backglass photo showed the opposite flaw:
+# the silhouette also runs FAT in places, so the final alpha
+# keeps a rim of the source photo's own background -- and the
+# JPEG-ringed edge pixels just inside it -- and the pixel-real
+# swap faithfully copies that rim into the cutout, where it
+# reads against transparency as dark splotches hugging the
+# artwork.  The rim is not a stage-2 leftover: stage 2's
+# key-screen path already unmixes the screen colour from the
+# redraw's edges; the background enters only when the swap
+# re-homes that alpha onto the source photo, so the fix belongs
+# here, in the swap's cleanup, working from the source itself.
+#
+# Method.  The LOCAL background is estimated per edge region
+# from the source colours of the transparent pixels just
+# outside the alpha (median per small grid cell over a
+# surrounding window; a cell buried inside a thick part of
+# the silhouette inherits the nearest judged cell's estimate)
+# -- nothing names a colour, so any logo on any fairly
+# uniform local background works.  The logo's
+# own colours (the support palette) are the colours under the
+# kept alpha, with two refusals: a colour the photo's frame
+# edge wears -- the background itself -- may not vouch, and a
+# colour worn only in the silhouette's outer ring that is
+# explainable as a blend of the background and a real logo
+# colour (the JPEG halo's exact shape) is fringe, not
+# artwork.  A thin outline's flat colour is no blend and
+# stays; a colour worn deeper in stays however it sits.  So
+# the rim's colours cannot vouch for themselves.
+#
+#   * In the boundary band (kept pixels within
+#     LOGO_DEFRINGE_BAND_PX of transparency): a pixel whose
+#     source colour IS the local background becomes
+#     transparent, however confidently the silhouette claimed
+#     it; a pixel wearing a palette colour keeps its claim --
+#     a logo colour that merely APPROACHES the background,
+#     beyond the background limit, is kept, not eroded;
+#     anything else is a blend, and its coverage is re-derived
+#     as the projection of (colour - background) onto (nearest
+#     palette colour - background), the alpha lowered to that
+#     coverage (never raised) and the colour unmixed, so no
+#     background tint rides into the composite.
+#   * Beyond the band, a background pocket the fat silhouette
+#     enclosed -- the notch between a star's points is the
+#     shape that proved it -- is still background: pixels that
+#     are background-coloured, are not a palette colour, and
+#     connect to the outside through such pixels are removed
+#     at any depth.  A background-coloured element the logo
+#     genuinely wears (a palette colour) blocks that flood,
+#     and a background-coloured region fully enclosed by
+#     artwork is never reached.
+#
+# Interior pixels are never visited.  When the geometry cannot
+# judge -- no local background sample, no palette colour, a
+# degenerate colour span -- the pixel is kept: the defringe
+# degrades to the 2.2.12 result rather than guessing at
+# artwork.  The one deliberate trade, the recovery's own: a
+# colour the logo shares with its background, worn only at the
+# very edge, reads as background there.
+
+LOGO_DEFRINGE_BAND_PX = 3        # boundary band depth, in pixels
+LOGO_DEFRINGE_BG_RADIUS_PX = 6   # local background window radius
+LOGO_DEFRINGE_BG_GRID_PX = 8     # local background estimate cell size
+LOGO_DEFRINGE_BG_MIN_SAMPLES = 4  # samples before an estimate is trusted
+LOGO_DEFRINGE_BG_LIMIT = 28      # "this pixel is the background" limit
+LOGO_DEFRINGE_PALETTE_LIMIT = 48  # "the logo wears this colour" limit
+LOGO_DEFRINGE_SUPPORT_DEPTH = 3  # steps in that count as "worn deep"
+LOGO_DEFRINGE_SUPPORT_SHARE = 0.25  # below this share a colour is ring-only
+LOGO_DEFRINGE_BLEND_LIMIT = 24   # distance from the blend segment that counts
+LOGO_DEFRINGE_BLEND_MIN_SHARE = 0.15  # a blend sits fractionally on the segment
+LOGO_DEFRINGE_BLEND_MAX_SHARE = 0.85
+LOGO_DEFRINGE_MIN_ALPHA = 8      # below this a lowered alpha becomes 0
+LOGO_DEFRINGE_MIN_SPAN = 24      # smallest trustworthy colour span
+
+
+def _logo_depth_layers(alpha, width, height):
+    """Steps-to-transparency for every kept pixel, capped at 4.
+
+    Layer 1 is a kept pixel beside a transparent one (outside
+    the frame counts as transparent); a kept pixel the search
+    never reaches is at least 4 steps in.  The defringe reads
+    the boundary band and its support depths off this map.
+    """
+    depth = bytearray(width * height)
+    frontier = []
+    for y in range(height):
+        base = y * width
+        for x in range(width):
+            if alpha[base + x] <= 0:
+                continue
+            if (x == 0 or y == 0 or x == width - 1 or y == height - 1
+                    or alpha[base + x - 1] <= 0
+                    or alpha[base + x + 1] <= 0
+                    or alpha[base - width + x] <= 0
+                    or alpha[base + width + x] <= 0):
+                depth[base + x] = 1
+                frontier.append((x, y))
+    layer = 1
+    while frontier and layer < 4:
+        layer += 1
+        following = []
+        for (x, y) in frontier:
+            for nx, ny in ((x - 1, y), (x + 1, y), (x, y - 1), (x, y + 1)):
+                if 0 <= nx < width and 0 <= ny < height:
+                    idx = ny * width + nx
+                    if alpha[idx] > 0 and depth[idx] == 0:
+                        depth[idx] = layer
+                        following.append((nx, ny))
+        frontier = following
+    # A kept pixel the search never reached is further in than
+    # the cap: it wears the capped value, so "deep" tests see
+    # it and only transparent pixels read 0.
+    for idx in range(width * height):
+        if alpha[idx] > 0 and depth[idx] == 0:
+            depth[idx] = 4
+    return depth
+
+
+def logo_defringe(rgba, source, shift):
+    """Take the source background's rim back out of a swapped logo.
+
+    rgba is the pixel-real cutout (its colour already the
+    source's, placed by shift); source is the photo the colour
+    came from.  Returns (image, changed): the cutout with the
+    boundary band's background rim removed, its blended edge
+    pixels lowered and unmixed, and any enclosed background
+    pocket flooded away, plus how many pixels changed.
+    Interior pixels are byte-identical, and a cutout the
+    defringe cannot judge comes back unchanged.
+    """
+    width, height = rgba.size
+    if source.size != (width, height):
+        return rgba, 0
+    alpha = rgba.getchannel("A")
+    alpha_px = alpha.load()
+    box = alpha.getbbox()
+    if box is None:
+        return rgba, 0
+    dx, dy = shift
+    src_px = source.load()
+
+    def source_at(x, y):
+        sx, sy = x - dx, y - dy
+        if 0 <= sx < width and 0 <= sy < height:
+            return src_px[sx, sy]
+        return None
+
+    depth = _logo_depth_layers(alpha.tobytes(), width, height)
+
+    # Colours the photo's frame edge wears: the background's
+    # colours, which no palette may claim (the recovery's
+    # border rule).
+    border_counts = Counter()
+    for x in range(width):
+        border_counts[src_px[x, 0]] += 1
+        border_counts[src_px[x, height - 1]] += 1
+    for y in range(height):
+        border_counts[src_px[0, y]] += 1
+        border_counts[src_px[width - 1, y]] += 1
+    border_colours = _frequent_colours(border_counts)
+
+    def border_worn(colour):
+        # Only a colour that IS the background, within the same
+        # limit the kill test uses, is refused: a logo colour
+        # that merely approaches the background (beyond that
+        # limit) stays the logo's own and keeps its claim.
+        return any(_channel_distance(colour, worn) <= LOGO_DEFRINGE_BG_LIMIT
+                   for worn in border_colours)
+
+    # The support palette: the colours under the kept alpha,
+    # with two refusals.  A colour the frame edge wears (the
+    # background itself, within the kill limit) may not vouch:
+    # it is the thing being removed.  And a colour worn only
+    # in the silhouette's outer ring that is explainable as a
+    # blend of the background and another candidate colour --
+    # the JPEG halo's exact shape, a fractional mix sitting on
+    # the segment between the two -- is fringe, not artwork.
+    # A colour worn deeper in is the logo's own however it
+    # sits, and a ring colour that is no blend (a thin
+    # outline's flat colour) is the logo's own too.  The
+    # fallback keeps a logo the refusals would empty on the
+    # plain palette rather than none.
+    totals = Counter()
+    deep = Counter()
+    stride = 1
+    area = (box[2] - box[0]) * (box[3] - box[1])
+    while area // (stride * stride) > 200000:
+        stride += 1
+    for y in range(box[1], box[3], stride):
+        for x in range(box[0], box[2], stride):
+            if alpha_px[x, y] >= LOGO_RECOVER_KEPT_ALPHA:
+                colour = source_at(x, y)
+                if colour is not None:
+                    totals[colour] += 1
+                    if depth[y * width + x] >= LOGO_DEFRINGE_SUPPORT_DEPTH:
+                        deep[colour] += 1
+    candidates = [colour for colour, _count in
+                  totals.most_common(LOGO_RECOVER_PALETTE_LIMIT)]
+
+    def blend_like(colour):
+        for base in border_colours[:16]:
+            for other in candidates[:64]:
+                if other == colour:
+                    continue
+                span = (other[0] - base[0], other[1] - base[1],
+                        other[2] - base[2])
+                denom = span[0] ** 2 + span[1] ** 2 + span[2] ** 2
+                if denom < LOGO_DEFRINGE_MIN_SPAN ** 2:
+                    continue
+                numer = ((colour[0] - base[0]) * span[0]
+                         + (colour[1] - base[1]) * span[1]
+                         + (colour[2] - base[2]) * span[2])
+                share = numer / denom
+                if not (LOGO_DEFRINGE_BLEND_MIN_SHARE <= share
+                        <= LOGO_DEFRINGE_BLEND_MAX_SHARE):
+                    continue
+                point = tuple(base[i] + share * span[i] for i in range(3))
+                if _channel_distance(colour, point) <= LOGO_DEFRINGE_BLEND_LIMIT:
+                    return True
+        return False
+
+    palette = []
+    for colour in candidates:
+        if border_worn(colour):
+            continue
+        count = totals[colour]
+        ring_only = deep[colour] < LOGO_DEFRINGE_SUPPORT_SHARE * count
+        if ring_only and blend_like(colour):
+            continue
+        palette.append(colour)
+    if not palette:
+        palette = [colour for colour in candidates
+                   if not border_worn(colour)]
+    if not palette:
+        palette = candidates
+    if not palette:
+        return rgba, 0
+
+    def nearest_palette(colour):
+        nearest, nearest_d = None, None
+        for worn in palette:
+            d = _channel_distance(colour, worn)
+            if nearest_d is None or d < nearest_d:
+                nearest, nearest_d = worn, d
+        return nearest, nearest_d
+
+    # Local background estimates, one per grid cell, cached:
+    # the median source colour of the transparent pixels in a
+    # window around the cell.  A cell buried inside a thick
+    # part of the silhouette has no outside pixels of its own;
+    # it inherits the nearest judged cell's estimate -- the
+    # background the method assumes is fairly uniform, and the
+    # nearest judged cell is that background at the pocket's
+    # own rim.  Only an image with no judged cell anywhere
+    # leaves pixels unjudged, and those are kept.
+    raw_estimates = {}
+
+    def raw_estimate(cell):
+        if cell in raw_estimates:
+            return raw_estimates[cell]
+        cx = cell[0] * LOGO_DEFRINGE_BG_GRID_PX + LOGO_DEFRINGE_BG_GRID_PX // 2
+        cy = cell[1] * LOGO_DEFRINGE_BG_GRID_PX + LOGO_DEFRINGE_BG_GRID_PX // 2
+        radius = LOGO_DEFRINGE_BG_RADIUS_PX
+        reds, greens, blues = [], [], []
+        for yy in range(max(0, cy - radius),
+                        min(height, cy + radius + 1)):
+            for xx in range(max(0, cx - radius),
+                            min(width, cx + radius + 1)):
+                if alpha_px[xx, yy] <= 0:
+                    colour = source_at(xx, yy)
+                    if colour is not None:
+                        reds.append(colour[0])
+                        greens.append(colour[1])
+                        blues.append(colour[2])
+        estimate = None
+        if len(reds) >= LOGO_DEFRINGE_BG_MIN_SAMPLES:
+            reds.sort()
+            greens.sort()
+            blues.sort()
+            mid = len(reds) // 2
+            estimate = (reds[mid], greens[mid], blues[mid])
+        raw_estimates[cell] = estimate
+        return estimate
+
+    estimates = {}
+
+    def local_background(x, y):
+        cell = (x // LOGO_DEFRINGE_BG_GRID_PX,
+                y // LOGO_DEFRINGE_BG_GRID_PX)
+        if cell in estimates:
+            return estimates[cell]
+        estimate = raw_estimate(cell)
+        if estimate is None:
+            ring = 1
+            while estimate is None and ring <= 64:
+                for ddx in range(-ring, ring + 1):
+                    for ddy in range(-ring, ring + 1):
+                        if max(abs(ddx), abs(ddy)) != ring:
+                            continue
+                        estimate = raw_estimate(
+                            (cell[0] + ddx, cell[1] + ddy))
+                        if estimate is not None:
+                            break
+                    if estimate is not None:
+                        break
+                ring += 1
+        estimates[cell] = estimate
+        return estimate
+
+    def is_background(colour, x, y):
+        """(judged, is_bg): the pixel's colour against its local
+        background; unjudged when there is no estimate."""
+        background = local_background(x, y)
+        if background is None:
+            return False, False
+        return True, _channel_distance(colour, background) <= LOGO_DEFRINGE_BG_LIMIT
+
+    out = rgba.copy()
+    out_px = out.load()
+    changed = 0
+    touched = set()
+
+    # The boundary band.
+    for y in range(box[1], box[3]):
+        for x in range(box[0], box[2]):
+            if not 1 <= depth[y * width + x] <= LOGO_DEFRINGE_BAND_PX:
+                continue
+            own = source_at(x, y)
+            if own is None:
+                continue
+            judged, is_bg = is_background(own, x, y)
+            if not judged:
+                continue
+            if is_bg:
+                out_px[x, y] = (own[0], own[1], own[2], 0)
+                changed += 1
+                touched.add((x, y))
+                continue
+            nearest, nearest_d = nearest_palette(own)
+            if nearest_d <= LOGO_DEFRINGE_PALETTE_LIMIT:
+                continue  # the logo's own colour: full claim stands
+            background = local_background(x, y)
+            span = (nearest[0] - background[0],
+                    nearest[1] - background[1],
+                    nearest[2] - background[2])
+            denom = span[0] ** 2 + span[1] ** 2 + span[2] ** 2
+            if denom < LOGO_DEFRINGE_MIN_SPAN ** 2:
+                continue
+            numer = ((own[0] - background[0]) * span[0]
+                     + (own[1] - background[1]) * span[1]
+                     + (own[2] - background[2]) * span[2])
+            claim = numer / denom
+            current = alpha_px[x, y]
+            if claim <= 0:
+                out_px[x, y] = (own[0], own[1], own[2], 0)
+                changed += 1
+                touched.add((x, y))
+                continue
+            if claim >= 1:
+                continue
+            new_alpha = int(round(claim * 255))
+            if new_alpha >= current:
+                continue  # the defringe only ever lowers a claim
+            if new_alpha < LOGO_DEFRINGE_MIN_ALPHA:
+                out_px[x, y] = (own[0], own[1], own[2], 0)
+                changed += 1
+                touched.add((x, y))
+                continue
+            frac = new_alpha / 255.0
+            clean = tuple(
+                max(0, min(255, int(round(
+                    (own[i] - (1.0 - frac) * background[i]) / frac))))
+                for i in range(3))
+            out_px[x, y] = (clean[0], clean[1], clean[2], new_alpha)
+            changed += 1
+            touched.add((x, y))
+
+    # Background pockets beyond the band, at any depth: pixels
+    # that are the local background and not a palette colour,
+    # where they connect back to the outside through their own
+    # kind or through pixels the band pass already lowered or
+    # cleared (a star's notch, walled by the halo ring the band
+    # pass unmixed, is the shape that proved the need).  A
+    # palette colour blocks the flood, and a background region
+    # the artwork fully encloses is never reached.
+    pure_bg = set()
+    for y in range(box[1], box[3]):
+        for x in range(box[0], box[2]):
+            if alpha_px[x, y] <= 0:
+                continue
+            if out_px[x, y][3] <= 0 or (x, y) in touched:
+                continue
+            own = source_at(x, y)
+            if own is None:
+                continue
+            judged, is_bg = is_background(own, x, y)
+            if not judged or not is_bg:
+                continue
+            _nearest, nearest_d = nearest_palette(own)
+            if nearest_d > LOGO_DEFRINGE_PALETTE_LIMIT:
+                pure_bg.add((x, y))
+    passable = bytearray(width * height)
+    for y in range(height):
+        for x in range(width):
+            if alpha_px[x, y] <= 0:
+                passable[y * width + x] = 1
+    for (x, y) in touched:
+        passable[y * width + x] = 1
+    for (x, y) in pure_bg:
+        passable[y * width + x] = 1
+    reached = set()
+    seen = bytearray(width * height)
+    stack = []
+    for x in range(width):
+        for y in (0, height - 1):
+            idx = y * width + x
+            if passable[idx] and not seen[idx]:
+                seen[idx] = 1
+                stack.append((x, y))
+    for y in range(height):
+        for x in (0, width - 1):
+            idx = y * width + x
+            if passable[idx] and not seen[idx]:
+                seen[idx] = 1
+                stack.append((x, y))
+    while stack:
+        x, y = stack.pop()
+        if (x, y) in pure_bg:
+            reached.add((x, y))
+        for nx, ny in ((x - 1, y), (x + 1, y), (x, y - 1), (x, y + 1)):
+            if 0 <= nx < width and 0 <= ny < height:
+                idx = ny * width + nx
+                if passable[idx] and not seen[idx]:
+                    seen[idx] = 1
+                    stack.append((nx, ny))
+    for (x, y) in reached:
+        own = source_at(x, y)
+        out_px[x, y] = (own[0], own[1], own[2], 0)
+        changed += 1
+    return out, changed
 
 
 # ---------------------------------------------------------------------------
@@ -10442,7 +10895,7 @@ def record_history(info, payload=None, data_dir=None):
                     "stage1_model_requested", "stage1_blank_retries",
                     "colour_source", "colour_shift_px",
                     "colour_align_mae", "colour_align_mae_zero",
-                    "colour_recovered_px",
+                    "colour_recovered_px", "colour_defringed_px",
                     "locate_status", "locate_box_px",
                     "locate_crop_px", "locate_input_scale",
                     "locate_raw", "locate_crop_error",
@@ -15046,7 +15499,8 @@ def _logo_worker(job_id, payload):
                 # centred redraw with nothing to verify against, so
                 # its cutout keeps the redrawn pixels untouched.
                 colour = {"source": "redrawn", "shift": None, "mae": None,
-                          "mae_zero": None, "samples": 0, "recovered": 0}
+                          "mae_zero": None, "samples": 0, "recovered": 0,
+                          "defringed": 0}
                 if model_used["key"] == "qwen_edit":
                     cutout, colour = pixel_real_logo_colour(cutout, image,
                                                             route_source)
@@ -15119,6 +15573,7 @@ def _logo_worker(job_id, payload):
                     "colour_align_mae": colour["mae"],
                     "colour_align_mae_zero": colour["mae_zero"],
                     "colour_recovered_px": colour["recovered"],
+                    "colour_defringed_px": colour["defringed"],
                     "locate_status": locate_fields["status"],
                     "locate_box_px": locate_fields["box"],
                     "locate_crop_px": locate_fields["crop"],

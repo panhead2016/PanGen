@@ -390,7 +390,7 @@ class HistoryRecordTests(unittest.TestCase):
 
 class VersionTests(unittest.TestCase):
     def test_version_is_2_7_0(self):
-        self.assertEqual(w.VERSION, "2.2.12")
+        self.assertEqual(w.VERSION, "2.2.13")
 
 
 if __name__ == "__main__":
