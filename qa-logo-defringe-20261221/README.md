@@ -7,8 +7,8 @@ SHA-256 `4eecf4b0fb999bf51d7b3d2b84b5f41179acfcda4045f05b4b9e5e28f3ab1708`;
 SHA-256 `fab253751b410958fbf59d04e166f9b8f32e0dde396833d2ec05bfae701dfb59`.
 The canonical `PanGen-Setup.exe` / `PanGen.zip` in `your_files/`
 are byte-identical copies (same hashes). GitHub release
-PENDING_RELEASE_ID (tag `v2.2.13`, Latest, not a pre-release), commit
-`PENDING_COMMIT_SHA`; both assets read back
+492281011 (tag `v2.2.13`, Latest, not a pre-release), commit
+`c0757f01017e3d5019763be98ce5bf1bfe9f75e6`; both assets read back
 from GitHub with exact sizes and hashes.
 
 ## The defect
