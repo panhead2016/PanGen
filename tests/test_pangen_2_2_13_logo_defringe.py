@@ -1,4 +1,4 @@
-"""PanGen 2.2.13: Cut out a logo leaves clean edges.
+"""PanGen 2.2.14: Cut out a logo leaves clean edges.
 
 The 2.2.12 rerun on the backglass photo pulled the complete
 lockup in the source's own pixels -- and showed the swap's
@@ -397,17 +397,17 @@ class WorkerDefringeTests(WorkerBase):
 
 class VersionTests(unittest.TestCase):
     def test_version(self):
-        self.assertEqual(w.VERSION, "2.2.13")
+        self.assertEqual(w.VERSION, "2.2.14")
 
     def test_version_pins(self):
         root = Path(__file__).resolve().parents[1]
-        self.assertIn('Version = "2.2.13"',
+        self.assertIn('Version = "2.2.14"',
                       (root / "windows/Logic.cs").read_text())
-        self.assertIn("2.2.13",
+        self.assertIn("2.2.14",
                       (root / "windows/LocalGenerator.csproj").read_text())
-        self.assertIn('VERSION="2.2.13"',
+        self.assertIn('VERSION="2.2.14"',
                       (root / "windows/build.sh").read_text())
-        self.assertIn("PanGen 2.2.13",
+        self.assertIn("PanGen 2.2.14",
                       (root / "README.md").read_text())
 
 

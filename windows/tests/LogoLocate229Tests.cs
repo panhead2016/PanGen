@@ -25,7 +25,7 @@ public static class LogoLocate229Tests
 {
     public static void Run(Action<bool, string> Check)
     {
-        Check(Logic.Version == "2.2.13", "2.2.9: version is 2.2.12");
+        Check(Logic.Version == "2.2.14", "2.2.9: version is 2.2.12");
 
         string repo = AppContext.BaseDirectory;
         while (!File.Exists(Path.Combine(repo, "windows", "NativeApp.cs"))

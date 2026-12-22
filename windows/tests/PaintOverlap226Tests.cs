@@ -147,6 +147,6 @@ public static class PaintOverlap226Tests
               "2.2.6: everything LayoutComposerCore places is in the sweep list"
               + (unplaced.Count == 0 ? "" : $" -- unplaced-and-unswept: {string.Join(", ", unplaced)}"));
 
-        Check(Logic.Version == "2.2.13", "2.2.6: version is 2.2.12");
+        Check(Logic.Version == "2.2.14", "2.2.6: version is 2.2.12");
     }
 }

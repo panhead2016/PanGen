@@ -1,6 +1,6 @@
-# PanGen 2.2.13
+# PanGen 2.2.14
 
-Version 2.2.13.
+Version 2.2.14.
 
 One local workspace to **edit, create, extend, paint an area, AI-upscale,
 remove a background, and batch-generate** images on your own PC through

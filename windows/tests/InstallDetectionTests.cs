@@ -139,9 +139,9 @@ static class InstallDetectionTests
             """)!;
         Check(release.VersionText == "1.5.1"
               && release.SetupAsset is { Name: "PanGen-Setup-1.5.1.exe" }
-              && Logic.SetupFileName == "PanGen-Setup-2.2.13.exe"
+              && Logic.SetupFileName == "PanGen-Setup-2.2.14.exe"
               && release.Version > V("1.5"),
-              "1.5 updater: exact historical asset found; current Setup name is 2.2.13");
+              "1.5 updater: exact historical asset found; current Setup name is 2.2.14");
 
         // Stable 1.6 versus the existing AMD 1.6-beta.1: normal Setup
         // and update mode refuse by amd-* profile or a beta version

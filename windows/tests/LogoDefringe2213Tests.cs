@@ -30,7 +30,7 @@ public static class LogoDefringe2213Tests
 {
     public static void Run(Action<bool, string> Check)
     {
-        Check(Logic.Version == "2.2.13", "2.2.13: version is 2.2.13");
+        Check(Logic.Version == "2.2.14", "2.2.13: version is 2.2.13");
 
         string repo = AppContext.BaseDirectory;
         while (!File.Exists(Path.Combine(repo, "windows", "NativeApp.cs"))

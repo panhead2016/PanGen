@@ -40,8 +40,8 @@ def read(rel):
 
 class PaintOverlap226Tests(unittest.TestCase):
     def test_version(self):
-        self.assertEqual(w.VERSION, "2.2.13")
-        self.assertIn('Version = "2.2.13"', read("windows/Logic.cs"))
+        self.assertEqual(w.VERSION, "2.2.14")
+        self.assertIn('Version = "2.2.14"', read("windows/Logic.cs"))
 
     def test_defect_class_members_are_swept(self):
         app = read("windows/NativeApp.cs")
