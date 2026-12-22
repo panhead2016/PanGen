@@ -1,0 +1,23 @@
+[08:04:14] mock PanGen backend on 8765, ComfyUI stand-in on 8188; state: live app/wallpaper_app.py (_ui_info/MODEL_PACKS/decide_route)
+[08:04:14] health: {"profile": "16gb", "comfyui": "http://127.0.0.1:8188", "klein_model": "flux-2-klein-4b-fp8.safetensors", "default_wallpaper_model": "qwen_v2_training_prompt"}
+[08:04:39] 8188 connection from ('127.0.0.1', 42291)
+[08:04:39] 8765 connection from ('127.0.0.1', 46825)
+[08:04:39] 8765 connection from ('127.0.0.1', 40829)
+[08:04:40] 8765 connection from ('127.0.0.1', 42393)
+[08:04:40] 8765 GET /health
+[08:04:44] 8765 connection from ('127.0.0.1', 40021)
+[08:04:44] 8765 GET /health
+[08:04:44] 8765 GET /output-folder
+[08:04:44] 8765 GET /ui-info
+[08:04:45] 8765 GET /models
+[08:04:45] 8765 POST /route {"has_image": false, "action": "extend", "output": "iphone", "prompt": "<350 chars>", "has_mask": false, "batch": false, "resolution": "standard", "edit_model": null, "logo_model": null, "create_model": null, "mask_feather": 4, "upscale_scale": "2", "upscale_width": null, "upscale_model": "realesrgan", "background_method": "ai", "input_size": null}
+[08:04:45]    -> route {"ok": false, "error": "Add an image first — Extend needs one.", "edit_models": [{"key": "qwen_edit", "label": "Qwen", "engine": "qwen", "note": "Smarter instructions and text, slower. The Qwen pack already installed for wallpapers — no new download. The whole frame is regenerated; check faces and spelling.", "pack": "qwen_outpaint", "pack_label": "Qwen 2.1 Outpaint", "installer_toggle": "Qwen 2.1 Outpaint", "licence": {"name": "Qwen Research License", "text": "Non-commercial use only.", "url": "https://huggingface.co/Comfy-Org/Qwen-Image-2.1", "requires_acceptance": true}, "files": ["qwen_ima
+[08:04:45] 8765 GET /history
+[08:04:46] 8765 GET /thumb/e1-0-ultrawide.png
+[08:04:46] 8765 connection from ('127.0.0.1', 36165)
+[08:04:46] 8765 connection from ('127.0.0.1', 34709)
+[08:04:46] 8765 GET /thumb/e1-1-iphone.png
+[08:04:46] 8765 GET /thumb/e1-3-mac.png
+[08:04:47] 8765 GET /thumb/e1-2-ultrawide.png
+[08:04:47] 8765 GET /thumb/e1-4-ultrawide.png
+[08:04:47] 8765 GET /thumb/e1-5-ipad.png
