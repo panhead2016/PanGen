@@ -1,14 +1,14 @@
 #!/usr/bin/env bash
 # Build "PanGen.exe" (program + GUI installer + uninstaller in one
-# self-contained binary), copy it out as PanGen-Setup-2.2.8.exe, and pack
-# PanGen-2.2.8.zip (the same file set the old ZIP had, under PanGen/).
+# self-contained binary), copy it out as PanGen-Setup-2.2.9.exe, and pack
+# PanGen-2.2.9.zip (the same file set the old ZIP had, under PanGen/).
 # VERSION here must match Logic.Version in Logic.cs; the C# tests pin it.
 #
 # Rerun this any time the app changes: the embedded payload is rebuilt from
 # whatever app/wallpaper_app.py, *.bat, *.ps1 and README.md exist right now.
 #   ~/workspace/local-wallpaper-generator/windows/build.sh
 set -euo pipefail
-VERSION="2.2.8"
+VERSION="2.2.9"
 
 WIN="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 PROJECT="$(dirname "$WIN")"

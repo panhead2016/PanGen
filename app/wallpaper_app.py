@@ -63,7 +63,7 @@ PORT = int(os.environ.get("WALLPAPER_APP_PORT", "8765"))
 # The one backend version.  The native program carries the same release
 # as Windows metadata 2.2.8; BACKEND_BUILD below still distinguishes
 # stale code within a version, because a version string alone cannot.
-VERSION = "2.2.8"
+VERSION = "2.2.9"
 
 # This file's hash, taken once at import.  The launcher hashes the
 # installed app/wallpaper_app.py on disk and compares, so a backend left
@@ -2973,6 +2973,279 @@ def pixel_real_logo_colour(cutout, stage1, source):
     out.putalpha(rgba.getchannel("A"))
     record["source"] = "original"
     return out, record
+
+
+# ---------------------------------------------------------------------------
+# Locate, crop, then extract (2.2.9).
+#
+# The Qwen logo route's remaining failure was never the cutout --
+# it was the aim.  Asked to isolate a logo in place on a busy
+# full-scene photo (a pinball backglass listing picture: the
+# wordmark small at the top of a packed backglass, wall, frame and
+# caption around it), stage 1 produced a solid blank screen twice
+# on one machine and a hallucinated ZOOMED fragment -- giant
+# letterforms that exist nowhere in the photo -- on another.  A
+# zoomed hallucination has no valid alignment, so 2.2.8's
+# pixel-real swap, working exactly as designed, had nothing true
+# to rescue.  The fix is to stop asking the editor to find the
+# logo and isolate it in the same pass: the Qwen3-VL already on
+# disk (the auto-describe model, through the same core Generate
+# Text nodes) locates the logo first, PanGen crops that region
+# with a margin, and the existing pipeline -- in-place stage 1,
+# blank check, stage 2, pixel-real swap -- runs on the crop,
+# where the logo is the picture's subject instead of a corner of
+# it.  The crop rectangle is PanGen's own arithmetic, so the swap
+# maps back through an exact transform, not an estimate.
+#
+# Locating is advice, never a gate: a vision model that is not
+# installed, a call that fails, a reply with no readable box, or a
+# box that cannot be the logo (a sliver, or effectively the whole
+# frame -- a dominant-logo photo, which the full-frame route
+# already serves) all land on the full-frame route unchanged, and
+# if the crop route itself produces no logo, the job makes one
+# full-frame attempt before it fails.  The Klein route is
+# untouched: its stage 1 is a centred redraw with no spatial
+# correspondence to the photo, so there is nothing to crop to.
+LOCATE_INSTRUCTION = (
+    "Find the main logo in this image: the main brand name, "
+    "title or wordmark lettering, together with any artwork, "
+    "symbol or decoration that is part of that logo itself. "
+    "Reply with ONLY a JSON object in exactly this form: "
+    "{\"x_min\": 0, \"y_min\": 0, \"x_max\": 0, \"y_max\": 0} — "
+    "the tight box around the whole logo, as integers from 0 to "
+    "1000 relative to the image's width and height (0 is the "
+    "left or top edge, 1000 is the right or bottom edge). Every "
+    "letter of the logo and all of its own artwork goes inside "
+    "the box; everything else stays outside it — the scene, the "
+    "product, people, frames and captions, and any text that is "
+    "not part of the logo. Write nothing else in the reply.")
+
+# A located side under 2% of the photo's own side is a sliver: no
+# real wordmark is that thin against its photo, and a crop that
+# thin would hand the editor a ribbon, not a logo.  A box over
+# 92% of the frame's area is the whole frame wearing a box's
+# clothes; the full-frame route is the honest path for it.  Both
+# failures cost only the optimisation -- the job runs full-frame
+# exactly as it did before 2.2.9.
+LOCATE_MIN_SIDE_FRACTION = 0.02
+LOCATE_WHOLE_FRAME_FRACTION = 0.92
+# The crop's margin, as a share of the box per side: the editor
+# gets the logo with clear room around it, never touching the
+# crop's edge, which is where an in-place edit goes wrong first.
+LOCATE_CROP_MARGIN_FRACTION = 0.15
+
+
+def build_locate_workflow(image_name, node_class, extra=""):
+    """The locate graph: the caption graph's shape with a
+    groundskeeper's question.  Same on-disk Qwen3-VL (CLIPLoader
+    type ideogram4, no LoRA), same Generate Text node contract --
+    the flat dotted autogrow key on TextGenerateV2, the plain
+    link on the older node -- same greedy decoding, so the same
+    photo earns the same box every time.  The user's own logo
+    instructions ride along: what they say the logo is (\"keep
+    only logo and stars\") is what gets located, as one unit."""
+    instruction = LOCATE_INSTRUCTION
+    if extra and extra.strip():
+        instruction += (
+            " The person asking adds these instructions about "
+            "what the logo is: " + extra.strip()
+            + " — locate everything those words describe, "
+              "together, as the one logo.")
+    generate = {"clip": ["1", 0], "prompt": instruction,
+                "max_length": 256, "sampling_mode": "off"}
+    if node_class == "TextGenerateV2":
+        generate["images.image1"] = ["2", 0]
+    else:
+        generate["image"] = ["2", 0]
+    return {
+        "1": {"class_type": "CLIPLoader",
+              "inputs": {"clip_name": CAPTION_MODEL_FILE,
+                         "type": "ideogram4"}},
+        "2": {"class_type": "LoadImage", "inputs": {"image": image_name}},
+        "3": {"class_type": node_class, "inputs": generate},
+        "4": {"class_type": "SaveText",
+              "inputs": {"text": ["3", 0],
+                         "filename_prefix": "pangen_locate",
+                         "format": "txt"}},
+    }
+
+
+def _locate_box_values(text):
+    """The four raw box numbers from a locate reply, or None.
+
+    Accepts, in order: a JSON object carrying any of the usual
+    key spellings; keyed numbers in prose (\"x_min: 123\"); a JSON
+    list of numbers; or a reply that is exactly four numbers.
+    Anything richer is ambiguous -- a paragraph that happens to
+    mention sizes is not a box -- and reads as no box rather than
+    a guessed one.
+    """
+    if not text:
+        return None
+    text = str(text)
+    for match in re.finditer(r"\{[^{}]*\}", text):
+        try:
+            data = json.loads(match.group(0))
+        except Exception:
+            continue
+        if isinstance(data, dict):
+            lowered = {str(k).lower().replace("-", "_"): v
+                       for k, v in data.items()}
+
+            def pick(*names):
+                for name in names:
+                    value = lowered.get(name)
+                    if isinstance(value, (int, float)):
+                        return float(value)
+                return None
+
+            values = (pick("x_min", "xmin", "left"),
+                      pick("y_min", "ymin", "top"),
+                      pick("x_max", "xmax", "right"),
+                      pick("y_max", "ymax", "bottom"))
+            if all(v is not None for v in values):
+                return values
+    keyed = []
+    for name in ("x_min", "y_min", "x_max", "y_max"):
+        found = re.search(name + r"\D{0,4}?(\d+(?:\.\d+)?)", text)
+        keyed.append(float(found.group(1)) if found else None)
+    if all(v is not None for v in keyed):
+        return tuple(keyed)
+    for match in re.finditer(r"\[[^\[\]]*\]", text):
+        try:
+            data = json.loads(match.group(0))
+        except Exception:
+            continue
+        if (isinstance(data, list) and len(data) >= 4
+                and all(isinstance(v, (int, float))
+                        for v in data[:4])):
+            return tuple(float(v) for v in data[:4])
+    numbers = re.findall(r"\d+(?:\.\d+)?", text)
+    if len(numbers) == 4:
+        return tuple(float(n) for n in numbers)
+    return None
+
+
+def parse_logo_locate_box(text, size):
+    """(box, status): the located logo's box in source pixels.
+
+    status is \"located\", \"no_box\" (nothing parseable in the
+    reply), \"implausible\" (a box was read but cannot be the
+    logo: degenerate, or a sliver) or \"whole_frame\" (a box was
+    read and it is effectively the whole photo).  Coordinates
+    are read as 0..1000 relative -- the scale the instruction
+    asks for -- unless they cannot be (a value over 1000), when
+    they are read as the pixels they must be.  Corners are
+    ordered, rounded and clamped into the frame before judging.
+    """
+    width, height = int(size[0]), int(size[1])
+    values = _locate_box_values(text)
+    if values is None:
+        return None, "no_box"
+    if max(values) > 1000:
+        raw = values  # pixels, as sent
+    else:
+        raw = (values[0] * width / 1000.0, values[1] * height / 1000.0,
+               values[2] * width / 1000.0, values[3] * height / 1000.0)
+    box = (max(0, min(width, round(min(raw[0], raw[2])))),
+           max(0, min(height, round(min(raw[1], raw[3])))),
+           max(0, min(width, round(max(raw[0], raw[2])))),
+           max(0, min(height, round(max(raw[1], raw[3])))))
+    box_w, box_h = box[2] - box[0], box[3] - box[1]
+    if box_w * box_h > (LOCATE_WHOLE_FRAME_FRACTION * width * height):
+        return None, "whole_frame"
+    if (box_w < 8 or box_h < 8
+            or box_w < LOCATE_MIN_SIDE_FRACTION * width
+            or box_h < LOCATE_MIN_SIDE_FRACTION * height):
+        return None, "implausible"
+    return box, "located"
+
+
+def logo_crop_rect(box, size):
+    """The crop PanGen works on: the located box plus a clear
+    margin on all sides, clamped to the photo.  The margin is a
+    share of the box itself (15% of its width and height per
+    side, at least 4px), so a big logo gets big breathing room
+    and a small one a small one."""
+    width, height = int(size[0]), int(size[1])
+    margin_x = max(4, round((box[2] - box[0])
+                            * LOCATE_CROP_MARGIN_FRACTION))
+    margin_y = max(4, round((box[3] - box[1])
+                            * LOCATE_CROP_MARGIN_FRACTION))
+    return (max(0, box[0] - margin_x), max(0, box[1] - margin_y),
+            min(width, box[2] + margin_x), min(height, box[3] + margin_y))
+
+
+def logo_route_input(route_source, plan):
+    """(image to upload, scale) for the crop route's stage 1.
+
+    A crop smaller than the plan's native size -- the size the
+    edit actually runs at -- is Lanczos-upscaled to it, so the
+    editor is handed a working-size, logo-dominant picture
+    instead of a thumbnail of one.  The route's own frame never
+    changes: stage 1 is sized back to the crop exactly, and the
+    pixel-real swap reads the untouched crop, so the upscale
+    touches only what the model sees, never what the photo
+    contributes.  A crop already at working size goes up as it
+    is (scale 1.0), and so does a plan with no native estimate.
+    """
+    native = plan.get("native_estimate") if plan else None
+    if not native:
+        return route_source, 1.0
+    target = (int(native[0]), int(native[1]))
+    if (route_source.width >= target[0]
+            and route_source.height >= target[1]):
+        return route_source, 1.0
+    scale = max(target[0] / route_source.width,
+                target[1] / route_source.height)
+    return (route_source.resize(target, Image.LANCZOS),
+            round(scale, 4))
+
+
+def locate_logo(source, extra="", progress=None, cancel_event=None):
+    """Ask the on-disk Qwen3-VL where the main logo is.
+
+    Returns {\"status\", \"box\", \"raw\"}: box is the validated
+    box in source pixels (a list) when status is \"located\",
+    else None, with status one of \"unavailable\" (the vision
+    model or its Generate Text node is not on this PC),
+    \"failed\" (the call itself errored or timed out),
+    \"no_box\", \"whole_frame\" or \"implausible\".  Every
+    non-\"located\" outcome is the caller's cue to run the
+    full-frame route exactly as before: locating is an
+    optimisation of where the pipeline looks, never a new way
+    for a logo job to fail.  Only a cancel raises.  Like the
+    captioner, the vision model only ever sees a 1024px
+    thumbnail; the box comes back relative, so the thumbnail
+    costs the box nothing.
+    """
+    if progress is None:
+        def progress(message, state=None):
+            pass
+    if not _caption_model_installed():
+        return {"status": "unavailable", "box": None, "raw": None}
+    node_class = _caption_node_class()
+    if node_class is None:
+        return {"status": "unavailable", "box": None, "raw": None}
+    thumb = source.copy()
+    thumb.thumbnail((1024, 1024), Image.LANCZOS)
+    try:
+        progress("Looking for the logo in the photo…",
+                 {"phase": "locating", "label": "Locating logo"})
+        image_name = upload_image(
+            thumb, f"pangen_locate_{uuid.uuid4().hex[:12]}.png")
+        text = run_comfy_text(
+            build_locate_workflow(image_name, node_class, extra),
+            cancel_event=cancel_event)
+    except GenerationCancelled:
+        raise
+    except Exception:
+        return {"status": "failed", "box": None, "raw": None}
+    box, status = parse_logo_locate_box(text, source.size)
+    raw = " ".join(str(text or "").split())[:300] or None
+    return {"status": status,
+            "box": list(box) if box is not None else None,
+            "raw": raw}
 
 
 def logo_extraction_prompt(key_kind, extra=""):
@@ -9903,6 +10176,9 @@ def record_history(info, payload=None, data_dir=None):
                     "stage1_model_requested", "stage1_blank_retries",
                     "colour_source", "colour_shift_px",
                     "colour_align_mae", "colour_align_mae_zero",
+                    "locate_status", "locate_box_px",
+                    "locate_crop_px", "locate_input_scale",
+                    "locate_raw",
                     "stage1_resolution", "stage1_budget_resolution",
                     "stage1_grid", "stage2_method",
                     "stage2_model", "stage2_model_file", "stage2_detail",
@@ -14157,7 +14433,12 @@ def _logo_worker(job_id, payload):
     picture is measured for a logo before stage 2 (logo_blank_check):
     a blank screen retries with the other engine, then with a fresh
     seed, and only a candidate no try could fill fails -- with a
-    message that blames stage 1, where the failure was.
+    message that blames stage 1, where the failure was.  Since
+    2.2.9 the Qwen route first asks the on-disk Qwen3-VL where the
+    logo is and runs the whole pipeline on the crop around it
+    (locate_logo), falling back to the full frame whenever the
+    locate cannot produce a usable box, and once more when the
+    crop route produces no logo; the Klein route is unchanged.
     """
     try:
         model = resolve_edit_model(_payload_edit_model(payload, "logo_model"),
@@ -14184,42 +14465,8 @@ def _logo_worker(job_id, payload):
         opened = _payload_image(payload, "Cut out a logo")
         original_size = opened.size
         source, flattened = flatten_on_white(opened)
-        plan = edit_model_plan(model["key"], "logo", ACTIVE_PROFILE,
-                               payload.get("resolution"), original_size)
-        # One plan per engine for the whole job: a Safe downgrade
-        # after a VRAM failure holds for later candidates, exactly
-        # as the single-engine worker's one plan did (2.2.8).
-        plans = {first_key: plan}
         other_key = ("klein_edit" if first_key == "qwen_edit"
                      else "qwen_edit")
-        other_state = {"checked": False, "model": None}
-
-        def other_logo_model():
-            """The other logo engine's row, or None when it cannot run.
-
-            Resolved once, lazily, only when a blank stage 1 actually
-            needs it (2.2.8): a pack that is not installed -- or, for
-            Qwen, a ComfyUI too old for its nodes -- makes the
-            fallback step skip silently to the fresh-seed retry,
-            never fail the job.  The chosen engine's own refusal at
-            the top of this worker stays as loud as it always was.
-            """
-            if not other_state["checked"]:
-                other_state["checked"] = True
-                try:
-                    row = resolve_edit_model(other_key, "logo")
-                    if row["key"] == "qwen_edit":
-                        require_qwen_edit_nodes()
-                    plans.setdefault(
-                        row["key"],
-                        edit_model_plan(row["key"], "logo", ACTIVE_PROFILE,
-                                        payload.get("resolution"),
-                                        original_size))
-                    other_state["model"] = row
-                except Exception:
-                    other_state["model"] = None
-            return other_state["model"]
-
         attempts = max(1, min(6, int(payload.get("attempts", 1))))
         seed = _parse_seed(payload.get("seed"))
         background_model = _installed_background_model()
@@ -14229,376 +14476,517 @@ def _logo_worker(job_id, payload):
             require_qwen_edit_nodes()
         tracker = ProgressTracker(job_id, attempts)
         out_dir = require_output_folder()  # one snapshot for the whole job
-        key_colour = choose_logo_key_colour(opened)
-
-        def prompt_for(row):
-            """Each engine's own extraction wording, same key colour."""
-            return (qwen_logo_extraction_prompt(key_colour["kind"], extra)
-                    if row["key"] == "qwen_edit" else
-                    logo_extraction_prompt(key_colour["kind"], extra))
-
-        prompt_sent = prompt_for(model)
-        name_in = upload_image(
-            source, f"just_the_logo_{uuid.uuid4().hex[:12]}.png")
         results = []
-        for attempt in range(attempts):
-            this_seed = _seed_offset(seed, attempt)
-            _check_cancelled(cancel_event)
-            state = {"candidate": attempt + 1, "passes_total": 2,
-                     "pass_current": 1, "stage_current": 1,
-                     "stage_total": 2, "step": 0, "steps": plan["steps"],
-                     "phase": "generating", "step_progress": False}
 
-            def stage1_label(trow, tseed, tplan):
-                t_qwen, t_short, _t_name = engine_bits(trow)
-                estimate = tplan["native_estimate"]
-                return (f"Cut out a logo candidate {attempt + 1} of "
-                        f"{attempts}, seed {tseed}. 1 of 2 — {t_short} "
-                        f"isolating the logo on a {key_colour['label']} "
-                        "screen at "
-                        + (f"the {tplan['resolution']} budget, about "
-                           f"{tplan['megapixels']:g} MP" if t_qwen else
-                           f"{tplan['megapixels']:g} MP")
-                        + f" (native about {estimate[0]}x{estimate[1]}), "
-                        "then sized back "
-                        f"to {original_size[0]}x{original_size[1]} exact. "
-                        + ("Transparent input was flattened onto white. "
-                           if flattened else ""))
+        def run_route(route_source, route_size, route_key_image,
+                      route_attempts, locate_fields, route_frame_word,
+                      upscale_input=False):
+            """One run of the candidate pipeline on one picture.
 
-            def run_stage1(trow, tseed):
-                """One engine's stage 1 for this candidate, with the
-                one VRAM retry at Safe.
+            Everything route-shaped is a parameter -- the picture
+            stage 1 isolates and stage 2 cleans (the whole photo,
+            or the crop around the located logo), the size stage 1
+            is sized back to, the image the key colour is chosen
+            from, the attempts the route gets, the locate record
+            its results carry, and the word its sizing records use
+            for the frame -- and everything job-shaped (the
+            engines, the seed, the tracker, the output folder, the
+            shared results list) comes from the worker around it.
+            Returns the short name of the engine that produced the
+            route's last candidate.
+            """
+            plan = edit_model_plan(model["key"], "logo", ACTIVE_PROFILE,
+                                   payload.get("resolution"), route_size)
+            # One plan per engine for the whole route: a Safe
+            # downgrade after a VRAM failure holds for the route's
+            # later candidates, exactly as the single-route
+            # worker's one plan did (2.2.8).
+            plans = {first_key: plan}
+            other_state = {"checked": False, "model": None}
 
-                Returns (image, plan, oom_fallback, oom_from,
-                prompt_sent, native_size) with the image flattened
-                and sized back to the original.  The engine's plan
-                lives in ``plans``, so a Safe downgrade holds for
-                the rest of the job.
+            def other_logo_model():
+                """The other logo engine's row, or None when it cannot run.
+
+                Resolved once, lazily, only when a blank stage 1
+                actually needs it (2.2.8): a pack that is not
+                installed -- or, for Qwen, a ComfyUI too old for
+                its nodes -- makes the fallback step skip silently
+                to the fresh-seed retry, never fail the job.  The
+                chosen engine's own refusal at the top of this
+                worker stays as loud as it always was.
                 """
-                t_qwen, t_short, _t_name = engine_bits(trow)
-                tplan = plans[trow["key"]]
-                tprompt = prompt_for(trow)
-                label = stage1_label(trow, tseed, tplan)
-                state.update(step=0, steps=tplan["steps"],
-                             step_progress=False, passes_total=2,
-                             pass_current=1, stage_current=1,
-                             stage_total=2, phase="generating")
-                tracker.update(label + "Starting...", dict(state))
+                if not other_state["checked"]:
+                    other_state["checked"] = True
+                    try:
+                        row = resolve_edit_model(other_key, "logo")
+                        if row["key"] == "qwen_edit":
+                            require_qwen_edit_nodes()
+                        plans.setdefault(
+                            row["key"],
+                            edit_model_plan(row["key"], "logo",
+                                            ACTIVE_PROFILE,
+                                            payload.get("resolution"),
+                                            route_size))
+                        other_state["model"] = row
+                    except Exception:
+                        other_state["model"] = None
+                return other_state["model"]
 
-                def _step(value, maximum, state=state):
-                    state.update(step=value, steps=maximum,
-                                 step_progress=True)
-                    tracker.update(label + f"Step {value} of {maximum}.",
-                                   dict(state))
+            key_colour = choose_logo_key_colour(route_key_image)
 
-                def _run(run_plan, run_prompt):
-                    workflow = (build_qwen_edit_workflow(
-                                    name_in, run_prompt, tseed,
-                                    run_plan["resolution"],
-                                    run_plan["steps"],
-                                    prefix="qwen_logo") if t_qwen else
-                                build_klein_edit_workflow(
-                                    name_in, run_prompt, tseed,
-                                    megapixels=run_plan["megapixels"]))
-                    return run_comfy(
-                        workflow,
-                        lambda m: tracker.update(label + m, dict(state)),
-                        on_step=_step, cancel_event=cancel_event,
-                        on_feed=feed_callback(state))
+            def prompt_for(row):
+                """Each engine's own extraction wording, same key colour."""
+                return (qwen_logo_extraction_prompt(key_colour["kind"],
+                                                    extra)
+                        if row["key"] == "qwen_edit" else
+                        logo_extraction_prompt(key_colour["kind"], extra))
 
-                oom = False
-                oom_from = None
-                try:
-                    image = _run(tplan, tprompt)
-                except GenerationCancelled:
-                    raise
-                except Exception as exc:
-                    if not (is_oom(exc) and tplan["mode"] == "standard"):
-                        raise
-                    oom_from = (f"{tplan['budget_resolution']} budget "
-                                f"(about {tplan['megapixels']:g} MP)"
-                                if t_qwen else "1.0 MP")
-                    tplan = edit_model_plan(trow["key"], "logo",
-                                            ACTIVE_PROFILE, "safe",
-                                            original_size, validate=False)
-                    plans[trow["key"]] = tplan
-                    oom = True
+            prompt_sent = prompt_for(model)
+            if upscale_input:
+                input_image, input_scale = logo_route_input(route_source,
+                                                            plan)
+            else:
+                input_image, input_scale = route_source, 1.0
+            name_in = upload_image(
+                input_image, f"just_the_logo_{uuid.uuid4().hex[:12]}.png")
+            route_short = short
+            for attempt in range(route_attempts):
+                this_seed = _seed_offset(seed, attempt)
+                _check_cancelled(cancel_event)
+                state = {"candidate": attempt + 1, "passes_total": 2,
+                         "pass_current": 1, "stage_current": 1,
+                         "stage_total": 2, "step": 0, "steps": plan["steps"],
+                         "phase": "generating", "step_progress": False}
+
+                def stage1_label(trow, tseed, tplan):
+                    t_qwen, t_short, _t_name = engine_bits(trow)
+                    estimate = tplan["native_estimate"]
+                    return (f"Cut out a logo candidate {attempt + 1} of "
+                            f"{route_attempts}, seed {tseed}. 1 of 2 — {t_short} "
+                            f"isolating the logo on a {key_colour['label']} "
+                            "screen at "
+                            + (f"the {tplan['resolution']} budget, about "
+                               f"{tplan['megapixels']:g} MP" if t_qwen else
+                               f"{tplan['megapixels']:g} MP")
+                            + f" (native about {estimate[0]}x{estimate[1]}), "
+                            "then sized back "
+                            f"to {route_size[0]}x{route_size[1]} exact. "
+                            + ("Transparent input was flattened onto white. "
+                               if flattened else ""))
+
+                def run_stage1(trow, tseed):
+                    """One engine's stage 1 for this candidate, with the
+                    one VRAM retry at Safe.
+
+                    Returns (image, plan, oom_fallback, oom_from,
+                    prompt_sent, native_size) with the image flattened
+                    and sized back to the original.  The engine's plan
+                    lives in ``plans``, so a Safe downgrade holds for
+                    the rest of the job.
+                    """
+                    t_qwen, t_short, _t_name = engine_bits(trow)
+                    tplan = plans[trow["key"]]
+                    tprompt = prompt_for(trow)
                     label = stage1_label(trow, tseed, tplan)
-                    tracker.restart_candidate()
                     state.update(step=0, steps=tplan["steps"],
                                  step_progress=False, passes_total=2,
                                  pass_current=1, stage_current=1,
-                                 stage_total=2)
-                    tracker.update(
-                        "Ran out of VRAM. Retrying once at "
-                        + (f"the {tplan['resolution']} Safe budget"
-                           if t_qwen else "0.6 MP")
-                        + "; the result will be labelled with the size "
-                          "actually generated.",
-                        dict(state))
-                    image = _run(tplan, tprompt)
-                # Cancel between the stages lands here, before
-                # anything is saved for this candidate.
-                _check_cancelled(cancel_event)
-                native_size = image.size  # actual, never the estimate
-                image = flatten_on_white(image)[0]  # stage 1 is opaque
-                if image.size != original_size:
-                    image = image.resize(original_size, Image.LANCZOS)
-                return image, tplan, oom, oom_from, tprompt, native_size
+                                 stage_total=2, phase="generating")
+                    tracker.update(label + "Starting...", dict(state))
 
-            # Stage 1, with the blank-screen fallback chain (2.2.8).
-            # A model asked to isolate a logo on a flat screen can
-            # paint the screen and no logo at all -- on a full-scene
-            # backglass photo the chosen engine did exactly that
-            # twice in a row, and stage 2 then keyed out the only
-            # colour present and failed with a message blaming the
-            # background removal.  So every stage-1 picture is
-            # measured before stage 2: a blank goes to the other
-            # engine, then to a fresh seed on the first engine, and
-            # only a candidate no try could fill fails -- saying so,
-            # not blaming stage 2.  Each try's opaque picture is
-            # saved as its intermediate as soon as it lands, so the
-            # last one is kept whichever way the candidate ends.
-            fresh_seed = _seed_offset(seed, attempts + attempt)
-            chain = [(model, this_seed)]
-            blank_tries = []
-            produced = None
-            while chain:
-                trow, tseed = chain.pop(0)
-                (image, tplan, oom, oom_from, tprompt,
-                 native_size) = run_stage1(trow, tseed)
-                t_qwen, t_short, _t_name = engine_bits(trow)
-                mode = tplan["mode"]
-                name = make_output_name(["just-the-logo", mode], tseed,
-                                        payload.get("source_name", ""),
-                                        output_dir=out_dir,
-                                        data_dir=APP_DATA_DIR)
-                intermediate = name[:-4] + "-intermediate.png"
-                save_output_png(image, out_dir / intermediate)
-                check = logo_blank_check(image, key_colour["kind"])
-                if not check["blank"]:
-                    produced = {"row": trow, "seed": tseed, "plan": tplan,
-                                "oom": oom, "oom_from": oom_from,
-                                "prompt": tprompt, "native": native_size,
-                                "image": image, "name": name,
-                                "intermediate": intermediate}
-                    break
-                blank_tries.append({
-                    "model_key": trow["key"], "seed": tseed,
-                    "non_key_fraction": check["non_key_fraction"],
-                    "intermediate_file": intermediate})
-                if len(blank_tries) == 1:
-                    other = other_logo_model()
-                    if other is not None:
-                        chain.append((other, this_seed))
+                    def _step(value, maximum, state=state):
+                        state.update(step=value, steps=maximum,
+                                     step_progress=True)
+                        tracker.update(label + f"Step {value} of {maximum}.",
+                                       dict(state))
+
+                    def _run(run_plan, run_prompt):
+                        workflow = (build_qwen_edit_workflow(
+                                        name_in, run_prompt, tseed,
+                                        run_plan["resolution"],
+                                        run_plan["steps"],
+                                        prefix="qwen_logo") if t_qwen else
+                                    build_klein_edit_workflow(
+                                        name_in, run_prompt, tseed,
+                                        megapixels=run_plan["megapixels"]))
+                        return run_comfy(
+                            workflow,
+                            lambda m: tracker.update(label + m, dict(state)),
+                            on_step=_step, cancel_event=cancel_event,
+                            on_feed=feed_callback(state))
+
+                    oom = False
+                    oom_from = None
+                    try:
+                        image = _run(tplan, tprompt)
+                    except GenerationCancelled:
+                        raise
+                    except Exception as exc:
+                        if not (is_oom(exc) and tplan["mode"] == "standard"):
+                            raise
+                        oom_from = (f"{tplan['budget_resolution']} budget "
+                                    f"(about {tplan['megapixels']:g} MP)"
+                                    if t_qwen else "1.0 MP")
+                        tplan = edit_model_plan(trow["key"], "logo",
+                                                ACTIVE_PROFILE, "safe",
+                                                route_size, validate=False)
+                        plans[trow["key"]] = tplan
+                        oom = True
+                        label = stage1_label(trow, tseed, tplan)
+                        tracker.restart_candidate()
+                        state.update(step=0, steps=tplan["steps"],
+                                     step_progress=False, passes_total=2,
+                                     pass_current=1, stage_current=1,
+                                     stage_total=2)
                         tracker.update(
-                            f"{t_short} drew a blank screen — no logo "
-                            f"on it. Retrying with "
-                            f"{engine_bits(other)[1]}.",
-                            dict(state, step=0, step_progress=False))
-                    else:
+                            "Ran out of VRAM. Retrying once at "
+                            + (f"the {tplan['resolution']} Safe budget"
+                               if t_qwen else "0.6 MP")
+                            + "; the result will be labelled with the size "
+                              "actually generated.",
+                            dict(state))
+                        image = _run(tplan, tprompt)
+                    # Cancel between the stages lands here, before
+                    # anything is saved for this candidate.
+                    _check_cancelled(cancel_event)
+                    native_size = image.size  # actual, never the estimate
+                    image = flatten_on_white(image)[0]  # stage 1 is opaque
+                    if image.size != route_size:
+                        image = image.resize(route_size, Image.LANCZOS)
+                    return image, tplan, oom, oom_from, tprompt, native_size
+
+                # Stage 1, with the blank-screen fallback chain (2.2.8).
+                # A model asked to isolate a logo on a flat screen can
+                # paint the screen and no logo at all -- on a full-scene
+                # backglass photo the chosen engine did exactly that
+                # twice in a row, and stage 2 then keyed out the only
+                # colour present and failed with a message blaming the
+                # background removal.  So every stage-1 picture is
+                # measured before stage 2: a blank goes to the other
+                # engine, then to a fresh seed on the first engine, and
+                # only a candidate no try could fill fails -- saying so,
+                # not blaming stage 2.  Each try's opaque picture is
+                # saved as its intermediate as soon as it lands, so the
+                # last one is kept whichever way the candidate ends.
+                fresh_seed = _seed_offset(seed, route_attempts + attempt)
+                chain = [(model, this_seed)]
+                blank_tries = []
+                produced = None
+                while chain:
+                    trow, tseed = chain.pop(0)
+                    (image, tplan, oom, oom_from, tprompt,
+                     native_size) = run_stage1(trow, tseed)
+                    t_qwen, t_short, _t_name = engine_bits(trow)
+                    mode = tplan["mode"]
+                    name = make_output_name(["just-the-logo", mode], tseed,
+                                            payload.get("source_name", ""),
+                                            output_dir=out_dir,
+                                            data_dir=APP_DATA_DIR)
+                    intermediate = name[:-4] + "-intermediate.png"
+                    save_output_png(image, out_dir / intermediate)
+                    check = logo_blank_check(image, key_colour["kind"])
+                    if not check["blank"]:
+                        produced = {"row": trow, "seed": tseed, "plan": tplan,
+                                    "oom": oom, "oom_from": oom_from,
+                                    "prompt": tprompt, "native": native_size,
+                                    "image": image, "name": name,
+                                    "intermediate": intermediate}
+                        break
+                    blank_tries.append({
+                        "model_key": trow["key"], "seed": tseed,
+                        "non_key_fraction": check["non_key_fraction"],
+                        "intermediate_file": intermediate})
+                    if len(blank_tries) == 1:
+                        other = other_logo_model()
+                        if other is not None:
+                            chain.append((other, this_seed))
+                            tracker.update(
+                                f"{t_short} drew a blank screen — no logo "
+                                f"on it. Retrying with "
+                                f"{engine_bits(other)[1]}.",
+                                dict(state, step=0, step_progress=False))
+                        else:
+                            chain.append((model, fresh_seed))
+                            tracker.update(
+                                f"{t_short} drew a blank screen — no logo "
+                                "on it. Retrying with a fresh seed.",
+                                dict(state, step=0, step_progress=False))
+                    elif trow["key"] != first_key:
                         chain.append((model, fresh_seed))
                         tracker.update(
-                            f"{t_short} drew a blank screen — no logo "
-                            "on it. Retrying with a fresh seed.",
+                            f"{t_short} drew a blank screen too — no logo "
+                            f"on it. Retrying {route_short} with a fresh seed.",
                             dict(state, step=0, step_progress=False))
-                elif trow["key"] != first_key:
-                    chain.append((model, fresh_seed))
-                    tracker.update(
-                        f"{t_short} drew a blank screen too — no logo "
-                        f"on it. Retrying {short} with a fresh seed.",
-                        dict(state, step=0, step_progress=False))
-            if produced is None:
-                tried = []
-                for entry in blank_tries:
-                    name_short = ("Qwen" if entry["model_key"]
-                                  == "qwen_edit" else "Klein")
-                    if name_short not in tried:
-                        tried.append(name_short)
-                raise ValueError(
-                    "Cut out a logo could not get a logo out of this "
-                    f"photo: {' and '.join(tried)} drew nothing but "
-                    f"the plain {key_colour['label']} screen on every "
-                    "try — the logo never appeared, so there was no "
-                    "logo to cut out. The last blank picture is kept "
-                    "in the output folder as "
-                    f"{blank_tries[-1]['intermediate_file']}. Try the "
-                    "other Model in the panel, or crop the photo "
-                    "tighter around the logo and try again.")
-            model_used = produced["row"]
-            qwen, short, stage1_name = engine_bits(model_used)
-            plan = produced["plan"]
-            fallback, fallback_from = produced["oom"], produced["oom_from"]
-            prompt_sent = produced["prompt"]
-            native_size = produced["native"]
-            image = produced["image"]
-            name = produced["name"]
-            intermediate = produced["intermediate"]
-            used_seed = produced["seed"]
-            label = stage1_label(model_used, produced["seed"], plan)
-            tracker.update(label + f"{short} finished.",
-                           dict(state, step=state["steps"],
-                                pass_completed=1))
-            mode = plan["mode"]
-            state.update(pass_current=2, stage_current=2, step=0,
-                         step_progress=False, phase="removing background")
-            stage2 = (f"Cut out a logo candidate {attempt + 1} of "
-                      f"{attempts}, seed {used_seed}. 2 of 2 — removing "
-                      "background. ")
-            tracker.update(stage2 + f"Checking what {short} painted...",
-                           dict(state))
+                if produced is None:
+                    tried = []
+                    for entry in blank_tries:
+                        name_short = ("Qwen" if entry["model_key"]
+                                      == "qwen_edit" else "Klein")
+                        if name_short not in tried:
+                            tried.append(name_short)
+                    raise ValueError(
+                        "Cut out a logo could not get a logo out of this "
+                        f"photo: {' and '.join(tried)} drew nothing but "
+                        f"the plain {key_colour['label']} screen on every "
+                        "try — the logo never appeared, so there was no "
+                        "logo to cut out. The last blank picture is kept "
+                        "in the output folder as "
+                        f"{blank_tries[-1]['intermediate_file']}. Try the "
+                        "other Model in the panel, or crop the photo "
+                        "tighter around the logo and try again.")
+                model_used = produced["row"]
+                qwen, route_short, stage1_name = engine_bits(model_used)
+                plan = produced["plan"]
+                fallback, fallback_from = produced["oom"], produced["oom_from"]
+                prompt_sent = produced["prompt"]
+                native_size = produced["native"]
+                image = produced["image"]
+                name = produced["name"]
+                intermediate = produced["intermediate"]
+                used_seed = produced["seed"]
+                label = stage1_label(model_used, produced["seed"], plan)
+                tracker.update(label + f"{route_short} finished.",
+                               dict(state, step=state["steps"],
+                                    pass_completed=1))
+                mode = plan["mode"]
+                state.update(pass_current=2, stage_current=2, step=0,
+                             step_progress=False, phase="removing background")
+                stage2 = (f"Cut out a logo candidate {attempt + 1} of "
+                          f"{route_attempts}, seed {used_seed}. 2 of 2 — removing "
+                          "background. ")
+                tracker.update(stage2 + f"Checking what {route_short} painted...",
+                               dict(state))
 
-            def notify(phase, message, state=state, stage2=stage2):
-                state["phase"] = phase
-                tracker.update(stage2 + message, dict(state))
+                def notify(phase, message, state=state, stage2=stage2):
+                    state["phase"] = phase
+                    tracker.update(stage2 + message, dict(state))
 
-            cut = _cut_out_background(image, "auto", cancel_event, notify,
-                                      model_path=background_model)
-            _check_cancelled(cancel_event)
-            cutout = cut["image"].convert("RGBA")
-            # Pixel-real colour for a Qwen-produced candidate
-            # (2.2.8): stage 2's alpha over the photo's own pixels
-            # whenever the in-place redraw verifies against the
-            # photo; the redrawn pixels otherwise, with the record
-            # saying which.  A Klein-produced candidate is a
-            # centred redraw with nothing to verify against, so
-            # its cutout keeps the redrawn pixels untouched.
-            colour = {"source": "redrawn", "shift": None, "mae": None,
-                      "mae_zero": None, "samples": 0}
-            if model_used["key"] == "qwen_edit":
-                cutout, colour = pixel_real_logo_colour(cutout, image,
-                                                        source)
-            pre_trim_size = cutout.size
-            try:
-                if trim:
-                    final, trimmed = trim_transparent_margins(cutout)
+                cut = _cut_out_background(image, "auto", cancel_event, notify,
+                                          model_path=background_model)
+                _check_cancelled(cancel_event)
+                cutout = cut["image"].convert("RGBA")
+                # Pixel-real colour for a Qwen-produced candidate
+                # (2.2.8): stage 2's alpha over the photo's own pixels
+                # whenever the in-place redraw verifies against the
+                # photo; the redrawn pixels otherwise, with the record
+                # saying which.  A Klein-produced candidate is a
+                # centred redraw with nothing to verify against, so
+                # its cutout keeps the redrawn pixels untouched.
+                colour = {"source": "redrawn", "shift": None, "mae": None,
+                          "mae_zero": None, "samples": 0}
+                if model_used["key"] == "qwen_edit":
+                    cutout, colour = pixel_real_logo_colour(cutout, image,
+                                                            route_source)
+                pre_trim_size = cutout.size
+                try:
+                    if trim:
+                        final, trimmed = trim_transparent_margins(cutout)
+                    else:
+                        _visible_alpha_box(cutout)
+                        final, trimmed = cutout, False
+                except ValueError as exc:
+                    raise ValueError(f"{exc} The intermediate is "
+                                     f"{intermediate}.") from None
+                _check_cancelled(cancel_event)
+                result_id = _new_result_id()
+                save_output_png(final, out_dir / name, result_id=result_id)
+                if colour["source"] == "original":
+                    colour_note = (
+                        f"The lettering and colours are the photo's own "
+                        f"pixels — {route_short} only decided what is logo and "
+                        "what is background. Check the outline and edges "
+                        "at zoom. ")
+                elif model_used["key"] == "qwen_edit":
+                    colour_note = (
+                        f"{route_short} regenerates the whole frame, and this "
+                        "redraw could not be verified against the photo "
+                        "in place, so the logo keeps the redrawn pixels: "
+                        "proofread the spelling letter by letter and "
+                        "check the colours, outline and edges at zoom. ")
                 else:
-                    _visible_alpha_box(cutout)
-                    final, trimmed = cutout, False
-            except ValueError as exc:
-                raise ValueError(f"{exc} The intermediate is "
-                                 f"{intermediate}.") from None
-            _check_cancelled(cancel_event)
-            result_id = _new_result_id()
-            save_output_png(final, out_dir / name, result_id=result_id)
-            if colour["source"] == "original":
-                colour_note = (
-                    f"The lettering and colours are the photo's own "
-                    f"pixels — {short} only decided what is logo and "
-                    "what is background. Check the outline and edges "
-                    "at zoom. ")
-            elif model_used["key"] == "qwen_edit":
-                colour_note = (
-                    f"{short} regenerates the whole frame, and this "
-                    "redraw could not be verified against the photo "
-                    "in place, so the logo keeps the redrawn pixels: "
-                    "proofread the spelling letter by letter and "
-                    "check the colours, outline and edges at zoom. ")
-            else:
-                colour_note = (
-                    f"{short} regenerates the whole frame, so this "
-                    "logo is not pixel-exact: proofread the spelling "
-                    "letter by letter and check the colours, outline "
-                    "and edges at zoom. ")
-            info = {
-                "file": name, "intermediate_file": intermediate,
-                "kind": "logo", "output": "logo", "mode": mode,
-                "seed": used_seed, "steps": plan["steps"], "cfg": 1.0, "passes": 2,
-                "prompt": extra, "prompt_sent": prompt_sent,
-                "trim_logo": trim, "trimmed": trimmed,
-                "trim_padding_px": LOGO_TRIM_PADDING if trim else None,
-                "pre_trim_size": list(pre_trim_size),
-                "hardware_profile": ACTIVE_PROFILE,
-                "edit_model_key": model_used["key"],
-                "edit_model_label": model_used["label"],
-                "logo_model_key": model_used["key"],
-                "edit_plan": dict(plan),
-                "intermediate_label": f"{short} intermediate (opaque)",
-                "model_file": (QWEN_FILES["unet"] if qwen
-                               else KLEIN_FILES["unet"]),
-                "model_files": model_used["files"],
-                "model": stage1_name + " + " + cut["model_label"],
-                "model_key": None,
-                "method": ("1 of 2 " + ("official core ComfyUI Qwen-Image "
-                                        "2.1 base Image Edit, no LoRA, "
-                                        if qwen else
-                                        "official ComfyUI Klein "
-                                        "ReferenceLatent image edit ")
-                           + "on a plain key colour, sized back "
-                           "to the exact original and kept opaque as the "
-                           "intermediate; 2 of 2 " + cut["detail"]),
-                "stage1_model": stage1_name,
-                "stage1_model_key": model_used["key"],
-                "stage1_model_label": model_used["label"],
-                "stage1_model_requested": first_key,
-                "stage1_blank_retries": blank_tries,
-                "colour_source": colour["source"],
-                "colour_shift_px": colour["shift"],
-                "colour_align_mae": colour["mae"],
-                "colour_align_mae_zero": colour["mae_zero"],
-                "stage1_plan": dict(plan), "stage1_steps": plan["steps"],
-                "stage1_resolution": plan["resolution"],
-                "stage1_budget_resolution": plan["budget_resolution"],
-                "stage1_grid": plan["grid"],
-                "stage1_model_file": (QWEN_FILES["unet"] if qwen
-                                      else KLEIN_FILES["unet"]),
-                "stage1_prompt_sent": prompt_sent,
-                "stage1_key_colour": key_colour["kind"],
-                "stage1_key_colour_hex": key_colour["hex"],
-                "stage1_key_colour_rgb": list(key_colour["colour"]),
-                "stage1_key_colour_saturated_fractions":
-                    key_colour["saturated_fractions"],
-                "stage1_native_resolution": list(native_size),
-                "stage1_megapixels": plan["megapixels"],
-                "stage1_oom_fallback": fallback,
-                "stage2_method": cut["method_used"],
-                "stage2_model": cut["model_label"],
-                "stage2_model_file": cut["model_file"],
-                "stage2_detail": cut["detail"],
-                "stage2_native_resolution": list(cut["native"]),
-                "stage2_key_screen": (cut["key"]["kind"]
-                                      if cut["key"] else None),
-                "stage2_birefnet_installed": background_model is not None,
-                "stage2_birefnet_error": cut["birefnet_error"],
-                "megapixels": plan["megapixels"],
-                "resolution": plan["resolution"],
-                "budget_resolution": plan["budget_resolution"],
-                "grid": plan["grid"],
-                "native_generation_resolution": list(native_size),
-                "final_file_resolution": list(final.size),
-                "original_size": list(original_size),
-                "final_sizing": (f"{short} sized Lanczos back to the exact "
-                                 "original before the background came out"
-                                 + (f", then fully transparent margins "
-                                    f"trimmed with {LOGO_TRIM_PADDING}px "
-                                    "of padding" if trim else
-                                    "; original canvas kept")),
-                "input_transparency_flattened_on_white": flattened,
-                "caveat": (colour_note
-                           + cut["caveat"] + f" The opaque {short} "
-                           "intermediate is kept as a fallback."
-                           + (f" {engine_bits(model)[1]} drew a blank "
-                              f"screen first — no logo on it — so this "
-                              f"logo is {short}'s, from the retry."
-                              if blank_tries else "")),
-                "vector_output": False,
-                "source_name": payload.get("source_name") or None,
-            }
-            if fallback:
-                info["oom_fallback_from"] = fallback_from
-            _write_sidecar(out_dir / (name + ".json"), info)
-            history_payload = dict(payload, prompt=extra, action="logo",
-                                   trim_logo=trim)
-            if isinstance(payload.get("settings"), dict):
-                history_payload["settings"] = dict(
-                    payload["settings"], action="logo", trim_logo=trim)
-            _record_history_quietly(info, history_payload)
-            results.append(info)
-            _set_job(job_id, results=results)
-            tracker.update(
-                stage2 + f"Finished: transparent PNG "
-                f"{final.width}x{final.height}.",
-                dict(state, pass_completed=2))
+                    colour_note = (
+                        f"{route_short} regenerates the whole frame, so this "
+                        "logo is not pixel-exact: proofread the spelling "
+                        "letter by letter and check the colours, outline "
+                        "and edges at zoom. ")
+                info = {
+                    "file": name, "intermediate_file": intermediate,
+                    "kind": "logo", "output": "logo", "mode": mode,
+                    "seed": used_seed, "steps": plan["steps"], "cfg": 1.0, "passes": 2,
+                    "prompt": extra, "prompt_sent": prompt_sent,
+                    "trim_logo": trim, "trimmed": trimmed,
+                    "trim_padding_px": LOGO_TRIM_PADDING if trim else None,
+                    "pre_trim_size": list(pre_trim_size),
+                    "hardware_profile": ACTIVE_PROFILE,
+                    "edit_model_key": model_used["key"],
+                    "edit_model_label": model_used["label"],
+                    "logo_model_key": model_used["key"],
+                    "edit_plan": dict(plan),
+                    "intermediate_label": f"{route_short} intermediate (opaque)",
+                    "model_file": (QWEN_FILES["unet"] if qwen
+                                   else KLEIN_FILES["unet"]),
+                    "model_files": model_used["files"],
+                    "model": stage1_name + " + " + cut["model_label"],
+                    "model_key": None,
+                    "method": ("1 of 2 " + ("official core ComfyUI Qwen-Image "
+                                            "2.1 base Image Edit, no LoRA, "
+                                            if qwen else
+                                            "official ComfyUI Klein "
+                                            "ReferenceLatent image edit ")
+                               + "on a plain key colour, sized back "
+                               f"to the exact {route_frame_word} and kept opaque as the "
+                               "intermediate; 2 of 2 " + cut["detail"]),
+                    "stage1_model": stage1_name,
+                    "stage1_model_key": model_used["key"],
+                    "stage1_model_label": model_used["label"],
+                    "stage1_model_requested": first_key,
+                    "stage1_blank_retries": blank_tries,
+                    "colour_source": colour["source"],
+                    "colour_shift_px": colour["shift"],
+                    "colour_align_mae": colour["mae"],
+                    "colour_align_mae_zero": colour["mae_zero"],
+                    "locate_status": locate_fields["status"],
+                    "locate_box_px": locate_fields["box"],
+                    "locate_crop_px": locate_fields["crop"],
+                    "locate_input_scale": input_scale,
+                    "locate_raw": locate_fields["raw"],
+                    "stage1_plan": dict(plan), "stage1_steps": plan["steps"],
+                    "stage1_resolution": plan["resolution"],
+                    "stage1_budget_resolution": plan["budget_resolution"],
+                    "stage1_grid": plan["grid"],
+                    "stage1_model_file": (QWEN_FILES["unet"] if qwen
+                                          else KLEIN_FILES["unet"]),
+                    "stage1_prompt_sent": prompt_sent,
+                    "stage1_key_colour": key_colour["kind"],
+                    "stage1_key_colour_hex": key_colour["hex"],
+                    "stage1_key_colour_rgb": list(key_colour["colour"]),
+                    "stage1_key_colour_saturated_fractions":
+                        key_colour["saturated_fractions"],
+                    "stage1_native_resolution": list(native_size),
+                    "stage1_megapixels": plan["megapixels"],
+                    "stage1_oom_fallback": fallback,
+                    "stage2_method": cut["method_used"],
+                    "stage2_model": cut["model_label"],
+                    "stage2_model_file": cut["model_file"],
+                    "stage2_detail": cut["detail"],
+                    "stage2_native_resolution": list(cut["native"]),
+                    "stage2_key_screen": (cut["key"]["kind"]
+                                          if cut["key"] else None),
+                    "stage2_birefnet_installed": background_model is not None,
+                    "stage2_birefnet_error": cut["birefnet_error"],
+                    "megapixels": plan["megapixels"],
+                    "resolution": plan["resolution"],
+                    "budget_resolution": plan["budget_resolution"],
+                    "grid": plan["grid"],
+                    "native_generation_resolution": list(native_size),
+                    "final_file_resolution": list(final.size),
+                    "original_size": list(original_size),
+                    "final_sizing": (f"{route_short} sized Lanczos back to the exact "
+                                     f"{route_frame_word} before the background came out"
+                                     + (f", then fully transparent margins "
+                                        f"trimmed with {LOGO_TRIM_PADDING}px "
+                                        "of padding" if trim else
+                                        "; original canvas kept")),
+                    "input_transparency_flattened_on_white": flattened,
+                    "caveat": (colour_note
+                               + cut["caveat"] + f" The opaque {route_short} "
+                               "intermediate is kept as a fallback."
+                               + (f" {engine_bits(model)[1]} drew a blank "
+                                  f"screen first — no logo on it — so this "
+                                  f"logo is {route_short}'s, from the retry."
+                                  if blank_tries else "")
+                               + locate_fields["note"]),
+                    "vector_output": False,
+                    "source_name": payload.get("source_name") or None,
+                }
+                if fallback:
+                    info["oom_fallback_from"] = fallback_from
+                _write_sidecar(out_dir / (name + ".json"), info)
+                history_payload = dict(payload, prompt=extra, action="logo",
+                                       trim_logo=trim)
+                if isinstance(payload.get("settings"), dict):
+                    history_payload["settings"] = dict(
+                        payload["settings"], action="logo", trim_logo=trim)
+                _record_history_quietly(info, history_payload)
+                results.append(info)
+                _set_job(job_id, results=results)
+                tracker.update(
+                    stage2 + f"Finished: transparent PNG "
+                    f"{final.width}x{final.height}.",
+                    dict(state, pass_completed=2))
+            return route_short
+
+        # Locate, crop, then extract (2.2.9): on the Qwen route
+        # the vision model finds the logo first and the pipeline
+        # runs on the crop around it, where the logo is the
+        # picture's subject instead of a corner of it.  Any locate
+        # outcome short of a usable box -- vision model missing,
+        # call failed, no box read, a box that cannot be the
+        # logo -- runs the full-frame route exactly as 2.2.8 did,
+        # and a crop route that produces no logo earns one
+        # full-frame attempt before the job can fail.  The Klein
+        # route never locates: a centred redraw has no place in
+        # the photo to crop to.
+        locate = {"status": "not_qwen_route", "box": None,
+                  "crop": None, "raw": None, "note": ""}
+        if first_key == "qwen_edit":
+            def _locate_progress(message, _state=None):
+                tracker.update(message, {
+                    "candidate": 1, "passes_total": 2,
+                    "pass_current": 1, "stage_current": 1,
+                    "stage_total": 2, "step": 0, "steps": 0,
+                    "phase": "locating", "step_progress": False})
+
+            found = locate_logo(source, extra,
+                                progress=_locate_progress,
+                                cancel_event=cancel_event)
+            locate["status"] = found["status"]
+            locate["box"] = found["box"]
+            locate["raw"] = found["raw"]
+            if found["box"] is not None:
+                locate["crop"] = list(logo_crop_rect(
+                    tuple(found["box"]), original_size))
+        if locate["crop"] is not None:
+            crop_source = source.crop(tuple(locate["crop"]))
+            crop_fields = dict(
+                locate, status="crop",
+                note=" PanGen found the logo in the photo and "
+                     "worked on the crop around it, so this "
+                     "cutout comes from that part of the photo.")
+            try:
+                short = run_route(crop_source, crop_source.size,
+                                  crop_source, attempts, crop_fields,
+                                  "crop", upscale_input=True)
+            except ValueError as crop_exc:
+                if results:
+                    raise
+                tracker.update(
+                    "The crop around the located logo produced no "
+                    "logo — trying once on the whole photo.",
+                    {"candidate": 1, "passes_total": 2,
+                     "pass_current": 1, "stage_current": 1,
+                     "stage_total": 2, "step": 0, "steps": 0,
+                     "phase": "generating", "step_progress": False})
+                full_fields = dict(
+                    locate, status="crop_failed_full_frame",
+                    note=" PanGen found the logo and tried the "
+                         "crop around it first; that produced no "
+                         "logo, so this cutout is from one more "
+                         "try on the whole photo.")
+                try:
+                    short = run_route(source, original_size, opened,
+                                      1, full_fields, "original")
+                except ValueError as full_exc:
+                    raise ValueError(
+                        "Cut out a logo could not get a logo out "
+                        "of this photo. PanGen located the logo "
+                        "and tried the crop around it first: "
+                        f"{crop_exc} It then tried once on the "
+                        f"whole photo: {full_exc}") from None
+        else:
+            short = run_route(source, original_size, opened,
+                              attempts, dict(locate), "original")
+
         sizes = ", ".join(f"{r['final_file_resolution'][0]}x"
                           f"{r['final_file_resolution'][1]}" for r in results)
         tracker.finish(

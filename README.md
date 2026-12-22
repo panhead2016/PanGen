@@ -1,6 +1,6 @@
-# PanGen 2.2.8
+# PanGen 2.2.9
 
-Version 2.2.8.
+Version 2.2.9.
 
 One local workspace to **edit, create, extend, paint an area, AI-upscale,
 remove a background, and batch-generate** images on your own PC through
@@ -322,7 +322,7 @@ fixed size selected.
 | One image | **Paint an area** + a painted mask | **Masked edit** (FLUX.1 Fill), original size exact, original pixel-exact outside the feathered mask |
 | Image or batch | **Upscale** | **AI upscale**; one 32:9 frame defaults to exact 7680x2160, with 2x / full 4x / custom width, no prompt |
 | Image or batch | **Remove background** | **AI cutout or solid flood fill**, transparent PNG, no prompt |
-| Image or batch | **Cut out a logo** | **The picked model (Qwen, 40 fixed steps, or Klein (fast), 4) isolates the main logo, then background removal**, one press; prompt optional, transparent PNG (empty margins trimmed by default), opaque intermediate kept and named for its model |
+| Image or batch | **Cut out a logo** | **The picked model (Qwen, 40 fixed steps, or Klein (fast), 4) isolates the main logo, then background removal**, one press; prompt optional, transparent PNG (empty margins trimmed by default), opaque intermediate kept and named for its model. On the Qwen route PanGen first locates the logo with the on-disk Qwen3-VL and works on the crop around it (falling back to the whole photo whenever no usable box comes back, and once more if the crop produces no logo), and the saved lettering is the photo's own pixels whenever the isolation verifies against the photo |
 
 The tools are explicit modes, never guessed from prompt wording, and the
 route note validates an upscale target before you press Generate.

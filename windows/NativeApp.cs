@@ -2017,7 +2017,7 @@ public sealed class NativeMainForm : Form
             string stage1 = NativeEditModel.Short(NativeEditModel.Effective(
                 _logoModelPick, _editModels, "logo"));
             _logoCaption.Text = stage1 == "Qwen"
-                ? "Qwen isolates the logo in place, then PanGen removes the background and keeps your photo's own pixels for the lettering — the result says when that was not possible; then proofread spelling and colours."
+                ? "Qwen finds the logo in the photo first and isolates it there, then PanGen removes the background and keeps your photo's own pixels for the lettering — the result says when that was not possible; then proofread spelling and colours."
                 : $"{stage1} isolates the logo, then PanGen removes the background. {stage1} redraws the whole frame, so proofread spelling and colours.";
             int py = _trimLogo.Height + D(14);
             py += FitLabel(_logoCaption, width, 0, py);

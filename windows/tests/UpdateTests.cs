@@ -360,6 +360,16 @@ static class UpdateTests
                       current: "2.2.8")).Result.Kind == UpdateCheckKind.UpToDate
                   && V("2.2.8") > V("2.2.7"),
                   "2.2.8: offered to a 2.2.7 install with its exact Setup asset; a 2.2.8 install is up to date");
+            var setup229 = Asset("PanGen-Setup-2.2.9.exe", setup.Length, "sha256:" + sha);
+            var (available229, _) = await CheckWith((_, _) =>
+                Task.FromResult(Json(ReleaseJson(tag: "v2.2.9", assets: setup229))), current: "2.2.8");
+            Check(available229.Kind == UpdateCheckKind.Available
+                  && available229.Release!.VersionText == "2.2.9"
+                  && available229.Release.SetupAsset?.Name == "PanGen-Setup-2.2.9.exe"
+                  && (await CheckWith((_, _) => Task.FromResult(Json(ReleaseJson(tag: "v2.2.9"))),
+                      current: "2.2.9")).Result.Kind == UpdateCheckKind.UpToDate
+                  && V("2.2.9") > V("2.2.8"),
+                  "2.2.9: offered to a 2.2.8 install with its exact Setup asset; a 2.2.9 install is up to date");
             // The mapping itself, and what it must never touch:
             // every published old-line release translates; the new
             // line's own numbers, anything at or below 2.0.4, and
@@ -381,6 +391,7 @@ static class UpdateTests
                   && PanVersionRenumber.ToCurrentLine(V("2.2.6")) == V("2.2.6")
                   && PanVersionRenumber.ToCurrentLine(V("2.2.7")) == V("2.2.7")
                   && PanVersionRenumber.ToCurrentLine(V("2.2.8")) == V("2.2.8")
+                  && PanVersionRenumber.ToCurrentLine(V("2.2.9")) == V("2.2.9")
                   && PanVersionRenumber.IsOldLine(V("2.7.2"))
                   && !PanVersionRenumber.IsOldLine(V("2.2.2")),
                   "renumber map: the ten old-line releases translate; everything else is itself");
